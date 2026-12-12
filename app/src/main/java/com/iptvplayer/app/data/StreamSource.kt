@@ -94,8 +94,26 @@ object StreamSource {
         }
     }
 
+    /** Teyit listesi: IMDb puanı ve oy sayısı belli filmler (IPTV filmlerini doğrulamak için; katalogda gösterilmez). */
+    @Volatile var meta: List<Channel> = emptyList()
+
     fun parse(json: String): List<Channel> {
-        val items = JSONObject(json).getJSONArray("items")
+        val root = JSONObject(json)
+        root.optJSONArray("meta")?.let { m ->
+            meta = (0 until m.length()).map { i ->
+                val o = m.getJSONObject(i)
+                fun strings(k: String) = o.optJSONArray(k)?.let { a -> List(a.length()) { a.optString(it) } }.orEmpty()
+                Channel(
+                    name = o.optString("t").ifBlank { o.optString("o") }, url = "meta://$i", kind = "movie",
+                    logo = o.optString("p").ifBlank { null }, backdrop = o.optString("b").ifBlank { null },
+                    genres = strings("g"), year = o.optInt("y", 0).takeIf { it > 0 }, description = o.optString("d").ifBlank { null },
+                    score = o.optDouble("v").takeIf { !it.isNaN() && it > 0 }, votes = o.optInt("n", 0).takeIf { it > 0 },
+                    originalName = o.optString("o").ifBlank { null }, runtime = o.optInt("r", 0).takeIf { it > 0 },
+                    cast = strings("c"), directors = strings("dr"),
+                )
+            }
+        }
+        val items = root.getJSONArray("items")
         return (0 until items.length()).mapNotNull { i ->
             val o = items.getJSONObject(i)
             val p = Platform.values().firstOrNull { it.key == o.optString("pf") } ?: return@mapNotNull null

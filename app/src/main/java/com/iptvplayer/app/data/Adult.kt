@@ -17,6 +17,7 @@ object Adult {
     private val adultAge = Regex("(?i)^(18\\+?|r18|nc-17|x)$")
 
     fun isSteamy(c: Channel): Boolean =
+        steamyText.containsMatchIn(c.group) || c.genres.any { steamyText.containsMatchIn(it) } ||
         steamyText.containsMatchIn(c.name) || steamyText.containsMatchIn(c.originalName ?: "") || steamyText.containsMatchIn(c.description ?: "") ||
             (adultAge.matches(c.age?.trim() ?: "") && c.genres.any { it.startsWith("Romant", ignoreCase = true) })
 

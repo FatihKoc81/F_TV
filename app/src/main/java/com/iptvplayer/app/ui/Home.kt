@@ -202,33 +202,38 @@ private fun navHeight(wide: Boolean) = if (wide) 78.dp else 60.dp
 /** Kategoriler: film ve dizi türleri kutular hâlinde; basınca o türün tamamı açılır. */
 @Composable
 private fun CategoriesPage(vm: MainViewModel, wide: Boolean) {
-    val pad = if (wide) 36.dp else 12.dp
-    val films = vm.homeGenres
-    val shows = vm.seriesGenres
-    val iptv = vm.iptvCategories
-    if (films.isEmpty() && shows.isEmpty() && iptv.isEmpty()) {
+    // Kategori adları alt alta; dokununca o kategori açılır (sahip 2026-12-12). Katalogdan doğrudan hesaplanır.
+    val pad = if (wide) 36.dp else 16.dp
+    val films = remember(vm.allFilms) { vm.categoryRows(vm.allFilms.filterNot(com.iptvplayer.app.data.Adult::isSteamy)) }
+    val shows = remember(vm.allSeries, vm.freeSeries) { vm.categoryRows((vm.freeSeries + vm.allSeries).distinctBy { it.url }) }
+    val steamy = vm.steamyFilms
+    if (films.isEmpty() && shows.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             if (vm.browseLoading || vm.composing) CircularProgressIndicator(color = Accent1)
             else Text("Henüz kategori yok. Ayarlar'dan film kaynaklarını aç ya da IPTV hesabı ekle.", color = Muted, textAlign = TextAlign.Center, modifier = Modifier.padding(24.dp))
         }
         return
     }
-    androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
-        columns = androidx.compose.foundation.lazy.grid.GridCells.Adaptive(if (wide) 190.dp else 140.dp),
-        contentPadding = PaddingValues(horizontal = pad, vertical = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = Modifier.fillMaxSize(),
-    ) {
-        val full = androidx.compose.foundation.lazy.grid.GridItemSpan(Int.MAX_VALUE)
-        // IPTV hesabının kategorileri en üstte (sahip 2026-12-12)
-        if (iptv.isNotEmpty()) item(span = { full }) { CategoryHeader("IPTV kategorileri") }
-        iptv.forEach { (g, list) -> item(key = "ci_$g") { GenreTile(g, wide, list.size) {
-            vm.openAll(g, list, inTab = Tab.CATEGORIES) } } }
-        if (films.isNotEmpty()) item(span = { full }) { CategoryHeader("Film kategorileri") }
-        films.forEach { (g, list) -> item(key = "cf_$g") { GenreTile(genreLabel(g), wide, list.size) { vm.openGenre(g) } } }
-        if (shows.isNotEmpty()) item(span = { full }) { CategoryHeader("Dizi kategorileri") }
-        shows.forEach { (g, list) -> item(key = "cs_$g") { GenreTile(genreLabel(g), wide, list.size) {
-            vm.openAll(genreLabel(g) + " dizileri", list, inTab = Tab.CATEGORIES) } } }
+    @Composable
+    fun row(name: String, count: Int, onClick: () -> Unit) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = pad, vertical = 4.dp)
+                .tvCard(outline = false, shape = RoundedCornerShape(12.dp), onClick = onClick)
+                .background(SurfaceColor).padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(genreLabel(name), color = Color.White, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            Text("$count", color = Muted, style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.width(8.dp))
+            Text("›", color = Muted, fontSize = 22.sp)
+        }
+    }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 12.dp)) {
+        if (films.isNotEmpty()) item { Box(Modifier.padding(horizontal = pad)) { CategoryHeader("Film kategorileri") } }
+        items(films, key = { "cf_" + it.first }) { (g, list) -> row(g, list.size) { vm.openAll(genreLabel(g), list, inTab = Tab.CATEGORIES) } }
+        if (steamy.isNotEmpty()) item(key = "cf_steamy") { row(STEAMY_TITLE, steamy.size) { vm.openAll(STEAMY_TITLE, steamy, inTab = Tab.CATEGORIES) } }
+        if (shows.isNotEmpty()) item { Box(Modifier.padding(horizontal = pad, vertical = 8.dp)) { CategoryHeader("Dizi kategorileri") } }
+        items(shows, key = { "cs_" + it.first }) { (g, list) -> row(g, list.size) { vm.openAll(genreLabel(g) + " dizileri", list, inTab = Tab.CATEGORIES) } }
     }
 }
 
@@ -588,7 +593,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
             if (hero != null) HeroCard(hero, wide, heroH, pad, firstFocus, onFocused = { f -> heroHasFocus.value = f; if (f) scrollTop() }, down = if (rowReady.value) rowFocus else FocusRequester.Default,
                 onReady = { heroReady.value = it }, dots = heroes.size to heroIndex,
                 inList = vm.inMyList(hero), onList = { vm.toggleMyList(hero) },
-                onPlay = { if (hero.isSeries) open(hero) else PlayerActivity.start(context, listOf(hero), 0, dub = vm.shouldAutoDub(hero)) },
+                onPlay = { if (hero.isSeries) open(hero) else vm.playQueue(hero).let { (q, qi) -> PlayerActivity.start(context, q, qi, dub = vm.shouldAutoDub(hero)) } },
                 onInfo = { open(hero) })
             else Box(Modifier.padding(horizontal = pad).fillMaxWidth().height(heroH).clip(RoundedCornerShape(16.dp)).background(SurfaceColor), contentAlignment = Alignment.Center) {
                 if (vm.browseLoading) CircularProgressIndicator(color = Accent1)
@@ -975,7 +980,7 @@ private fun DetailsOverlay(vm: MainViewModel, c: Channel, wide: Boolean) {
     // TV: 5 saniye içinde hiçbir tuşa basılmazsa film kendiliğinden açılır (sahip isteği 2026-11-30)
     var touched by remember(c) { mutableStateOf(false) }
     var countdown by remember(c) { mutableIntStateOf(if (wide && !c.isSeries) 5 else 0) }
-    fun play() { touched = true; countdown = 0; PlayerActivity.start(context, listOf(c), 0, dub = vm.shouldAutoDub(c)) }
+    fun play() { touched = true; countdown = 0; val (q, qi) = vm.playQueue(c); PlayerActivity.start(context, q, qi, dub = vm.shouldAutoDub(c)) }
     LaunchedEffect(c) {
         while (countdown > 0 && !touched) { delay(1000); if (!touched) countdown-- }
         if (!touched && wide && !c.isSeries && vm.details == c) play()
@@ -1035,7 +1040,7 @@ private fun DetailsOverlay(vm: MainViewModel, c: Channel, wide: Boolean) {
                 }
                 Spacer(Modifier.height(6.dp))
                 if ((Lang.isForeign(c.language) || c.language == null) && !com.iptvplayer.app.data.FreeSource.isFree(c.url) && !com.iptvplayer.app.data.StreamSource.isStream(c.url))
-                    action(Icons.Rounded.Mic, "Türkçe dublajlı izle") { touched = true; PlayerActivity.start(context, listOf(c), 0, dub = true) }
+                    action(Icons.Rounded.Mic, "Türkçe dublajlı izle") { touched = true; val (q, qi) = vm.playQueue(c); PlayerActivity.start(context, q, qi, dub = true) }
             }
             // Listeme ekle ve Kapat yan yana
             Row(verticalAlignment = Alignment.CenterVertically) {
