@@ -397,24 +397,44 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun loadIptvCatalog() {
         val lists = playlists.filterNot { it.source.startsWith("archive:") || it.source.startsWith(LiveTv.PREFIX) }
         val all = lists.flatMap { p -> runCatching { store.channels(p) }.getOrDefault(emptyList()) }
-        iptvFilms = all.filter { it.kind == "movie" && !it.isSeries }.distinctBy { it.url }
-        iptvSeries = all.filter { it.isSeries }.distinctBy { it.url }
+        val vod = all.filter { it.kind == "movie" && !it.isSeries }.distinctBy { it.url }
+        // Sağlayıcı dizi bölümlerini film olarak veriyorsa ("Mehmed | 94. Bölüm") bölümler tek dizide toplanır (sahip 2026-12-12)
+        val (eps, films) = vod.partition { EPISODE.containsMatchIn(it.name) }
+        val groups = eps.groupBy { seriesName(it.name) }.filterKeys { it.isNotBlank() }
+        val virtual = groups.map { (name, list) ->
+            val sorted = list.sortedBy { episodeNo(it.name) }
+            val key = "iptv-group://" + name.lowercase(java.util.Locale("tr")).filter { it.isLetterOrDigit() }
+            groupEpisodes[key] = sorted.map { it.copy(name = episodeNo(it.name).let { n -> if (n > 0) "$n. Bölüm" else it.name }, group = "Bölümler") }
+            sorted.last().copy(name = name, url = key, kind = "series", group = sorted.last().group)
+        }
+        iptvFilms = films
+        iptvSeries = (all.filter { it.isSeries } + virtual).distinctBy { it.url }
     }
 
-    private fun reloadIptvCatalog() { viewModelScope.launch { loadIptvCatalog(); composeCatalogNow() } }
+    private val groupEpisodes = java.util.concurrent.ConcurrentHashMap<String, List<Channel>>()
+    private val EPISODE = Regex("(?i)(\\d+)\\s*\\.?\\s*bölüm|\\bS\\d{1,2}\\s*E(\\d{1,4})\\b|\\bepisode\\s*(\\d+)")
+    private fun episodeNo(n: String) = EPISODE.find(n)?.groupValues?.drop(1)?.firstOrNull { it.isNotBlank() }?.toIntOrNull() ?: 0
+    private fun seriesName(n: String) = n.substring(0, EPISODE.find(n)?.range?.first ?: n.length)
+        .replace(Regex("(?i)\\bS\\d{1,2}\\s*$"), "").trim().trimEnd('|', '-', '–', ':', '.', ' ').trim()
+
+    private fun reloadIptvCatalog() {
+        viewModelScope.launch { runCatching { withContext(Dispatchers.Default) { loadIptvCatalog() } }; composeCatalog() }
+    }
 
     private var composeJob: kotlinx.coroutines.Job? = null
 
     /** Katalog arka planda hesaplanır (14 bin içerik; ana iş parçacığında uygulama donuyordu). */
     private fun composeCatalog() {
         composeJob?.cancel()
-        composeJob = viewModelScope.launch { composeCatalogNow() }
+        composeJob = viewModelScope.launch {
+            try { composeCatalogNow() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { message = "Katalog hazırlanamadı: ${e.message}" }
+        }
     }
 
     private class Built(
         val streamFilms: List<Channel>, val streamSeries: List<Channel>, val allFilms: List<Channel>, val allSeries: List<Channel>,
         val steamy: List<Channel>, val top: List<Channel>, val home: List<Channel>, val genres: List<Pair<String, List<Channel>>>,
-        val freeSeries: List<Channel>,
+        val freeSeries: List<Channel>, val seriesGenres: List<Pair<String, List<Channel>>>,
     )
 
     private suspend fun composeCatalogNow() {
@@ -429,12 +449,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val ready = interleave(if (inApp) yt.filterNot { isBroken(it) } else emptyList(), sF.filter { recentEnough(it) })
             val films = com.iptvplayer.app.data.Adult.demoteSteamy(if (iF.isEmpty()) ready else interleave(iF, ready))
             val (steamy, clean) = films.partition(com.iptvplayer.app.data.Adult::isSteamy)
+            val fS = com.iptvplayer.app.data.Adult.demoteSteamy(sS.filter { recentEnough(it) })
             Built(sF, sS, films, iS + if (inApp) arch else emptyList(), steamy, topRated(clean), clean.take(30), genreRows(clean),
-                com.iptvplayer.app.data.Adult.demoteSteamy(sS.filter { recentEnough(it) }))
+                fS, genreRows(fS + iS))
         }
         streamFilms = b.streamFilms; streamSeries = b.streamSeries
         allFilms = b.allFilms; allSeries = b.allSeries; homeSeries = b.allSeries.take(30)
-        steamyFilms = b.steamy; topFilms = b.top; homeFilms = b.home; homeGenres = b.genres; freeSeries = b.freeSeries
+        steamyFilms = b.steamy; topFilms = b.top; homeFilms = b.home; homeGenres = b.genres; freeSeries = b.freeSeries; seriesGenres = b.seriesGenres
     }
 
     /** İki listeyi sırayla karıştırır (a1, b1, a2, b2…), kalanlar sona. */
@@ -485,7 +506,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (c.isSeries) viewModelScope.launch {
             try {
                 episodes = withContext(Dispatchers.IO) {
-                    if (c.url.startsWith(com.iptvplayer.app.data.XtreamSource.SERIES_SCHEME)) com.iptvplayer.app.data.XtreamSource.episodes(c.url, c.name)
+                    if (c.url.startsWith("iptv-group://")) groupEpisodes[c.url].orEmpty()
+                    else if (c.url.startsWith(com.iptvplayer.app.data.XtreamSource.SERIES_SCHEME)) com.iptvplayer.app.data.XtreamSource.episodes(c.url, c.name)
                     else ArchiveSource.episodes(c.url.removePrefix(ArchiveSource.SERIES_SCHEME), c.name)
                 }.map { it.copy(language = c.language) }
                 if (episodes.isNullOrEmpty()) episodesError = "Bu dizide oynatılabilir bölüm bulunamadı."
@@ -513,7 +535,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 yt?.let { youtubeFilms = it.await() }
                 st?.let { streamAll = it.await() }
                 freeFilms = emptyList()
-                loadIptvCatalog()
+                runCatching { withContext(Dispatchers.Default) { loadIptvCatalog() } }
                 composeCatalogNow()
                 catalogReady = true
                 archiveSeries = catalog(ArchiveSource.SOURCE_SERIES, "Diziler").filter { recentEnough(it) }
@@ -554,14 +576,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun openGenre(genre: String) = openAll(genreLabel(genre), homeGenres.firstOrNull { it.first == genre }?.second ?: emptyList())
 
     /** Dizi türleri (Kategoriler sayfası). */
-    val seriesGenres: List<Pair<String, List<Channel>>> get() = genreRows(freeSeries)
+    var seriesGenres by mutableStateOf<List<Pair<String, List<Channel>>>>(emptyList()); private set
 
     /** Tür sıraları: önce sahibin sırası (2026-11-30), sonra kalanlar büyükten küçüğe. Film birden çok türde yer alabilir. */
     private fun genreRows(list: List<Channel>): List<Pair<String, List<Channel>>> {
-        val counts = list.flatMap { it.genres.ifEmpty { listOf(it.group) } }.groupingBy { it }.eachCount()
-        return counts.keys.sortedWith(compareBy<String>({ GENRE_ORDER.indexOf(it).let { i -> if (i < 0) Int.MAX_VALUE else i } }, { -(counts[it] ?: 0) }))
+        // Tek geçişte gruplanır (IPTV hesabıyla on binlerce içerik ve yüzlerce kategori olabiliyor)
+        val buckets = LinkedHashMap<String, MutableList<Channel>>()
+        for (c in list) for (g in c.genres.ifEmpty { listOf(c.group) }.distinct()) buckets.getOrPut(g) { ArrayList() }.add(c)
+        return buckets.keys.sortedWith(compareBy<String>({ GENRE_ORDER.indexOf(it).let { i -> if (i < 0) Int.MAX_VALUE else i } }, { -(buckets[it]?.size ?: 0) }))
             .filter { it.isNotBlank() && it != "Diğer" }
-            .map { g -> g to list.filter { g in it.genres || (it.genres.isEmpty() && it.group == g) } }
+            .map { g -> g to buckets.getValue(g) }
     }
 
     fun searchResults(): List<Channel> {
