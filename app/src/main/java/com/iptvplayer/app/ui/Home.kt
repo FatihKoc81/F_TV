@@ -774,7 +774,7 @@ private fun SteamyRow(vm: MainViewModel, wide: Boolean, pad: Dp, open: (Channel)
     ExpandRow(STEAMY_TITLE, vm.steamyFilms, wide, pad, onAll = { vm.openAll(STEAMY_TITLE, vm.steamyFilms) }, onOpen = open)
 
 /** Kart sırası: TV'de odaklanan kart yataya genişler, altında bilgisi görünür. */
-@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp, numbered: Boolean = false,
                       firstFocus: FocusRequester? = null, firstReady: androidx.compose.runtime.MutableState<Boolean>? = null,
@@ -822,10 +822,11 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
         // TV: sıra kenar boşluklarının içinde kalır (9. kart sağ boşluğa taşmaz); 6dp pay seçili kartın büyümesi için
         // Geçiş (sahip videosu 2026-12-13, kartlar sağa sola zıplıyordu): TV'de sıranın kendi "odağı görünür yap" kaydırması kapalı;
         // seçilen kart tek bir kaydırmayla sıranın başına gelir (iki kaydırma birbiriyle yarışıyordu)
-        val rowSpec = remember(wide) {
+        val parentSpec = androidx.compose.foundation.gestures.LocalBringIntoViewSpec.current
+        val rowSpec = remember(wide, parentSpec) {
             object : androidx.compose.foundation.gestures.BringIntoViewSpec {
                 override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float =
-                    if (wide) 0f else androidx.compose.foundation.gestures.BringIntoViewSpec.Default.calculateScrollDistance(offset, size, containerSize)
+                    if (wide) 0f else parentSpec.calculateScrollDistance(offset, size, containerSize)
             }
         }
         androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides rowSpec) {
