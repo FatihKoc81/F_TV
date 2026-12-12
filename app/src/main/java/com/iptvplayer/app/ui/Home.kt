@@ -774,7 +774,7 @@ private fun SteamyRow(vm: MainViewModel, wide: Boolean, pad: Dp, open: (Channel)
     ExpandRow(STEAMY_TITLE, vm.steamyFilms, wide, pad, onAll = { vm.openAll(STEAMY_TITLE, vm.steamyFilms) }, onOpen = open)
 
 /** Kart sırası: TV'de odaklanan kart yataya genişler, altında bilgisi görünür. */
-@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp, numbered: Boolean = false,
                       firstFocus: FocusRequester? = null, firstReady: androidx.compose.runtime.MutableState<Boolean>? = null,
@@ -822,10 +822,11 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
         // TV: sıra kenar boşluklarının içinde kalır (9. kart sağ boşluğa taşmaz); 6dp pay seçili kartın büyümesi için
         // Geçiş (sahip videosu 2026-12-13, kartlar sağa sola zıplıyordu): TV'de sıranın kendi "odağı görünür yap" kaydırması kapalı;
         // seçilen kart tek bir kaydırmayla sıranın başına gelir (iki kaydırma birbiriyle yarışıyordu)
-        val rowSpec = remember(wide) {
+        val parentSpec = androidx.compose.foundation.gestures.LocalBringIntoViewSpec.current
+        val rowSpec = remember(wide, parentSpec) {
             object : androidx.compose.foundation.gestures.BringIntoViewSpec {
                 override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float =
-                    if (wide) 0f else androidx.compose.foundation.gestures.BringIntoViewSpec.Default.calculateScrollDistance(offset, size, containerSize)
+                    if (wide) 0f else parentSpec.calculateScrollDistance(offset, size, containerSize)
             }
         }
         androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides rowSpec) {
@@ -852,7 +853,8 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
                                 } }
                                 else if (focused == i) focused = -1
                             }
-                            .then(if (onAll != null && i == shown.lastIndex) Modifier.focusProperties { right = allFocus } else Modifier)
+                            // Başlık gizliyse "Tümünü Gör" yok: oraya geçmeye çalışmak uygulamayı çökertiyordu (1.0.157, son karttan sağa basınca)
+
                             .then(if (i == 0) Modifier.focusRequester(firstReq) else Modifier)
                             // İlk filmde sola basınca odak alt sıraya kaçıp sayfa takılıyordu (sahip videosu 2026-12-12)
                             .then(if (i == 0 && wide) Modifier.focusProperties { left = FocusRequester.Cancel } else Modifier)
@@ -882,6 +884,23 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
                                 .background(Accent1).padding(horizontal = 9.dp, vertical = 2.dp))
                         else if (Lang.isForeign(c.language) && !com.iptvplayer.app.data.FreeSource.isFree(c.url)) Text("🎙", modifier = Modifier.align(Alignment.TopEnd).padding(6.dp))
                         }
+                    }
+                }
+            }
+            // Son kartın sağında aynı hizada "Tüm filmler" kartı; basınca listenin tamamı açılır (sahip 2026-12-13)
+            if (onAll != null && list.size > shown.size) item(key = "all_card") {
+                val cardShape = RoundedCornerShape(if (wide) 12.dp else 6.dp)
+                Box(Modifier.width(if (wide) tvPoster else h * 2 / 3).height(h)
+                    .tvCard(outline = false, shape = cardShape, onClick = onAll)
+                    .border(1.5.dp, Accent1, cardShape)
+                    .background(Brush.verticalGradient(listOf(Color(0xFF2A0A0E), Color(0xFF111111)))),
+                    contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(8.dp)) {
+                        Icon(Icons.Rounded.GridView, null, tint = Color.White, modifier = Modifier.size(if (wide) 40.dp else 28.dp))
+                        Spacer(Modifier.height(8.dp))
+                        Text(if (numbered) "Tüm filmler" else "Tümünü gör", color = Color.White, fontWeight = FontWeight.Black, textAlign = TextAlign.Center,
+                            style = if (wide) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelLarge)
+                        Text("${list.size} ›", color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
