@@ -405,7 +405,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val all = lists.flatMap { p -> runCatching { store.channels(p) }.getOrDefault(emptyList()) }
         // M3U ile eklenen hesaplarda "kind" yoktur: adresten anlaşılır (/movie/, /series/, .mp4/.mkv…)
         val vod = all.filter { !it.isSeries && (it.kind == "movie" || (it.kind == null && looksVod(it.url))) }.distinctBy { it.url }
-            .map(::enrichIptv)
+            .map { enrichIptv(tidyIptv(it)) }
         // Sağlayıcı dizi bölümlerini film olarak veriyorsa ("Mehmed | 94. Bölüm") bölümler tek dizide toplanır (sahip 2026-12-12)
         val (eps, films) = vod.partition { EPISODE.containsMatchIn(it.name) }
         val groups = eps.groupBy { seriesName(it.name) }.filterKeys { it.isNotBlank() }
@@ -416,7 +416,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             sorted.last().copy(name = name, url = key, kind = "series", group = sorted.last().group)
         }
         iptvFilms = films
-        iptvSeries = (all.filter { it.isSeries } + virtual).distinctBy { it.url }
+        iptvSeries = (all.filter { it.isSeries }.map(::tidyIptv) + virtual).distinctBy { it.url }
+    }
+
+    /**
+     * IPTV adları ve kategorileri sadeleşir (sahip 2026-12-12): "Backrooms | 2026 | 6.7 | NF" -> "Backrooms" (yıl 2026, puan 6.7);
+     * "Film • TR ⇒ Aksiyon Filmleri" -> "Aksiyon Filmleri".
+     */
+    private fun tidyIptv(c: Channel): Channel {
+        val parts = c.name.split('|').map { it.trim() }.filter { it.isNotEmpty() }
+        var year = c.year; var score = c.score; val rest = ArrayList<String>()
+        parts.forEachIndexed { i, p ->
+            when {
+                i > 0 && Regex("^(19|20)\\d{2}$").matches(p) -> year = year ?: p.toInt()
+                i > 0 && Regex("^\\d{1,2}([.,]\\d)?$").matches(p) -> p.replace(',', '.').toDoubleOrNull()?.takeIf { it in 0.1..10.0 }?.let { score = score ?: it }
+                i > 0 && p.length <= 4 -> {} // NF, TR, HD gibi etiketler
+                else -> rest += p
+            }
+        }
+        val name = rest.joinToString(" - ").ifBlank { c.name }.replace(Regex("\\s*\\((19|20)\\d{2}\\)\\s*$"), "").trim()
+        val group = c.group.substringAfterLast('⇒').substringAfterLast("=>").substringAfter("• ").trim().ifBlank { c.group }
+        return c.copy(name = name, year = year, score = score, votes = c.votes ?: if (score != null && c.score == null) 200 else null, group = group)
     }
 
     private fun looksVod(u: String): Boolean {
@@ -494,7 +514,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val fS = com.iptvplayer.app.data.Adult.demoteSteamy(sS.filter { recentEnough(it) })
             Built(sF, sS, films, iS + if (inApp) arch else emptyList(), steamy, topRated(clean), clean.take(30), genreRows(clean),
                 fS, genreRows(fS + iS),
-                (iF + iS).groupBy { it.group }.filterKeys { it.isNotBlank() }.toList().sortedBy { (g, _) -> (if (g.startsWith("Dizi")) "1" else "0") + g })
+                (iF.groupBy { it.group } + iS.groupBy { "Dizi • " + it.group }).filterKeys { it.isNotBlank() && it != "Dizi • " }.toList()
+                    .sortedBy { (g, _) -> (if (g.startsWith("Dizi • ")) "1" else "0") + g })
         }
         streamFilms = b.streamFilms; streamSeries = b.streamSeries
         allFilms = b.allFilms; allSeries = b.allSeries; homeSeries = b.allSeries.take(30)

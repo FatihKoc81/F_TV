@@ -297,7 +297,10 @@ private val LocalRowSnap = androidx.compose.runtime.staticCompositionLocalOf<(Fl
 private fun TopNav(vm: MainViewModel, wide: Boolean, onSettings: () -> Unit, onHelp: () -> Unit, down: FocusRequester) {
     if (wide) { TvNav(vm, onSettings, onHelp, down); return }
     Row(
-        Modifier.fillMaxWidth().onFocusChanged { TvFocus.navFocused = it.hasFocus }.focusProperties { this.down = down }
+        Modifier.fillMaxWidth()
+            // Kaydırınca afişler sekmelerin altında okunmuyordu: Netflix gibi üstten koyu geçiş (sahip 2026-12-12)
+            .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.92f), Color.Black.copy(alpha = 0.75f), Color.Transparent)))
+            .onFocusChanged { TvFocus.navFocused = it.hasFocus }.focusProperties { this.down = down }
             .padding(horizontal = if (wide) 36.dp else 10.dp, vertical = if (wide) 14.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
