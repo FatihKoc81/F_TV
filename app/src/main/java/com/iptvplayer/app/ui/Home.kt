@@ -1364,10 +1364,10 @@ private fun PhoneDetails(vm: MainViewModel, c: Channel) {
                     Text("HD", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
                         modifier = Modifier.border(1.5.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(3.dp)).padding(horizontal = 4.dp))
                 }
-                if (rank in 0..99) Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (rank >= 0) Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.background(Accent1, RoundedCornerShape(3.dp)).padding(horizontal = 4.dp, vertical = 1.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text("TOP", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Black, lineHeight = 9.sp)
-                        Text("100", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Black, lineHeight = 13.sp)
+                        Text("1000", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Black, lineHeight = 13.sp)
                     }
                     Spacer(Modifier.width(10.dp))
                     Text("En yüksek puanlılarda ${rank + 1}. sırada", color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
