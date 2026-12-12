@@ -462,8 +462,10 @@ private fun LogoMenu(vm: MainViewModel, wide: Boolean, onSettings: () -> Unit, o
             entry(Icons.Rounded.Login, "IPTV hesabı ekle", "Xtream Codes") { add = true }
             entry(Icons.Rounded.PlaylistAdd, "M3U listesi ekle") { add = false }
             entry(Icons.Rounded.ViewList, "Listelerim ve hesaplarım") { vm.selectTab(Tab.LISTS) }
-            entry(Icons.Rounded.Mic, "Dublaj sunucusu girişi", action = onSettings)
-            entry(Icons.Rounded.RecordVoiceOver, "Ses Stüdyosu") { vm.openStudio() }
+            if (vm.dubEnabled) {
+                entry(Icons.Rounded.Mic, "Dublaj sunucusu girişi", action = onSettings)
+                entry(Icons.Rounded.RecordVoiceOver, "Ses Stüdyosu") { vm.openStudio() }
+            }
             entry(Icons.Rounded.Settings, "Ayarlar") { vm.settingsOpen = true; vm.settingsPage = null }
             entry(Icons.Rounded.Info, "Yardım", action = onHelp)
             entry(Icons.Rounded.SystemUpdate, "Güncellemeleri denetle") { vm.checkUpdate() }
@@ -1040,7 +1042,7 @@ private fun DetailsOverlay(vm: MainViewModel, c: Channel, wide: Boolean) {
                     Text(if (countdown > 0 && !touched) "Oynat  ·  $countdown" else "Oynat", color = Color.Black, fontWeight = FontWeight.Bold)
                 }
                 Spacer(Modifier.height(6.dp))
-                if ((Lang.isForeign(c.language) || c.language == null) && !com.iptvplayer.app.data.FreeSource.isFree(c.url) && !com.iptvplayer.app.data.StreamSource.isStream(c.url))
+                if (vm.dubEnabled && (Lang.isForeign(c.language) || c.language == null) && !com.iptvplayer.app.data.FreeSource.isFree(c.url) && !com.iptvplayer.app.data.StreamSource.isStream(c.url))
                     action(Icons.Rounded.Mic, "Türkçe dublajlı izle") { touched = true; val (q, qi) = vm.playQueue(c); PlayerActivity.start(context, q, qi, dub = true) }
             }
             // Listeme ekle ve Kapat yan yana
