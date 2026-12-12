@@ -50,22 +50,22 @@ jobs:
           ./gradlew --no-daemon testDebugUnitTest assembleRelease -PversionCode=$N -PupdateRepo=${{ github.repository }}
           APK_PATH=$(find app/build/outputs/apk/release -maxdepth 1 -type f -name '*.apk' -print -quit)
           if [ -z "$APK_PATH" ]; then echo 'Release APK bulunamadı'; find app/build/outputs/apk -type f -print; exit 1; fi
-          cp "$APK_PATH" IPTV-Player.apk
+          cp "$APK_PATH" F-TV.apk
           rm -rf app/keystore
 
       - name: APK'yı Actions çıktısı olarak yükle
         uses: actions/upload-artifact@v4
         with:
           name: IPTV-Player
-          path: IPTV-Player.apk
+          path: F-TV.apk
 
       - name: Release oluştur (telefondan kolay indirme)
         if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.${{ env.N }}
-          name: IPTV Player 1.0.${{ env.N }}
-          files: IPTV-Player.apk
+          name: F TV 1.0.${{ env.N }}
+          files: F-TV.apk
           make_latest: true
           body: |
-            Telefona veya Android TV'ye kurmak için **IPTV-Player.apk** dosyasını indirin.
+            Telefona veya Android TV'ye kurmak için **F-TV.apk** dosyasını indirin.
