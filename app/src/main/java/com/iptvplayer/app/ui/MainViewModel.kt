@@ -44,6 +44,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var updateProgress by mutableStateOf<Float?>(null); private set
     var updateMessage by mutableStateOf<String?>(null)
     var updateChecking by mutableStateOf(false); private set
+    /** APEX'teki gibi güncelleme kartı (elle denetleyince her sekmede açılır; sahip 2026-12-12) */
+    var updateDialog by mutableStateOf(false)
     private var downloaded: File? = null
 
     var updateSource by mutableStateOf(store.updateSource()); private set
@@ -80,14 +82,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun checkUpdate(silent: Boolean = false) {
+        if (!silent) updateDialog = true
         if (updateChecking) return
         updateChecking = true
         viewModelScope.launch {
             try {
                 update = withContext(Dispatchers.IO) { Updater.check() }
-                if (!silent && update == null) updateMessage = "Uygulama güncel (sürüm ${Updater.currentName})."
             } catch (e: Exception) {
-                if (!silent) updateMessage = e.message
+                if (!silent) { updateDialog = false; updateMessage = e.message }
             } finally {
                 updateChecking = false
             }

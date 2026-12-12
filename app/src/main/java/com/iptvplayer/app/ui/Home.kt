@@ -159,6 +159,7 @@ fun App(vm: MainViewModel) {
 
     if (showSettings) DubSettingsDialog(vm) { showSettings = false; if (vm.showStudio) vm.loadStudio() }
     if (showHelp) HelpDialog(vm) { showHelp = false }
+    if (vm.updateDialog) ApexUpdateCard(vm)
     vm.updateMessage?.let { msg ->
         AlertDialog(
             onDismissRequest = { vm.updateMessage = null },
@@ -1282,5 +1283,54 @@ private fun MyListPage(vm: MainViewModel, wide: Boolean) {
             confirmButton = { TextButton(onClick = { vm.delete(p); toDelete = null }) { Text("Sil") } },
             dismissButton = { TextButton(onClick = { toDelete = null }) { Text("Vazgeç") } },
         )
+    }
+}
+
+
+/**
+ * Güncelleme kartı APEX'teki ile aynı (sahip 2026-12-12): lacivert #0B1528 kart, 2 dp #2F7BE5 çerçeve, 24 dp köşe;
+ * "İNDİR VE KUR" kartın içinde indirir ("İNDİRİLİYOR %N" + çubuk), sonra kurulum ekranını açar; "ŞİMDİ DEĞİL" kapatır.
+ */
+@Composable
+private fun ApexUpdateCard(vm: MainViewModel) {
+    val u = vm.update
+    val p = vm.updateProgress
+    val close = { vm.updateDialog = false }
+    androidx.compose.ui.window.Dialog(onDismissRequest = close) {
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Color(0xFF0B1528))
+                .border(2.dp, Color(0xFF2F7BE5), RoundedCornerShape(24.dp)).padding(start = 22.dp, end = 22.dp, top = 26.dp, bottom = 22.dp),
+        ) {
+            Text("IPTV PLAYER GÜNCELLEMESİ", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.4.sp)
+            val body = when {
+                vm.updateChecking -> "Güncellemeler denetleniyor…"
+                u == null -> "Uygulama güncel (sürüm ${com.iptvplayer.app.update.Updater.currentName})."
+                p == null -> "IPTV Player ${u.versionName} sürümü indirilsin ve kurulsun mu?"
+                p >= 1f -> "İndirme tamam (%100). Kurulum ekranında “Güncelle”ye dokun."
+                else -> "IPTV Player indiriliyor, uygulamadan çıkma."
+            }
+            Text(body, color = Color(0xFFC9D3E6), fontSize = 16.sp, lineHeight = 20.sp, modifier = Modifier.padding(top = 12.dp))
+            if (p != null) Box(Modifier.padding(top = 14.dp).fillMaxWidth().height(8.dp).clip(CircleShape).background(Color(0xFF1B2A47))) {
+                Box(Modifier.fillMaxWidth(p.coerceIn(0f, 1f)).fillMaxHeight().clip(CircleShape)
+                    .background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color(0xFF2F7BE5), Color(0xFF4EA0FF)))))
+            }
+            @Composable
+            fun button(label: String, stroke: Color, text: Color, top: Int, onClick: () -> Unit) = Box(
+                Modifier.padding(top = top.dp).fillMaxWidth().height(54.dp).clip(RoundedCornerShape(18.dp))
+                    .border(2.dp, stroke, RoundedCornerShape(18.dp)).clickable(onClick = onClick),
+                contentAlignment = Alignment.Center,
+            ) { Text(label, color = text, fontSize = 16.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp) }
+            if (u != null && !vm.updateChecking) {
+                val label = when {
+                    p == null -> "İNDİR VE KUR"
+                    p >= 1f -> "KUR"
+                    else -> "İNDİRİLİYOR %${(p * 100).toInt()}"
+                }
+                button(label, Color(0xFF2F7BE5), Color(0xFF4EA0FF), 22) { if (p == null || p >= 1f) vm.downloadAndInstall() }
+                button("ŞİMDİ DEĞİL", Color(0xFF4D5A70), Color(0xFFC9D3E6), 12, close)
+            } else if (!vm.updateChecking) {
+                button("TAMAM", Color(0xFF2F7BE5), Color(0xFF4EA0FF), 22, close)
+            }
+        }
     }
 }
