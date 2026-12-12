@@ -89,7 +89,7 @@ object Updater {
     fun download(context: Context, info: UpdateInfo, progress: (Float) -> Unit): File {
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
         dir.listFiles()?.forEach { it.delete() }
-        val out = File(dir, "IPTV-Player-${info.versionCode}.apk")
+        val out = File(dir, "F-TV-${info.versionCode}.apk")
         var url = info.apkUrl
         repeat(5) {
             val c = URL(url).openConnection() as HttpURLConnection
