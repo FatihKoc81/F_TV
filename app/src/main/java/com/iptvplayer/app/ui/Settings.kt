@@ -105,9 +105,9 @@ private fun androidx.compose.foundation.lazy.LazyListScope.contentItems(vm: Main
             color = Muted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 6.dp))
     }
     item { SettingRow(if (vm.builtInCatalog) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked, "IPTV + hazır filmler ve diziler",
-        "Hepsi birlikte (${vm.iptvFilms.size} IPTV filmi + hazır filmler)") { vm.setBuiltInCatalog(true) } }
+        "Hepsi birlikte (${vm.iptvFilms.size} IPTV filmi + hazır filmler)") { vm.chooseBuiltInCatalog(true) } }
     item { SettingRow(if (!vm.builtInCatalog) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked, "Yalnızca IPTV filmleri ve dizileri",
-        "Hazır filmler kapalı (${vm.iptvFilms.size} film, ${vm.iptvSeries.size} dizi)") { vm.setBuiltInCatalog(false) } }
+        "Hazır filmler kapalı (${vm.iptvFilms.size} film, ${vm.iptvSeries.size} dizi)") { vm.chooseBuiltInCatalog(false) } }
 }
 
 private fun androidx.compose.foundation.lazy.LazyListScope.memberItems(vm: MainViewModel) {

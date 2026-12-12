@@ -376,7 +376,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var iptvSeries by mutableStateOf<List<Channel>>(emptyList()); private set
     private var archiveSeries: List<Channel> = emptyList()
 
-    fun setBuiltInCatalog(v: Boolean) {
+    fun chooseBuiltInCatalog(v: Boolean) {
         store.setBuiltInCatalog(v)
         builtInCatalog = v
         composeCatalog()
