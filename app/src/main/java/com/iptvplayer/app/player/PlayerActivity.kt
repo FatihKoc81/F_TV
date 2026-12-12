@@ -351,10 +351,39 @@ class PlayerActivity : ComponentActivity() {
             playerView.resizeMode = if (cs.zoom) androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
             else androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
         }
+        override fun back() = finish()
+        override fun rate(r: Int) {
+            val url = channels.getOrNull(index)?.url ?: return
+            getSharedPreferences("ratings", MODE_PRIVATE).edit().putInt(url, r).apply()
+            cs.rating = r
+            if (r > 0) showInfo(when (r) { 1 -> "Bana göre değil"; 2 -> "Beğendim"; else -> "Çok beğendim" })
+        }
+        override fun setBrightness(f: Float) {
+            cs.brightness = f
+            window.attributes = window.attributes.apply { screenBrightness = f.coerceIn(0.02f, 1f) }
+        }
+        /** Seslendirme ve alt yazı seçimi (yayında birden çok ses/alt yazı varsa) */
+        override fun tracks() {
+            val p = player ?: return
+            val audio = p.currentTracks.groups.count { it.type == androidx.media3.common.C.TRACK_TYPE_AUDIO }
+            val text = p.currentTracks.groups.count { it.type == androidx.media3.common.C.TRACK_TYPE_TEXT }
+            fun open(type: Int, title: String) = androidx.media3.ui.TrackSelectionDialogBuilder(this@PlayerActivity, title, p, type)
+                .setShowDisableOption(type == androidx.media3.common.C.TRACK_TYPE_TEXT).build().show()
+            when {
+                audio == 0 && text == 0 -> showInfo("Bu yayında seçilebilir seslendirme ya da alt yazı yok")
+                text == 0 -> open(androidx.media3.common.C.TRACK_TYPE_AUDIO, "Seslendirme")
+                else -> android.app.AlertDialog.Builder(this@PlayerActivity).setTitle("Seslendirme ve Alt Yazı")
+                    .setItems(arrayOf("Seslendirme", "Alt yazı")) { _, w ->
+                        if (w == 0) open(androidx.media3.common.C.TRACK_TYPE_AUDIO, "Seslendirme") else open(androidx.media3.common.C.TRACK_TYPE_TEXT, "Alt yazı")
+                    }.show()
+            }
+        }
     }
 
     private fun updateTitle() {
         val ch = channels[index]
+        cs.rating = getSharedPreferences("ratings", MODE_PRIVATE).getInt(ch.url, 0)
+        cs.brightness = window.attributes.screenBrightness.takeIf { it >= 0 } ?: 0.5f
         cs.title = com.iptvplayer.app.data.M3uParser.cleanName(ch.name)
         cs.subtitle = listOfNotNull(
             ch.group.takeIf { it.isNotBlank() }, ch.year?.toString(),
@@ -524,14 +553,14 @@ class PlayerActivity : ComponentActivity() {
                 KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP -> if (!dubMode) { play(index + 1); return true }
                 KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_DOWN -> if (!dubMode) { play(index - 1); return true }
                 KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE -> { actions.playPause(); showControls(); return true }
-                KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { actions.seekBy(15_000); return true }
-                KeyEvent.KEYCODE_MEDIA_REWIND -> { actions.seekBy(-15_000); return true }
+                KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { actions.seekBy(10_000); return true }
+                KeyEvent.KEYCODE_MEDIA_REWIND -> { actions.seekBy(-10_000); return true }
             }
             if (!cs.visible) {
                 when (event.keyCode) {
-                    // Kontroller kapalıyken: sağ/sol 15 sn, yukarı/aşağı canlıda kanal değiştirir
-                    KeyEvent.KEYCODE_DPAD_LEFT -> { actions.seekBy(-15_000); return true }
-                    KeyEvent.KEYCODE_DPAD_RIGHT -> { actions.seekBy(15_000); return true }
+                    // Kontroller kapalıyken: sağ/sol 10 sn (Netflix gibi), yukarı/aşağı canlıda kanal değiştirir
+                    KeyEvent.KEYCODE_DPAD_LEFT -> { actions.seekBy(-10_000); return true }
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> { actions.seekBy(10_000); return true }
                     KeyEvent.KEYCODE_DPAD_UP -> { if (cs.live && !dubMode) play(index + 1) else showControls(); return true }
                     KeyEvent.KEYCODE_DPAD_DOWN -> { if (cs.live && !dubMode) play(index - 1) else showControls(); return true }
                     KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> { showControls(); return true }
