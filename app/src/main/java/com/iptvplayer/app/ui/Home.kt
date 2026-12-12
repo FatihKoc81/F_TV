@@ -98,6 +98,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.outlined.ThumbUp
+import androidx.compose.material.icons.rounded.ThumbUp
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -916,6 +920,7 @@ private fun metaLine(c: Channel) = listOfNotNull(
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun DetailsOverlay(vm: MainViewModel, c: Channel, wide: Boolean) {
+    if (!wide) { PhoneDetails(vm, c); return }
     val context = LocalContext.current
     val playFocus = remember { FocusRequester() }
     // TV: 5 saniye içinde hiçbir tuşa basılmazsa film kendiliğinden açılır (sahip isteği 2026-11-30)
@@ -1311,6 +1316,174 @@ private fun ApexUpdateCard(vm: MainViewModel) {
                 button("ŞİMDİ DEĞİL", Color(0xFF4D5A70), Color(0xFFC9D3E6), 12, close)
             } else if (!vm.updateChecking) {
                 button("TAMAM", Color(0xFF2F7BE5), Color(0xFF4EA0FF), 22, close)
+            }
+        }
+    }
+}
+
+/**
+ * Telefon: film / dizi sayfası Netflix gibi (sahip 2026-12-13): geri oku, geniş resim, ad, bilgi satırı, tam genişlikte
+ * Oynat, 3 satırlık özet ("devamı" kırmızı, basınca tamamı), oyuncular, Listem / Puan Ver / Paylaş, bölümler ve Benzerleri.
+ */
+@Composable
+private fun PhoneDetails(vm: MainViewModel, c: Channel) {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("ratings", android.content.Context.MODE_PRIVATE) }
+    var rating by remember(c) { mutableIntStateOf(prefs.getInt(c.url, 0)) }
+    var expanded by remember(c) { mutableStateOf(false) }
+    var overflow by remember(c) { mutableStateOf(false) }
+    val similar = remember(c, vm.allFilms, vm.allSeries) { vm.similarTo(c) }
+    val rank = remember(c, vm.topFilms) { vm.topFilms.indexOfFirst { it.url == c.url } }
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(c) { listState.scrollToItem(0) }
+    BackHandler { vm.details = null }
+    LazyColumn(Modifier.fillMaxSize().background(Color.Black), state = listState, contentPadding = PaddingValues(bottom = 32.dp)) {
+        item {
+            Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp)) {
+                Box(Modifier.tvCard(outline = false, shape = CircleShape) { vm.details = null }.padding(10.dp)) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Geri", tint = Color.White, modifier = Modifier.size(28.dp))
+                }
+            }
+            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
+                SubcomposeAsyncImage(model = c.backdrop ?: c.logo, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            }
+        }
+        item {
+            Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                c.platforms?.let { Text(it.uppercase(java.util.Locale.forLanguageTag("tr")), color = Accent1, fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleMedium) }
+                Text(displayTitle(c), color = Color.White, fontWeight = FontWeight.Black, style = MaterialTheme.typography.headlineMedium)
+                Spacer(Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    c.year?.let { Text("$it", color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.titleMedium) }
+                    c.age?.let { Text(it, color = Color.White, style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.background(Color.White.copy(alpha = 0.22f), RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 2.dp)) }
+                    val dur = c.seasons?.let { s -> "$s sezon" + (c.episodes?.let { e -> " · $e bölüm" } ?: "") }
+                        ?: c.runtime?.let { m -> if (m >= 60) "${m / 60} sa. ${m % 60} dk." else "$m dk." }
+                    dur?.let { Text(it, color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.titleMedium) }
+                    c.score?.let { Text("★ %.1f".format(it), color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.titleMedium) }
+                    Text("HD", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.border(1.5.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(3.dp)).padding(horizontal = 4.dp))
+                }
+                if (rank in 0..99) Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.background(Accent1, RoundedCornerShape(3.dp)).padding(horizontal = 4.dp, vertical = 1.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("TOP", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Black, lineHeight = 9.sp)
+                        Text("100", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Black, lineHeight = 13.sp)
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Text("En yüksek puanlılarda ${rank + 1}. sırada", color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                }
+                Spacer(Modifier.height(14.dp))
+                Row(Modifier.fillMaxWidth().height(50.dp).clip(RoundedCornerShape(4.dp)).background(Color.White)
+                    .tvCard(outline = false, shape = RoundedCornerShape(4.dp)) {
+                        if (c.isSeries) vm.episodes?.firstOrNull()?.let { PlayerActivity.start(context, vm.episodes!!, 0) }
+                        else { val (q, qi) = vm.playQueue(c); PlayerActivity.start(context, q, qi, dub = vm.shouldAutoDub(c)) }
+                    }, horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.PlayArrow, null, tint = Color.Black, modifier = Modifier.size(30.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (c.isSeries) "1. Bölümü Oynat" else "Oynat", color = Color.Black, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge)
+                }
+                if (vm.dubEnabled && !c.isSeries && Lang.isForeign(c.language)) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(Modifier.fillMaxWidth().height(50.dp).clip(RoundedCornerShape(4.dp)).background(Color.White.copy(alpha = 0.16f))
+                        .tvCard(outline = false, shape = RoundedCornerShape(4.dp)) { val (q, qi) = vm.playQueue(c); PlayerActivity.start(context, q, qi, dub = true) },
+                        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.Mic, null, tint = Color.White); Spacer(Modifier.width(8.dp))
+                        Text("Türkçe dublajlı izle", color = Color.White, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
+                    }
+                }
+                cleanDescription(c.description)?.let { d ->
+                    Spacer(Modifier.height(14.dp))
+                    Text(d, color = Color.White, style = MaterialTheme.typography.bodyLarge, maxLines = if (expanded) Int.MAX_VALUE else 3,
+                        overflow = TextOverflow.Ellipsis, onTextLayout = { if (!expanded) overflow = it.hasVisualOverflow })
+                    if (overflow && !expanded) Text("devamı", color = Accent1, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.clickable { expanded = true }.padding(vertical = 2.dp))
+                }
+                Spacer(Modifier.height(8.dp))
+                if (c.cast.isNotEmpty()) Text("Başroldekiler: " + c.cast.joinToString(", "), color = Color.White.copy(alpha = 0.6f), style = MaterialTheme.typography.bodyMedium)
+                if (c.directors.isNotEmpty()) Text((if (c.kind == "show") "Yaratıcı: " else "Yönetmen: ") + c.directors.joinToString(", "),
+                    color = Color.White.copy(alpha = 0.6f), style = MaterialTheme.typography.bodyMedium)
+                Spacer(Modifier.height(16.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    @Composable
+                    fun action(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
+                        Column(Modifier.width(96.dp).tvCard(outline = false, shape = RoundedCornerShape(10.dp), onClick = onClick).padding(vertical = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(icon, label, tint = Color.White, modifier = Modifier.size(32.dp))
+                            Spacer(Modifier.height(4.dp))
+                            Text(label, color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                    action(if (vm.inMyList(c)) Icons.Rounded.Check else Icons.Rounded.Add, "Listem") { vm.toggleMyList(c) }
+                    action(if (rating > 0) Icons.Rounded.ThumbUp else Icons.Outlined.ThumbUp, if (rating > 0) "Beğendim" else "Puan Ver") {
+                        rating = if (rating > 0) 0 else 2; prefs.edit().putInt(c.url, rating).apply()
+                    }
+                    action(Icons.Rounded.Share, "Paylaş") {
+                        val text = displayTitle(c) + (c.year?.let { " ($it)" } ?: "") + " — F TV'de izliyorum"
+                        context.startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND)
+                            .setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, text), "Paylaş")
+                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                }
+            }
+        }
+        if (c.isSeries) {
+            val eps = vm.episodes
+            item {
+                Text("Bölümler", color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
+                when {
+                    vm.episodesError != null -> Text(vm.episodesError!!, color = Muted, modifier = Modifier.padding(horizontal = 14.dp))
+                    eps == null -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Accent1) }
+                    else -> {
+                        val seasons = eps.map { it.group }.distinct()
+                        var season by remember(c) { mutableStateOf(seasons.firstOrNull()) }
+                        if (seasons.size > 1) LazyRow(contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(seasons) { sn ->
+                                val on = sn == season
+                                Text(sn, color = if (on) Color.Black else Color.White, fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.clip(CircleShape).background(if (on) Color.White else SurfaceColor).clickable { season = sn }
+                                        .padding(horizontal = 16.dp, vertical = 8.dp))
+                            }
+                        }
+                        eps.forEachIndexed { i, ep ->
+                            if (seasons.size > 1 && ep.group != season) return@forEachIndexed
+                            Row(Modifier.fillMaxWidth().clickable { PlayerActivity.start(context, eps, i, dub = vm.shouldAutoDub(ep)) }
+                                .padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.Top) {
+                                Box(Modifier.width(130.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(6.dp)).background(SurfaceColor), contentAlignment = Alignment.Center) {
+                                    SubcomposeAsyncImage(model = ep.logo ?: c.backdrop ?: c.logo, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                    Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(30.dp).background(Color.Black.copy(alpha = 0.45f), CircleShape).padding(3.dp))
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(ep.name, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    ep.runtime?.let { Text("$it dk.", color = Muted, style = MaterialTheme.typography.bodySmall) }
+                                    ep.description?.let { Text(it, color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (similar.isNotEmpty()) {
+            item {
+                Column(Modifier.padding(top = 18.dp)) {
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.2f)))
+                    Box(Modifier.padding(start = 14.dp).width(120.dp).height(4.dp).background(Accent1))
+                    Text("Benzerleri", color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge,
+                        modifier = Modifier.padding(start = 20.dp, top = 12.dp, bottom = 10.dp))
+                }
+            }
+            items(similar.chunked(3)) { row ->
+                Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    row.forEach { s ->
+                        Box(Modifier.weight(1f).aspectRatio(0.7f).clip(RoundedCornerShape(6.dp)).background(SurfaceColor).clickable { vm.showDetails(s) }) {
+                            SubcomposeAsyncImage(model = s.logo ?: s.backdrop, contentDescription = s.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
+                                error = { Box(Modifier.fillMaxSize().padding(6.dp), contentAlignment = Alignment.Center) { Text(displayTitle(s), color = Color.White, textAlign = TextAlign.Center) } })
+                        }
+                    }
+                    repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                }
             }
         }
     }

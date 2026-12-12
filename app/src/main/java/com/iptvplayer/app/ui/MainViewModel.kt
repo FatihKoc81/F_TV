@@ -707,6 +707,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Benzerleri (film sayfası): aynı asıl türden, en yüksek puanlılar önde */
+    fun similarTo(c: Channel): List<Channel> {
+        val pool = if (c.isSeries || c.kind == "show") (freeSeries + allSeries) else allFilms
+        val g = primaryGenre(c)
+        return pool.asSequence().filter { it.url != c.url && primaryGenre(it) == g && !com.iptvplayer.app.data.Adult.isSteamy(it) }
+            .sortedByDescending { (it.score ?: 0.0) * kotlin.math.ln(10.0 + (it.votes ?: 0)) }.distinctBy { it.name }.take(18).toList()
+    }
+
     /** Filmin asıl türü: animasyon ve belgesel her zaman kendi türü; komedi-dram karışığında komedi; yoksa ilk tür. */
     private fun primaryGenre(c: Channel): String {
         val g = c.genres.ifEmpty { return c.group }

@@ -13,7 +13,7 @@ import java.util.zip.GZIPInputStream
  * Bu ürün TMDB API'sini kullanır ancak TMDB tarafından onaylanmamış ya da sertifikalandırılmamıştır.
  */
 object TmdbPack {
-    const val URL = "https://raw.githubusercontent.com/FatihKoc81/IPTV-Player/main/paketler/tmdb.json.gz"
+    const val URL = "https://raw.githubusercontent.com/FatihKoc81/F_TV/main/paketler/tmdb.json.gz"
 
     data class Meta(
         val title: String?, val poster: String?, val backdrop: String?, val score: Double?,
