@@ -146,6 +146,9 @@ class PlaylistStore(private val context: Context) {
     }
 
     /** Üyeliği açık platformlar (Netflix / HBO Max); ilk açılışta uygulaması kurulu olanlar açık sayılır. */
+    /** Hazır filmler/diziler (platformlar, ücretsiz siteler, YouTube) gösterilsin mi; kapalıysa yalnız IPTV hesaplarının içeriği. */
+    fun builtInCatalog(): Boolean = prefs.getBoolean("builtin_catalog", true)
+    fun setBuiltInCatalog(v: Boolean) = prefs.edit().putBoolean("builtin_catalog", v).apply()
     fun memberships(): Set<String>? = prefs.getStringSet("memberships", null)?.toSet()
     fun setMemberships(keys: Set<String>) = prefs.edit().putStringSet("memberships", keys).apply()
     fun knownPlatforms(): Set<String>? = prefs.getStringSet("known_platforms", null)?.toSet()

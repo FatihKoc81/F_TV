@@ -72,7 +72,7 @@ fun SettingsScreen(vm: MainViewModel, openDubSettings: () -> Unit, openHelp: () 
     Column(Modifier.fillMaxSize().background(Background)) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { vm.back() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Geri", tint = Color.White) }
-            Text(when (vm.settingsPage) { "parental" -> "Ebeveyn denetimi"; "members" -> "Üyelikler"; else -> "Ayarlar" },
+            Text(when (vm.settingsPage) { "parental" -> "Ebeveyn denetimi"; "members" -> "Üyelikler"; "content" -> "Filmler ve diziler"; else -> "Ayarlar" },
                 style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Color.White)
         }
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -80,10 +80,13 @@ fun SettingsScreen(vm: MainViewModel, openDubSettings: () -> Unit, openHelp: () 
                 when (vm.settingsPage) {
                     "parental" -> parentalItems(vm)
                     "members" -> memberItems(vm)
+                    "content" -> contentItems(vm)
                     else -> {
                         item { SettingRow(Icons.Rounded.Mic, "Dublaj ve Ses", "Kaggle sunucusu, otomatik dublaj, Ses Stüdyosu", openDubSettings) }
                         item { SettingRow(Icons.Rounded.SystemUpdate, "Güncelleme", "Sürüm v${Updater.currentName} · denetle") { vm.checkUpdate() } }
                         item { SettingRow(Icons.Rounded.ViewList, "Listeler ve hesaplar", "M3U listeleri ve IPTV (Xtream) hesapları") { vm.settingsOpen = false; vm.selectTab(Tab.LISTS) } }
+                        item { SettingRow(Icons.Rounded.ViewList, "Filmler ve diziler",
+                            if (vm.builtInCatalog) "IPTV + hazır filmler ve diziler" else "Yalnızca IPTV filmleri ve dizileri") { vm.settingsPage = "content" } }
                         item { SettingRow(Icons.Rounded.Subscriptions, "Üyelikler", com.iptvplayer.app.data.StreamSource.Platform.values().filterNot { it.free }
                             .joinToString(" · ") { it.label + if (vm.isMember(it)) " açık" else " kapalı" }) { vm.settingsPage = "members" } }
                         item { SettingRow(Icons.Rounded.Shield, "Ebeveyn denetimi", "Şifreli Özel Kanallar") { vm.settingsPage = "parental" } }
@@ -93,6 +96,18 @@ fun SettingsScreen(vm: MainViewModel, openDubSettings: () -> Unit, openHelp: () 
             }
         }
     }
+}
+
+/** Hazır filmler açık/kapalı (sahip 2026-12-12). IPTV hesaplarının içeriği her iki durumda da görünür. */
+private fun androidx.compose.foundation.lazy.LazyListScope.contentItems(vm: MainViewModel) {
+    item {
+        Text("Eklediğin IPTV (Xtream / M3U) hesaplarının filmleri ve dizileri Filmler ve Diziler sekmelerinde her zaman görünür. Hazır filmleri (Netflix, Prime Video, HBO Max, ücretsiz siteler, YouTube) buradan açıp kapatabilirsin.",
+            color = Muted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 6.dp))
+    }
+    item { SettingRow(if (vm.builtInCatalog) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked, "IPTV + hazır filmler ve diziler",
+        "Hepsi birlikte (${vm.iptvFilms.size} IPTV filmi + hazır filmler)") { vm.chooseBuiltInCatalog(true) } }
+    item { SettingRow(if (!vm.builtInCatalog) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked, "Yalnızca IPTV filmleri ve dizileri",
+        "Hazır filmler kapalı (${vm.iptvFilms.size} film, ${vm.iptvSeries.size} dizi)") { vm.chooseBuiltInCatalog(false) } }
 }
 
 private fun androidx.compose.foundation.lazy.LazyListScope.memberItems(vm: MainViewModel) {
