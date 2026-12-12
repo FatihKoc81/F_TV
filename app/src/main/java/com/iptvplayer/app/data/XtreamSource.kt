@@ -38,7 +38,8 @@ object XtreamSource {
     fun encode(server: String, user: String, pass: String): String {
         var s = server.trim()
         if (!s.startsWith("http://", true) && !s.startsWith("https://", true)) s = "http://$s"
-        val raw = listOf(s.trimEnd('/'), user.trim(), pass).joinToString("\n")
+        // Klavyenin eklediği boşluklar girişi bozuyordu (sahip 2026-12-12)
+        val raw = listOf(s.trimEnd('/').substringBefore("/player_api.php").substringBefore("/get.php"), user.trim(), pass.trim()).joinToString("\n")
         return PREFIX + Base64.encodeToString(raw.toByteArray(), Base64.NO_WRAP or Base64.URL_SAFE)
     }
 
@@ -49,21 +50,51 @@ object XtreamSource {
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
+    // Bazı paneller tanımadıkları tarayıcı kimliğini engeller: sırayla yaygın IPTV oynatıcılarının kimlikleri denenir
+    private val AGENTS = listOf("IPTVSmartersPro", PlaylistStore.USER_AGENT, "okhttp/4.12.0", "VLC/3.0.20 LibVLC/3.0.20")
+    @Volatile private var agent: String? = null
+
     private fun api(a: Account, action: String? = null, extra: String = ""): String {
         val url = "${a.base}/player_api.php?username=${enc(a.user)}&password=${enc(a.pass)}" +
             (action?.let { "&action=$it" } ?: "") + extra
-        val c = URL(url).openConnection() as HttpURLConnection
-        try {
-            c.connectTimeout = 20_000
-            c.readTimeout = 120_000
-            c.setRequestProperty("User-Agent", PlaylistStore.USER_AGENT)
-            val code = c.responseCode
-            if (code == 401 || code == 403) throw IOException("Kullanıcı adı ya da şifre hatalı.")
-            if (code !in 200..299) throw IOException("Sunucu hata döndürdü (HTTP $code)")
-            return c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
-        } finally {
-            c.disconnect()
+        var last: Exception? = null
+        for (ua in listOfNotNull(agent) + AGENTS.filter { it != agent }) {
+            try {
+                val text = get(url, ua)
+                if (text.isNotBlank()) { agent = ua; return text }
+                last = IOException("Sunucu boş yanıt verdi")
+            } catch (e: IOException) {
+                last = e
+                if (e.message?.startsWith("Kullanıcı adı") == true) throw e
+            }
         }
+        throw last ?: IOException("Sunucuya bağlanılamadı")
+    }
+
+    /** GET; http↔https yönlendirmeleri de izlenir (HttpURLConnection bunları kendisi izlemez). */
+    private fun get(start: String, ua: String): String {
+        var url = start
+        repeat(6) {
+            val c = URL(url).openConnection() as HttpURLConnection
+            try {
+                c.connectTimeout = 20_000
+                c.readTimeout = 120_000
+                c.instanceFollowRedirects = false
+                c.setRequestProperty("User-Agent", ua)
+                c.setRequestProperty("Accept", "*/*")
+                val code = c.responseCode
+                if (code in 300..399) {
+                    url = URL(URL(url), c.getHeaderField("Location") ?: throw IOException("Yönlendirme adresi yok")).toString()
+                    return@repeat
+                }
+                if (code == 401) throw IOException("Kullanıcı adı ya da şifre hatalı.")
+                if (code !in 200..299) throw IOException("Sunucu hata döndürdü (HTTP $code)")
+                return c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
+            } finally {
+                c.disconnect()
+            }
+        }
+        throw IOException("Çok fazla yönlendirme")
     }
 
     private fun arr(text: String): JSONArray = runCatching { JSONArray(text) }.getOrElse { JSONArray() }
@@ -78,8 +109,18 @@ object XtreamSource {
     /** Hesabı doğrular, tüm içeriği tek M3U metnine çevirir (kind="live|movie|series"). */
     fun buildM3u(source: String): String {
         val a = decode(source)
-        val info = runCatching { JSONObject(api(a)) }.getOrNull()
-            ?: throw IOException("Sunucuya bağlanılamadı ya da adres yanlış.")
+        // Gerçek neden gösterilir (sahip 2026-12-12: yalnız "bağlanılamadı" yazıyordu)
+        val text = try { api(a) } catch (e: java.net.UnknownHostException) {
+            throw IOException("Sunucu adresi bulunamadı: ${a.base}. Adresi kontrol et.")
+        } catch (e: java.net.SocketTimeoutException) {
+            throw IOException("Sunucu yanıt vermedi (zaman aşımı): ${a.base}")
+        } catch (e: java.net.ConnectException) {
+            throw IOException("Sunucuya bağlanılamadı: ${a.base} (port kapalı ya da sunucu kapalı)")
+        } catch (e: IOException) {
+            throw IOException("${e.message ?: "Bağlantı hatası"} — ${a.base}")
+        }
+        val info = runCatching { JSONObject(text) }.getOrNull()
+            ?: throw IOException("Sunucu IPTV yanıtı vermedi (${text.take(80).replace('\n', ' ')}). Adres ya da port yanlış olabilir.")
         val auth = info.optJSONObject("user_info")?.optInt("auth", 0) ?: 0
         if (auth != 1) throw IOException("Giriş başarısız: kullanıcı adı ya da şifre hatalı veya abonelik bitmiş.")
 
