@@ -155,6 +155,7 @@ class PlayerActivity : ComponentActivity() {
         super.onStop()
         player?.let { if (!it.isCurrentMediaItemLive) resumeMs = it.currentPosition }
         stopDub()
+        handler.removeCallbacks(watchdog)
         player?.release()
         player = null
         handler.removeCallbacks(hideInfo)
@@ -336,8 +337,9 @@ class PlayerActivity : ComponentActivity() {
             cs.seekTick = System.currentTimeMillis()
         }
         override fun seekTo(ms: Long) { player?.seekTo(ms); cs.position = ms }
-        override fun prev() { if (index > 0) play(index - 1) }
-        override fun next() { if (index < channels.size - 1) play(index + 1) }
+        // Önceki / Sonraki yanlışlıkla basılınca film değişmesin (sahip 2026-12-12): ilk basışta sorar, 3 sn içinde ikinci basışta geçer
+        override fun prev() { if (index > 0) confirmSwitch(index - 1) }
+        override fun next() { if (index < channels.size - 1) confirmSwitch(index + 1) }
         override fun cycleSpeed() {
             if (dubMode) { showInfo("Dublajlı izlerken hız değiştirilemez"); return }
             val nextSpeed = speeds[(speeds.indexOf(cs.speed) + 1) % speeds.size]
@@ -375,6 +377,9 @@ class PlayerActivity : ComponentActivity() {
         triedAsHls = false
         altIndex = 0
         resumeMs = 0
+        retried = false
+        // Önceki filmin sunucu bağlantısı hemen kapansın (sağlayıcı açık bağlantıyı tutunca film bir daha açılmıyordu)
+        player?.stop(); player?.clearMediaItems()
         store.addRecentChannel(channels[index])
         prepare(channels[index], forceHls = false)
     }
@@ -425,6 +430,32 @@ class PlayerActivity : ComponentActivity() {
         p.setMediaSource(source)
         p.prepare()
         p.play()
+        armWatchdog()
+    }
+
+    // Takılma bekçisi (sahip 2026-12-12): film 20 sn içinde başlamazsa bağlantı kapatılıp bir kez yeniden denenir,
+    // yine olmazsa nedeni ekrana yazılır
+    private var retried = false
+    private val watchdog = Runnable {
+        val p = player ?: return@Runnable
+        if (p.playbackState == Player.STATE_READY || p.playbackState == Player.STATE_ENDED || cs.live) return@Runnable
+        val ch = channels.getOrNull(index) ?: return@Runnable
+        if (!retried) {
+            retried = true
+            showInfo("${ch.name}\nSunucu yanıt vermiyor, yeniden deneniyor…")
+            val pos = p.currentPosition
+            p.stop(); p.clearMediaItems()
+            prepare(ch, forceHls = triedAsHls)
+            if (pos > 0) p.seekTo(pos)
+        } else {
+            p.stop()
+            showInfo("${ch.name}\nFilm açılamadı: sunucu 20 saniyedir yanıt vermiyor.\nSağlayıcı önceki bağlantıyı tutuyor olabilir; birkaç dakika sonra tekrar dene.", sticky = true)
+        }
+    }
+
+    private fun armWatchdog() {
+        handler.removeCallbacks(watchdog)
+        if (!cs.live) handler.postDelayed(watchdog, 20_000)
     }
 
     private val listener = object : Player.Listener {
@@ -456,12 +487,23 @@ class PlayerActivity : ComponentActivity() {
         }
 
         override fun onPlaybackStateChanged(state: Int) {
+            if (state == Player.STATE_BUFFERING) armWatchdog()
             if (state == Player.STATE_READY) {
+                handler.removeCallbacks(watchdog)
                 handler.postDelayed(hideInfo, 2500)
                 // Açıldı: daha önce bozuk işaretlendiyse temizle
                 channels.getOrNull(index)?.allUrls?.getOrNull(altIndex)?.let { store.markBroken(it, false) }
             }
         }
+    }
+
+    private var pendingSwitch = -1
+    private var pendingAt = 0L
+    private fun confirmSwitch(target: Int) {
+        val now = System.currentTimeMillis()
+        if (cs.live || (pendingSwitch == target && now - pendingAt < 3000)) { pendingSwitch = -1; play(target); return }
+        pendingSwitch = target; pendingAt = now
+        showInfo((if (target > index) "Sonraki film: " else "Önceki film: ") + channels[target].name + "\nGeçmek için tekrar bas")
     }
 
     private fun showInfo(text: String, sticky: Boolean = false) {
