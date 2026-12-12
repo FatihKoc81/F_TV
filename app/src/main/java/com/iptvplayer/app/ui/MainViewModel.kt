@@ -436,7 +436,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         val name = rest.joinToString(" - ").ifBlank { c.name }.replace(Regex("\\s*\\((19|20)\\d{2}\\)\\s*$"), "").trim()
         val group = c.group.substringAfterLast('⇒').substringAfterLast("=>").substringAfter("• ").trim().ifBlank { c.group }
-        return c.copy(name = name, year = year, score = score, votes = c.votes ?: if (score != null && c.score == null) 200 else null, group = group)
+        return c.copy(name = name, year = year, score = score, votes = c.votes ?: if (score != null && c.score == null) 200 else null, group = group,
+            genres = c.genres.ifEmpty { canonicalGenres(group) })
+    }
+
+    /** "TR Aksiyon Filmleri", "Korku Gerilim" gibi IPTV kategorileri normal türlere katılır (sahip 2026-12-12: birleştir) */
+    private fun canonicalGenres(group: String): List<String> {
+        val g = group.lowercase(java.util.Locale("tr"))
+        return listOfNotNull(
+            "Aksiyon".takeIf { "aksiyon" in g || "action" in g }, "Dram".takeIf { "dram" in g || "drama" in g },
+            "Komedi".takeIf { "komedi" in g || "comedy" in g }, "Aile".takeIf { "aile" in g || "family" in g },
+            "Animasyon".takeIf { "animasyon" in g || "çizgi" in g || "anime" in g || "animation" in g },
+            "Gerilim".takeIf { "gerilim" in g || "thriller" in g }, "Korku".takeIf { "korku" in g || "horror" in g },
+            "Bilim-Kurgu".takeIf { "bilim" in g || "sci-fi" in g || "scifi" in g }, "Tarih".takeIf { "tarih" in g || "history" in g },
+            "Belgesel".takeIf { "belgesel" in g || "documentary" in g }, "Savaş".takeIf { "savaş" in g || "war" == g },
+            "Suç".takeIf { "suç" in g || "crime" in g }, "Fantastik".takeIf { "fantastik" in g || "fantasy" in g },
+            "Romantik".takeIf { "romantik" in g || "romance" in g }, "Müzik".takeIf { "müzik" in g || "music" in g },
+            "Vahşi Batı".takeIf { "western" in g || "kovboy" in g }, "Spor".takeIf { "spor" in g },
+        )
     }
 
     private fun looksVod(u: String): Boolean {
@@ -638,7 +655,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         openPlaylist = Playlist("all_$title", title, "youtube:" + title, System.currentTimeMillis(), list.size)
     }
 
-    fun openGenre(genre: String) = openAll(genreLabel(genre), homeGenres.firstOrNull { it.first == genre }?.second ?: emptyList())
+    fun openGenre(genre: String, inTab: Tab = Tab.FILMS) = openAll(genreLabel(genre), homeGenres.firstOrNull { it.first == genre }?.second ?: emptyList(), inTab = inTab)
+
+    /** Kategoriler sekmesi için: katalogdan doğrudan (sahip 2026-12-12: sayfa boş kalıyordu) */
+    fun categoryRows(list: List<Channel>) = genreRows(list)
 
     /** Dizi türleri (Kategoriler sayfası). */
     var seriesGenres by mutableStateOf<List<Pair<String, List<Channel>>>>(emptyList()); private set
