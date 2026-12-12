@@ -853,7 +853,8 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
                                 } }
                                 else if (focused == i) focused = -1
                             }
-                            .then(if (onAll != null && i == shown.lastIndex) Modifier.focusProperties { right = allFocus } else Modifier)
+                            // Başlık gizliyse "Tümünü Gör" yok: oraya geçmeye çalışmak uygulamayı çökertiyordu (1.0.157, son karttan sağa basınca)
+                            .then(if (onAll != null && showHeader && i == shown.lastIndex) Modifier.focusProperties { right = allFocus } else Modifier)
                             .then(if (i == 0) Modifier.focusRequester(firstReq) else Modifier)
                             // İlk filmde sola basınca odak alt sıraya kaçıp sayfa takılıyordu (sahip videosu 2026-12-12)
                             .then(if (i == 0 && wide) Modifier.focusProperties { left = FocusRequester.Cancel } else Modifier)
