@@ -442,13 +442,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         var year = c.year; var score = c.score; val rest = ArrayList<String>()
         parts.forEachIndexed { i, p ->
             when {
-                i > 0 && Regex("^(19|20)\\d{2}$").matches(p) -> year = year ?: p.toInt()
-                i > 0 && Regex("^\\d{1,2}([.,]\\d)?$").matches(p) -> p.replace(',', '.').toDoubleOrNull()?.takeIf { it in 0.1..10.0 }?.let { score = score ?: it }
+                i > 0 && RX_YEAR.matches(p) -> year = year ?: p.toInt()
+                i > 0 && RX_SCORE.matches(p) -> p.replace(',', '.').toDoubleOrNull()?.takeIf { it in 0.1..10.0 }?.let { score = score ?: it }
                 i > 0 && p.length <= 4 -> {} // NF, TR, HD gibi etiketler
                 else -> rest += p
             }
         }
-        val name = rest.joinToString(" - ").ifBlank { c.name }.replace(Regex("\\s*\\((19|20)\\d{2}\\)\\s*$"), "").trim()
+        val name = rest.joinToString(" - ").ifBlank { c.name }.replace(RX_YEAR_SUFFIX, "").trim()
         val group = c.group.substringAfterLast('⇒').substringAfterLast("=>").substringAfter("• ").trim().ifBlank { c.group }
         // Sağlayıcının puanı yalnız bilgi olarak (5'lik) tutulur; sıralamaya girmez
         return c.copy(name = name, year = year, rating = c.rating ?: score?.let { it / 2 }, group = group,
@@ -478,7 +478,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** IPTV filmine hazır katalogdaki aynı filmin puanı, türleri, afişi ve özeti eklenir (kategoriler ve 1000 film listesi için). */
     private fun normTitle(n: String) = com.iptvplayer.app.data.M3uParser.cleanName(n)
-        .replace(Regex("\\(?\\b(19|20)\\d{2}\\b\\)?"), "").replace(Regex("(?i)\\b(tr|türkçe|dublaj|altyazı|altyazılı|hd|fhd|uhd|4k|1080p|720p)\\b"), "")
+        .replace(RX_YEAR_ANY, "").replace(RX_TAGS, "")
         .lowercase(java.util.Locale("tr")).filter { it.isLetterOrDigit() }
     @Volatile private var metaIndex: Map<String, List<Channel>> = emptyMap()
     private fun enrichIptv(c: Channel): Channel {
@@ -499,7 +499,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val EPISODE = Regex("(?i)(\\d+)\\s*\\.?\\s*bölüm|\\bS\\d{1,2}\\s*E(\\d{1,4})\\b|\\bepisode\\s*(\\d+)")
     private fun episodeNo(n: String) = EPISODE.find(n)?.groupValues?.drop(1)?.firstOrNull { it.isNotBlank() }?.toIntOrNull() ?: 0
     private fun seriesName(n: String) = n.substring(0, EPISODE.find(n)?.range?.first ?: n.length)
-        .replace(Regex("(?i)\\bS\\d{1,2}\\s*$"), "").trim().trimEnd('|', '-', '–', ':', '.', ' ').trim()
+        .replace(RX_SEASON_TAIL, "").trim().trimEnd('|', '-', '–', ':', '.', ' ').trim()
 
     private fun reloadIptvCatalog() {
         viewModelScope.launch { runCatching { withContext(Dispatchers.Default) { loadIptvCatalog() } }; composeCatalog() }
@@ -632,9 +632,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 yt?.let { youtubeFilms = it.await() }
                 st?.let { streamAll = it.await() }
                 freeFilms = emptyList()
-                runCatching { withContext(Dispatchers.Default) { loadIptvCatalog() } }
+                // Önce hazır katalog gösterilir; IPTV hesabının on binlerce içeriği arkadan eklenir
                 composeCatalogNow()
                 catalogReady = true
+                runCatching { withContext(Dispatchers.Default) { loadIptvCatalog() } }
+                composeCatalogNow()
                 archiveSeries = catalog(ArchiveSource.SOURCE_SERIES, "Diziler").filter { recentEnough(it) }
                 composeCatalogNow()
             } catch (e: Exception) {
@@ -965,7 +967,7 @@ const val MIN_YEAR = 1980
 
 /** Yılı (yoksa "1960'lar" gibi on yıl grubunu) 1980 ve sonrası mı; yılı bilinmeyenler kalır. */
 fun recentEnough(c: Channel): Boolean {
-    val y = c.year ?: Regex("^(\\d{4})'").find(c.group)?.groupValues?.get(1)?.toIntOrNull() ?: return true
+    val y = c.year ?: RX_GROUP_YEAR.find(c.group)?.groupValues?.get(1)?.toIntOrNull() ?: return true
     return y >= MIN_YEAR
 }
 
@@ -976,3 +978,13 @@ val GENRE_ORDER = listOf("Aksiyon", "Dram", "Komedi", "Aile", "Animasyon", "Geri
 
 /** TMDB tür adını gösterime çevirir ("Bilim-Kurgu" -> "Bilim Kurgu"). */
 fun genreLabel(g: String) = g.replace('-', ' ')
+
+// Açılış hızı (sahip 2026-12-13: "açılması bir dakika sürüyor"): düzenli ifadeler bir kez derlenir
+// (her film için yeniden derlemek on binlerce IPTV filminde açılışı dakikalarca uzatıyordu)
+private val RX_YEAR = Regex("^(19|20)\\d{2}$")
+private val RX_SCORE = Regex("^\\d{1,2}([.,]\\d)?$")
+private val RX_YEAR_SUFFIX = Regex("\\s*\\((19|20)\\d{2}\\)\\s*$")
+private val RX_YEAR_ANY = Regex("\\(?\\b(19|20)\\d{2}\\b\\)?")
+private val RX_TAGS = Regex("(?i)\\b(tr|türkçe|dublaj|altyazı|altyazılı|hd|fhd|uhd|4k|1080p|720p)\\b")
+private val RX_SEASON_TAIL = Regex("(?i)\\bS\\d{1,2}\\s*$")
+private val RX_GROUP_YEAR = Regex("^(\\d{4})'")
