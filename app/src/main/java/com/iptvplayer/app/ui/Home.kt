@@ -593,7 +593,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
             if (hero != null) HeroCard(hero, wide, heroH, pad, firstFocus, onFocused = { f -> heroHasFocus.value = f; if (f) scrollTop() }, down = if (rowReady.value) rowFocus else FocusRequester.Default,
                 onReady = { heroReady.value = it }, dots = heroes.size to heroIndex,
                 inList = vm.inMyList(hero), onList = { vm.toggleMyList(hero) },
-                onPlay = { if (hero.isSeries) open(hero) else PlayerActivity.start(context, listOf(hero), 0, dub = vm.shouldAutoDub(hero)) },
+                onPlay = { if (hero.isSeries) open(hero) else vm.playQueue(hero).let { (q, qi) -> PlayerActivity.start(context, q, qi, dub = vm.shouldAutoDub(hero)) } },
                 onInfo = { open(hero) })
             else Box(Modifier.padding(horizontal = pad).fillMaxWidth().height(heroH).clip(RoundedCornerShape(16.dp)).background(SurfaceColor), contentAlignment = Alignment.Center) {
                 if (vm.browseLoading) CircularProgressIndicator(color = Accent1)
@@ -980,7 +980,7 @@ private fun DetailsOverlay(vm: MainViewModel, c: Channel, wide: Boolean) {
     // TV: 5 saniye içinde hiçbir tuşa basılmazsa film kendiliğinden açılır (sahip isteği 2026-11-30)
     var touched by remember(c) { mutableStateOf(false) }
     var countdown by remember(c) { mutableIntStateOf(if (wide && !c.isSeries) 5 else 0) }
-    fun play() { touched = true; countdown = 0; PlayerActivity.start(context, listOf(c), 0, dub = vm.shouldAutoDub(c)) }
+    fun play() { touched = true; countdown = 0; val (q, qi) = vm.playQueue(c); PlayerActivity.start(context, q, qi, dub = vm.shouldAutoDub(c)) }
     LaunchedEffect(c) {
         while (countdown > 0 && !touched) { delay(1000); if (!touched) countdown-- }
         if (!touched && wide && !c.isSeries && vm.details == c) play()
@@ -1040,7 +1040,7 @@ private fun DetailsOverlay(vm: MainViewModel, c: Channel, wide: Boolean) {
                 }
                 Spacer(Modifier.height(6.dp))
                 if ((Lang.isForeign(c.language) || c.language == null) && !com.iptvplayer.app.data.FreeSource.isFree(c.url) && !com.iptvplayer.app.data.StreamSource.isStream(c.url))
-                    action(Icons.Rounded.Mic, "Türkçe dublajlı izle") { touched = true; PlayerActivity.start(context, listOf(c), 0, dub = true) }
+                    action(Icons.Rounded.Mic, "Türkçe dublajlı izle") { touched = true; val (q, qi) = vm.playQueue(c); PlayerActivity.start(context, q, qi, dub = true) }
             }
             // Listeme ekle ve Kapat yan yana
             Row(verticalAlignment = Alignment.CenterVertically) {

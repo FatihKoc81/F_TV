@@ -145,11 +145,50 @@ def main():
             print(f"{p['clearName']:<20} {kind:<6} {sort:<10} {n}")
     if len(items) < 500:
         raise SystemExit("çok az kayıt; eski paket korunuyor")
+    meta = collect_meta()
     pack = {"made": int(time.time()), "source": "JustWatch", "region": "TR",
-            "platforms": {k: v["clearName"] for k, v in chosen.items()}, "items": items}
+            "platforms": {k: v["clearName"] for k, v in chosen.items()}, "items": items, "meta": meta}
     with gzip.open(OUT, "wt", encoding="utf-8") as fh:
         json.dump(pack, fh, ensure_ascii=False, separators=(",", ":"))
     print(f"{len(items)} kayıt -> {OUT}")
+
+
+def collect_meta():
+    """Teyit listesi (sahip 2026-12-12): platformdan bağımsız, IMDb puanı ve oy sayısı belli filmler.
+    Uygulama IPTV filmlerini bununla eşleştirir; sağlayıcının kendi puanı sıralamada kullanılmaz."""
+    meta, seen = [], set()
+    for sort, limit, f in (("POPULAR", 6000, {"objectTypes": ["MOVIE"]}),
+                           ("IMDB_SCORE", 4000, {"objectTypes": ["MOVIE"], "imdbVotes": {"min": 25000}}),
+                           ("IMDB_SCORE", 2000, {"objectTypes": ["MOVIE"]})):
+        after, n, pages = None, 0, 0
+        while n < limit and pages < 250:
+            pages += 1
+            try:
+                d = gql(Q_TITLES.replace("SORT", sort).replace("EXTRA", ""), c="TR", l="tr", after=after, f=f)["popularTitles"]
+            except Exception as e:
+                print("teyit atlandı:", sort, f, str(e)[:200]); break
+            for e in d["edges"]:
+                node, c = e["node"], e["node"]["content"]
+                sc = c.get("scoring") or {}
+                if node["id"] in seen or not sc.get("imdbScore") or (sc.get("imdbVotes") or 0) < 3000:
+                    continue
+                seen.add(node["id"]); n += 1
+                cr = c.get("credits") or []
+                meta.append({k: v for k, v in {
+                    "t": c.get("title"), "o": c.get("originalTitle") if c.get("originalTitle") != c.get("title") else None,
+                    "y": c.get("originalReleaseYear"), "d": c.get("shortDescription"), "r": c.get("runtime"),
+                    "p": img(c.get("posterUrl"), "s332"),
+                    "b": img(((c.get("backdrops") or [{}])[0] or {}).get("backdropUrl"), "s1440"),
+                    "g": [GENRES[g["shortName"]] for g in c.get("genres") or [] if g["shortName"] in GENRES],
+                    "v": sc.get("imdbScore"), "n": sc.get("imdbVotes"),
+                    "c": [x["name"] for x in cr if x.get("role") == "ACTOR"][:3],
+                    "dr": [x["name"] for x in cr if x.get("role") == "DIRECTOR"][:2],
+                }.items() if v not in (None, [], "")})
+            if not d["pageInfo"]["hasNextPage"]:
+                break
+            after = d["pageInfo"]["endCursor"]
+        print(f"teyit {sort:<10} {n}")
+    return meta
 
 
 if __name__ == "__main__":

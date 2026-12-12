@@ -1,4 +1,4 @@
-name: Platform paketi (20 platform + ücretsiz siteler)
+name: Platform paketi (20 platform + ücretsiz siteler + IMDb teyit listesi)
 
 on:
   schedule:

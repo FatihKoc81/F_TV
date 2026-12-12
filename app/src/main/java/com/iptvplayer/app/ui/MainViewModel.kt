@@ -304,12 +304,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun shouldAutoDub(c: Channel) = autoDub && dubConfig.isComplete && Lang.isForeign(c.language)
 
     /** Ağırlıklı puan (IMDb Top 250 formülü): v/(v+m)·R + m/(v+m)·C; m = 50 oy, C = 6,0. */
-    private fun topRated(list: List<Channel>, limit: Int = 1000): List<Channel> =
-        // 1970 öncesi filmler bu listeye girmez (sahip isteği 2026-11-30)
-        list.filter { it.score != null && (it.year ?: MIN_YEAR) >= MIN_YEAR }.sortedByDescending { c ->
-            val v = (c.votes ?: 0).toDouble(); val r = c.score ?: 0.0
-            v / (v + 50) * r + 50 / (v + 50) * 6.0
-        }.take(limit)
+    /**
+     * En yüksek puanlı 1000 film (sahip 2026-12-12: "sıralama gerçekten önemli"): yalnız teyitli IMDb puanı ve oy sayısı
+     * (JustWatch/IMDb) kullanılır; IPTV sağlayıcısının kendi puanı sayılmaz. IMDb Top 250 formülü:
+     * ağırlıklı puan = v/(v+m)·R + m/(v+m)·C (m = 25.000 oy, C = 6,9). 10.000 oydan azı listeye girmez; aynı film bir kez.
+     */
+    private fun topRated(list: List<Channel>, limit: Int = 1000): List<Channel> {
+        val m = 25_000.0; val avg = 6.9
+        return list.filter { it.score != null && (it.votes ?: 0) >= 10_000 && (it.year ?: MIN_YEAR) >= MIN_YEAR }
+            .sortedByDescending { c -> val v = (c.votes ?: 0).toDouble(); v / (v + m) * c.score!! + m / (v + m) * avg }
+            .distinctBy { normTitle(it.originalName ?: it.name) + "|" + (it.year ?: 0) }
+            .take(limit)
+    }
 
     private fun bayesRating(c: Channel): Double {
         c.score?.let { return it / 2 }
@@ -395,11 +401,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun loadIptvCatalog() {
-        if (metaIndex.isEmpty() && streamAll.isNotEmpty()) metaIndex = HashMap<String, Channel>().also { m ->
-            for (c in streamAll) if (c.kind != "show") {
-                m.putIfAbsent(normTitle(c.name), c)
-                c.originalName?.let { m.putIfAbsent(normTitle(it), c) }
+        if (metaIndex.isEmpty() && streamAll.isNotEmpty()) metaIndex = HashMap<String, MutableList<Channel>>().also { m ->
+            // Teyit kaynakları: platform kataloğu + IMDb puanlı teyit listesi
+            for (c in streamAll.filter { it.kind != "show" } + com.iptvplayer.app.data.StreamSource.meta) {
+                if (c.score == null) continue
+                for (key in setOfNotNull(normTitle(c.name), c.originalName?.let(::normTitle))) {
+                    val l = m.getOrPut(key) { ArrayList() }
+                    if (l.none { it.year == c.year }) l += c
+                }
             }
+            m.values.forEach { l -> l.sortByDescending { it.votes ?: 0 } }
         }
         val lists = playlists.filterNot { it.source.startsWith("archive:") || it.source.startsWith(LiveTv.PREFIX) }
         val all = lists.flatMap { p -> runCatching { store.channels(p) }.getOrDefault(emptyList()) }
@@ -436,7 +447,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         val name = rest.joinToString(" - ").ifBlank { c.name }.replace(Regex("\\s*\\((19|20)\\d{2}\\)\\s*$"), "").trim()
         val group = c.group.substringAfterLast('⇒').substringAfterLast("=>").substringAfter("• ").trim().ifBlank { c.group }
-        return c.copy(name = name, year = year, score = score, votes = c.votes ?: if (score != null && c.score == null) 200 else null, group = group,
+        // Sağlayıcının puanı yalnız bilgi olarak (5'lik) tutulur; sıralamaya girmez
+        return c.copy(name = name, year = year, rating = c.rating ?: score?.let { it / 2 }, group = group,
             genres = c.genres.ifEmpty { canonicalGenres(group) })
     }
 
@@ -465,18 +477,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun normTitle(n: String) = com.iptvplayer.app.data.M3uParser.cleanName(n)
         .replace(Regex("\\(?\\b(19|20)\\d{2}\\b\\)?"), "").replace(Regex("(?i)\\b(tr|türkçe|dublaj|altyazı|altyazılı|hd|fhd|uhd|4k|1080p|720p)\\b"), "")
         .lowercase(java.util.Locale("tr")).filter { it.isLetterOrDigit() }
-    @Volatile private var metaIndex: Map<String, Channel> = emptyMap()
+    @Volatile private var metaIndex: Map<String, List<Channel>> = emptyMap()
     private fun enrichIptv(c: Channel): Channel {
-        if (c.score != null && c.genres.isNotEmpty()) return c
-        val m = metaIndex[normTitle(c.name)]
-            // Eşleşmeyen IPTV filmi: sağlayıcının puanı (5 üzerinden) 10'luk puana çevrilir, 1000 film listesine girebilsin
-            ?: return if (c.score == null && (c.rating ?: 0.0) > 0) c.copy(score = c.rating!! * 2, votes = c.votes ?: 200) else c
+        val cands = metaIndex[normTitle(c.name)] ?: return c
+        // Aynı adlı farklı filmler (Gladyatör 1992 / 2000): yıl biliniyorsa ±1 yıl tutmalı; yoksa en çok oylu
+        val m = (if (c.year != null) cands.firstOrNull { it.year != null && kotlin.math.abs(it.year - c.year) <= 1 }
+            else cands.maxByOrNull { it.votes ?: 0 }) ?: return c
         // Aynı ad ve yıl: katalogda tek kart kalır, IPTV kopyası (uygulama içinde oynar) önde
         return c.copy(
-            name = m.name, originalName = c.name,
-            score = c.score ?: m.score, votes = c.votes ?: m.votes, genres = c.genres.ifEmpty { m.genres },
-            backdrop = c.backdrop ?: m.backdrop, description = c.description ?: m.description, year = c.year ?: m.year,
-            logo = m.logo ?: c.logo, cast = c.cast.ifEmpty { m.cast }, directors = c.directors.ifEmpty { m.directors }, runtime = c.runtime ?: m.runtime,
+            name = m.name, originalName = m.originalName ?: c.name, year = m.year ?: c.year,
+            score = m.score, votes = m.votes, genres = m.genres.ifEmpty { c.genres },
+            backdrop = m.backdrop ?: c.backdrop, description = m.description ?: c.description,
+            logo = m.logo ?: c.logo, cast = m.cast.ifEmpty { c.cast }, directors = m.directors.ifEmpty { c.directors }, runtime = m.runtime ?: c.runtime,
         )
     }
 
@@ -653,6 +665,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         query = ""
         selectedGroup = group
         openPlaylist = Playlist("all_$title", title, "youtube:" + title, System.currentTimeMillis(), list.size)
+    }
+
+    /**
+     * Oynatıcıda Önceki / Sonraki (sahip 2026-12-12): filmin bulunduğu liste (açık kategori ya da tüm filmler) sırayla oynar.
+     * Yalnız uygulama içinde doğrudan oynayan filmler; platforma yönlendirenler ve YouTube araya girmez.
+     */
+    fun playQueue(c: Channel): Pair<List<Channel>, Int> {
+        fun direct(x: Channel) = !x.isSeries && x.kind != "live" && !com.iptvplayer.app.data.StreamSource.isStream(x.url) &&
+            !x.url.startsWith("youtube://") && !com.iptvplayer.app.data.FreeSource.isFree(x.url) && x.url.startsWith("http")
+        if (!direct(c)) return listOf(c) to 0
+        val src = (if (openPlaylist != null && channels.any { it.url == c.url }) channels else allFilms).filter(::direct)
+        val i = src.indexOfFirst { it.url == c.url }
+        if (i < 0) return listOf(c) to 0
+        val from = maxOf(0, i - 100); val to = minOf(src.size, i + 101)
+        return src.subList(from, to) to (i - from)
     }
 
     fun openGenre(genre: String, inTab: Tab = Tab.FILMS) = openAll(genreLabel(genre), homeGenres.firstOrNull { it.first == genre }?.second ?: emptyList(), inTab = inTab)
