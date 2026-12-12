@@ -395,9 +395,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun loadIptvCatalog() {
+        if (metaIndex.isEmpty() && streamAll.isNotEmpty()) metaIndex = HashMap<String, Channel>().also { m ->
+            for (c in streamAll) if (c.kind != "show") {
+                m.putIfAbsent(normTitle(c.name), c)
+                c.originalName?.let { m.putIfAbsent(normTitle(it), c) }
+            }
+        }
         val lists = playlists.filterNot { it.source.startsWith("archive:") || it.source.startsWith(LiveTv.PREFIX) }
         val all = lists.flatMap { p -> runCatching { store.channels(p) }.getOrDefault(emptyList()) }
-        val vod = all.filter { it.kind == "movie" && !it.isSeries }.distinctBy { it.url }
+        // M3U ile eklenen hesaplarda "kind" yoktur: adresten anlaşılır (/movie/, /series/, .mp4/.mkv…)
+        val vod = all.filter { !it.isSeries && (it.kind == "movie" || (it.kind == null && looksVod(it.url))) }.distinctBy { it.url }
+            .map(::enrichIptv)
         // Sağlayıcı dizi bölümlerini film olarak veriyorsa ("Mehmed | 94. Bölüm") bölümler tek dizide toplanır (sahip 2026-12-12)
         val (eps, films) = vod.partition { EPISODE.containsMatchIn(it.name) }
         val groups = eps.groupBy { seriesName(it.name) }.filterKeys { it.isNotBlank() }
@@ -409,6 +417,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         iptvFilms = films
         iptvSeries = (all.filter { it.isSeries } + virtual).distinctBy { it.url }
+    }
+
+    private fun looksVod(u: String): Boolean {
+        val l = u.lowercase().substringBefore('?')
+        return "/movie/" in l || "/series/" in l || l.endsWith(".mp4") || l.endsWith(".mkv") || l.endsWith(".avi") || l.endsWith(".m4v")
+    }
+
+    /** IPTV filmine hazır katalogdaki aynı filmin puanı, türleri, afişi ve özeti eklenir (kategoriler ve 1000 film listesi için). */
+    private fun normTitle(n: String) = com.iptvplayer.app.data.M3uParser.cleanName(n)
+        .replace(Regex("\\(?\\b(19|20)\\d{2}\\b\\)?"), "").replace(Regex("(?i)\\b(tr|türkçe|dublaj|altyazı|altyazılı|hd|fhd|uhd|4k|1080p|720p)\\b"), "")
+        .lowercase(java.util.Locale("tr")).filter { it.isLetterOrDigit() }
+    @Volatile private var metaIndex: Map<String, Channel> = emptyMap()
+    private fun enrichIptv(c: Channel): Channel {
+        if (c.score != null && c.genres.isNotEmpty()) return c
+        val m = metaIndex[normTitle(c.name)] ?: return c
+        // Aynı ad ve yıl: katalogda tek kart kalır, IPTV kopyası (uygulama içinde oynar) önde
+        return c.copy(
+            name = m.name, originalName = c.name,
+            score = c.score ?: m.score, votes = c.votes ?: m.votes, genres = c.genres.ifEmpty { m.genres },
+            backdrop = c.backdrop ?: m.backdrop, description = c.description ?: m.description, year = c.year ?: m.year,
+            logo = m.logo ?: c.logo, cast = c.cast.ifEmpty { m.cast }, directors = c.directors.ifEmpty { m.directors }, runtime = c.runtime ?: m.runtime,
+        )
     }
 
     private val groupEpisodes = java.util.concurrent.ConcurrentHashMap<String, List<Channel>>()
