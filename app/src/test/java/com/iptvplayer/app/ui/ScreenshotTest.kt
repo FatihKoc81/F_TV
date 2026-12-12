@@ -359,6 +359,7 @@ class PlayerControlsShot {
         val act = object : com.iptvplayer.app.player.ControlsActions {
             override fun playPause() {}; override fun seekBy(ms: Long) {}; override fun seekTo(ms: Long) {}
             override fun prev() {}; override fun next() {}; override fun cycleSpeed() {}; override fun toggleZoom() {}
+            override fun back() {}; override fun rate(r: Int) {}; override fun tracks() {}; override fun setBrightness(f: Float) {}
         }
         rule.mainClock.autoAdvance = false
         rule.setContent {

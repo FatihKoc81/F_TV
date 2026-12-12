@@ -707,14 +707,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Filmin asıl türü: animasyon ve belgesel her zaman kendi türü; komedi-dram karışığında komedi; yoksa ilk tür. */
+    private fun primaryGenre(c: Channel): String {
+        val g = c.genres.ifEmpty { return c.group }
+        return listOf("Animasyon", "Belgesel", "Korku", "Komedi", "Bilim-Kurgu", "Savaş", "Aksiyon").firstOrNull { it in g } ?: g.first()
+    }
+
     /** Tür sıraları: önce sahibin sırası (2026-11-30), sonra kalanlar büyükten küçüğe. Film birden çok türde yer alabilir. */
     private fun genreRows(list: List<Channel>): List<Pair<String, List<Channel>>> {
         // Tek geçişte gruplanır (IPTV hesabıyla on binlerce içerik ve yüzlerce kategori olabiliyor)
         val buckets = LinkedHashMap<String, MutableList<Channel>>()
         for (c in list) for (g in c.genres.ifEmpty { listOf(c.group) }.distinct()) buckets.getOrPut(g) { ArrayList() }.add(c)
+        // Asıl türü bu olanlar önde (sahip 2026-12-13: Aksiyon'da animasyon, Dram'da komedi görünüyordu):
+        // Coco'nun türleri arasında macera da olsa önce Animasyon sırasında, diğer sıralarda en arkada
         return buckets.keys.sortedWith(compareBy<String>({ GENRE_ORDER.indexOf(it).let { i -> if (i < 0) Int.MAX_VALUE else i } }, { -(buckets[it]?.size ?: 0) }))
             .filter { it.isNotBlank() && it != "Diğer" }
-            .map { g -> g to buckets.getValue(g) }
+            .map { g -> g to buckets.getValue(g).sortedBy { if (primaryGenre(it) == g) 0 else 1 } }
     }
 
     fun searchResults(): List<Channel> {
