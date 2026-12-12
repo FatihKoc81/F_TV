@@ -1208,7 +1208,7 @@ private fun SearchOverlay(vm: MainViewModel, wide: Boolean) {
             override fun onError(code: Int) {
                 listening = false
                 if (code == android.speech.SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS)
-                    vm.message = "Mikrofon izni yok. Ayarlar → Uygulamalar → IPTV Player → İzinler → Mikrofon'u aç."
+                    vm.message = "Mikrofon izni yok. Ayarlar → Uygulamalar → F TV → İzinler → Mikrofon'u aç."
                 else if (code != android.speech.SpeechRecognizer.ERROR_NO_MATCH && code != android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
                     vm.message = "Sesli arama çalışmadı (hata $code). Tekrar dene."
             }
@@ -1220,7 +1220,7 @@ private fun SearchOverlay(vm: MainViewModel, wide: Boolean) {
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) startRecognizer()
-        else vm.message = "Sesli arama için mikrofon izni gerekiyor. İzin penceresinde \"İzin ver\"i seç ya da Ayarlar → Uygulamalar → IPTV Player → İzinler'den aç."
+        else vm.message = "Sesli arama için mikrofon izni gerekiyor. İzin penceresinde \"İzin ver\"i seç ya da Ayarlar → Uygulamalar → F TV → İzinler'den aç."
     }
     fun listen() {
         if (listening) { recognizer?.stopListening(); listening = false; return }
@@ -1344,13 +1344,13 @@ private fun ApexUpdateCard(vm: MainViewModel) {
             Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Color(0xFF0B1528))
                 .border(2.dp, Color(0xFF2F7BE5), RoundedCornerShape(24.dp)).padding(start = 22.dp, end = 22.dp, top = 26.dp, bottom = 22.dp),
         ) {
-            Text("IPTV PLAYER GÜNCELLEMESİ", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.4.sp)
+            Text("F TV GÜNCELLEMESİ", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.4.sp)
             val body = when {
                 vm.updateChecking -> "Güncellemeler denetleniyor…"
                 u == null -> "Uygulama güncel (sürüm ${com.iptvplayer.app.update.Updater.currentName})."
-                p == null -> "IPTV Player ${u.versionName} sürümü indirilsin ve kurulsun mu?"
+                p == null -> "F TV ${u.versionName} sürümü indirilsin ve kurulsun mu?"
                 p >= 1f -> "İndirme tamam (%100). Kurulum ekranında “Güncelle”ye dokun."
-                else -> "IPTV Player indiriliyor, uygulamadan çıkma."
+                else -> "F TV indiriliyor, uygulamadan çıkma."
             }
             Text(body, color = Color(0xFFC9D3E6), fontSize = 16.sp, lineHeight = 20.sp, modifier = Modifier.padding(top = 12.dp))
             if (p != null) Box(Modifier.padding(top = 14.dp).fillMaxWidth().height(8.dp).clip(CircleShape).background(Color(0xFF1B2A47))) {
