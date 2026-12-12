@@ -834,6 +834,13 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
     // Sırada en çok 20 kart; sonuncudan sağa basınca seçici "Tümü"ne geçer (sahip isteği 2026-11-30)
     val shown = if (onAll != null) list.take(ROW_LIMIT) else list
     val allFocus = remember { FocusRequester() }
+    // Sağdaki iki kartın geniş resmi önceden indirilir: kart açılınca resim hazır olur
+    val ctx = LocalContext.current
+    LaunchedEffect(focused) {
+        if (wide && focused >= 0) for (k in focused..focused + 2) shown.getOrNull(k)?.backdrop?.let {
+            coil.Coil.imageLoader(ctx).enqueue(coil.request.ImageRequest.Builder(ctx).data(it).build())
+        }
+    }
     // Kumanda (sahip videosu 2026-12-12): aşağı inince sıraya hep ilk filmden girilir; sıradan çıkınca sıra başa döner
     val ownFirst = remember { FocusRequester() }
     val firstReq = firstFocus ?: ownFirst
@@ -884,9 +891,13 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
                             .background(SurfaceColor)
                     ) {
                         Box(Modifier.fillMaxSize()) {
-                        SubcomposeAsyncImage(model = coil.request.ImageRequest.Builder(LocalContext.current).data(if (expanded) c.backdrop ?: c.logo else c.logo).crossfade(ROW_ANIM_MS).build(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
+                        // Geçiş (sahip videosu 2026-12-12, gri boş kart): afiş hep altta kalır, geniş resim yüklenince üstüne yumuşakça biner
+                        SubcomposeAsyncImage(model = c.logo, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
                             error = { Box(Modifier.fillMaxSize().padding(8.dp), contentAlignment = Alignment.Center) {
                                 Text(displayTitle(c), color = Color.White, fontWeight = FontWeight.Black, textAlign = TextAlign.Center, maxLines = 4) } })
+                        if (expanded && c.backdrop != null) coil.compose.AsyncImage(
+                            model = coil.request.ImageRequest.Builder(LocalContext.current).data(c.backdrop).crossfade(ROW_ANIM_MS).build(),
+                            contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                         if (expanded || !wide) {
                             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.9f))))
                             Text(displayTitle(c), color = Color.White, fontWeight = FontWeight.Black, maxLines = 2, overflow = TextOverflow.Ellipsis,
