@@ -306,7 +306,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Ağırlıklı puan (IMDb Top 250 formülü): v/(v+m)·R + m/(v+m)·C; m = 50 oy, C = 6,0. */
     private fun topRated(list: List<Channel>, limit: Int = 1000): List<Channel> =
         // 1970 öncesi filmler bu listeye girmez (sahip isteği 2026-11-30)
-        list.filter { it.score != null && (it.year ?: 0) >= MIN_YEAR }.sortedByDescending { c ->
+        list.filter { it.score != null && (it.year ?: MIN_YEAR) >= MIN_YEAR }.sortedByDescending { c ->
             val v = (c.votes ?: 0).toDouble(); val r = c.score ?: 0.0
             v / (v + 50) * r + 50 / (v + 50) * 6.0
         }.take(limit)
@@ -431,7 +431,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     @Volatile private var metaIndex: Map<String, Channel> = emptyMap()
     private fun enrichIptv(c: Channel): Channel {
         if (c.score != null && c.genres.isNotEmpty()) return c
-        val m = metaIndex[normTitle(c.name)] ?: return c
+        val m = metaIndex[normTitle(c.name)]
+            // Eşleşmeyen IPTV filmi: sağlayıcının puanı (5 üzerinden) 10'luk puana çevrilir, 1000 film listesine girebilsin
+            ?: return if (c.score == null && (c.rating ?: 0.0) > 0) c.copy(score = c.rating!! * 2, votes = c.votes ?: 200) else c
         // Aynı ad ve yıl: katalogda tek kart kalır, IPTV kopyası (uygulama içinde oynar) önde
         return c.copy(
             name = m.name, originalName = c.name,
@@ -465,9 +467,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val streamFilms: List<Channel>, val streamSeries: List<Channel>, val allFilms: List<Channel>, val allSeries: List<Channel>,
         val steamy: List<Channel>, val top: List<Channel>, val home: List<Channel>, val genres: List<Pair<String, List<Channel>>>,
         val freeSeries: List<Channel>, val seriesGenres: List<Pair<String, List<Channel>>>,
+        val iptvCats: List<Pair<String, List<Channel>>>,
     )
 
+    /** IPTV hesabının kendi kategorileri (Film • Aksiyon, Dizi • Yerli…): Kategoriler sekmesinin en üstünde (sahip 2026-12-12) */
+    var iptvCategories by mutableStateOf<List<Pair<String, List<Channel>>>>(emptyList()); private set
+    var composing by mutableStateOf(false); private set
+
     private suspend fun composeCatalogNow() {
+        composing = true
+        try { composeCatalogInner() } finally { composing = false }
+    }
+
+    private suspend fun composeCatalogInner() {
         val inApp = builtInCatalog; val redirect = redirectCatalog
         val stream = streamAll; val yt = youtubeFilms; val iF = iptvFilms; val iS = iptvSeries; val arch = archiveSeries
         val b = withContext(Dispatchers.Default) {
@@ -481,11 +493,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val (steamy, clean) = films.partition(com.iptvplayer.app.data.Adult::isSteamy)
             val fS = com.iptvplayer.app.data.Adult.demoteSteamy(sS.filter { recentEnough(it) })
             Built(sF, sS, films, iS + if (inApp) arch else emptyList(), steamy, topRated(clean), clean.take(30), genreRows(clean),
-                fS, genreRows(fS + iS))
+                fS, genreRows(fS + iS),
+                (iF + iS).groupBy { it.group }.filterKeys { it.isNotBlank() }.toList().sortedBy { (g, _) -> (if (g.startsWith("Dizi")) "1" else "0") + g })
         }
         streamFilms = b.streamFilms; streamSeries = b.streamSeries
         allFilms = b.allFilms; allSeries = b.allSeries; homeSeries = b.allSeries.take(30)
         steamyFilms = b.steamy; topFilms = b.top; homeFilms = b.home; homeGenres = b.genres; freeSeries = b.freeSeries; seriesGenres = b.seriesGenres
+        iptvCategories = b.iptvCats
     }
 
     /** İki listeyi sırayla karıştırır (a1, b1, a2, b2…), kalanlar sona. */
