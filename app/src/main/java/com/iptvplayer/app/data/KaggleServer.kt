@@ -28,7 +28,7 @@ object KaggleServer {
         if (cfg.elevenKey.isNotBlank()) params.put("ELEVENLABS_API_KEY", cfg.elevenKey.trim())
         val p64 = Base64.encodeToString(params.toString().toByteArray(), Base64.NO_WRAP)
         return """
-            |# F-STUDIO dublaj sunucusu (IPTV Player açtı). Sesler telefonda; boşta kalınca kendiliğinden kapanır.
+            |# F-STUDIO dublaj sunucusu (F TV açtı). Sesler telefonda; boşta kalınca kendiliğinden kapanır.
             |import base64, json, os, subprocess, sys
             |os.environ.update(json.loads(base64.b64decode("$p64")))
             |subprocess.run(["git", "clone", "-q", "--depth", "1", "-b", "$branch", "$REPO", "/tmp/iptv"], check=True)
