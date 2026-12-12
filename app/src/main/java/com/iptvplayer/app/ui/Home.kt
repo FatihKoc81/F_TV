@@ -88,6 +88,8 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -712,14 +714,13 @@ private fun HeroCard(c: Channel, wide: Boolean, height: Dp, pad: Dp, focus: Focu
     androidx.compose.runtime.DisposableEffect(Unit) { onReady(true); onDispose { onReady(false) } }
     // TV (sahibin tasarımı 2026-11-30): tam genişlik, üst bar resmin içinde; solda "ÖNE ÇIKAN", büyük ad, bilgi satırı,
     // kırmızı Oynat + Detaylar + Listeme Ekle; altta sayfa noktaları. Telefonda yuvarlak köşeli kart.
-    val shape = RoundedCornerShape(16.dp)
-    val full = screenH.takeIf { wide && it > height } ?: height
-    // TV: resim tam ekran (full) çizilir ama listede yalnız `height` yer kaplar; alttaki sıra resmin üstüne biner
-    Box(if (wide) Modifier.fillMaxWidth().layout { m, k ->
-            val p = m.measure(k.copy(minHeight = full.roundToPx(), maxHeight = full.roundToPx()))
-            layout(p.width, height.roundToPx()) { p.place(0, 0) }
-        }.height(full)
-        else Modifier.padding(horizontal = pad).fillMaxWidth().height(height).clip(shape).border(1.dp, Color.White.copy(alpha = 0.28f), shape)) {
+    // Sahibin tasarımı (2026-12-12): tanıtım alanı yuvarlak köşeli çerçevede; çerçeve solda kırmızı, sağda mavi ışıltılı
+    val shape = RoundedCornerShape(if (wide) 24.dp else 18.dp)
+    val neon = Brush.horizontalGradient(listOf(Accent1, Color(0xFF7C3AED), Color(0xFF3B82F6)))
+    Box((if (wide) Modifier.padding(start = 8.dp, end = 8.dp, top = 6.dp) else Modifier.padding(horizontal = pad))
+        .fillMaxWidth().height(height)
+        .shadow(18.dp, shape, ambientColor = Accent1, spotColor = Color(0xFF3B82F6))
+        .clip(shape).border(2.dp, neon, shape)) {
         androidx.compose.animation.Crossfade(targetState = if (wide) c.backdrop ?: c.logo else c.logo ?: c.backdrop, label = "hero") { img ->
             SubcomposeAsyncImage(model = img, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
                 alignment = androidx.compose.ui.BiasAlignment(0.3f, -0.4f),
@@ -734,54 +735,45 @@ private fun HeroCard(c: Channel, wide: Boolean, height: Dp, pad: Dp, focus: Focu
         Box(Modifier.fillMaxWidth().height(height)) {
         Column(Modifier.align(Alignment.BottomStart).then(if (wide) Modifier.fillMaxWidth(0.62f) else Modifier.fillMaxWidth())
             .padding(start = if (wide) 56.dp else 16.dp, end = 16.dp, bottom = if (wide) 24.dp else 16.dp)) {
-            if (wide) {
-                Text("👑  ÖNE ÇIKAN", color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge, letterSpacing = 1.sp)
-                Spacer(Modifier.height(4.dp))
-            }
+            Text("👑  ÖNE ÇIKAN", color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge, letterSpacing = 1.sp)
+            Spacer(Modifier.height(4.dp))
             Text(displayTitle(c), style = (if (wide) MaterialTheme.typography.displaySmall else MaterialTheme.typography.headlineMedium)
                 .copy(fontWeight = FontWeight.Black), color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(6.dp))
             val dur = c.runtime?.let { m -> if (m >= 60) "${m / 60} sa ${m % 60} dk" else "$m dk" }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (wide) listOfNotNull((c.genres.firstOrNull() ?: c.group).takeIf { it.isNotBlank() }?.let(::genreLabel), c.year?.toString(),
-                        c.seasons?.let { "$it sezon" + (c.episodes?.let { e -> " · $e bölüm" } ?: "") } ?: dur, c.age, c.score?.let { "★ %.1f".format(it) }).joinToString("  •  ") else metaLine(c),
+                Text(listOfNotNull((c.genres.firstOrNull() ?: c.group).takeIf { it.isNotBlank() }?.let(::genreLabel), c.year?.toString(),
+                        c.seasons?.let { "$it sezon" + (c.episodes?.let { e -> " · $e bölüm" } ?: "") } ?: dur, c.age, c.score?.let { "★ %.1f".format(it) }).joinToString("  •  "),
                     style = MaterialTheme.typography.bodyMedium, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1)
             }
-            if (!wide) cleanDescription(c.description)?.let {
-                Spacer(Modifier.height(6.dp))
-                Text(it, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.9f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
             Spacer(Modifier.height(if (wide) 16.dp else 10.dp))
-            Row(Modifier.focusProperties { this.down = down }.onFocusChanged { onFocused(it.hasFocus) }, horizontalArrangement = Arrangement.spacedBy(12.dp),
+            Row(Modifier.focusProperties { this.down = down }.onFocusChanged { onFocused(it.hasFocus) }
+                .then(if (wide) Modifier else Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState())),
+                horizontalArrangement = Arrangement.spacedBy(if (wide) 12.dp else 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Button(onClick = onPlay, modifier = Modifier.focusRequester(focus), shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(containerColor = Accent1, contentColor = Color.White)) {
                     Icon(Icons.Rounded.PlayArrow, null); Spacer(Modifier.width(6.dp)); Text("Oynat", fontWeight = FontWeight.Bold)
                 }
-                if (wide) {
-                    // Detaylar + Listeme Ekle tek, köşeleri yuvarlatılmış düğme; arada logo ayıracı gibi ince çizgi (sahip isteği 2026-12-02)
-                    Row(Modifier.height(ButtonDefaults.MinHeight).clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.16f)),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        SplitHalf(Icons.Rounded.Info, "Detaylar", onInfo)
-                        Box(Modifier.width(1.dp).height(22.dp).background(Color.White.copy(alpha = 0.3f)))
-                        SplitHalf(if (inList) Icons.Rounded.Check else Icons.Rounded.Add, if (inList) "Listemde" else "Listeme Ekle", onList)
-                    }
-                } else Button(onClick = onInfo, shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.16f), contentColor = Color.White)) {
+                // Detaylar ve Listeye Ekle ayrı, yarı saydam yuvarlak düğmeler (sahibin tasarımı 2026-12-12)
+                Button(onClick = onInfo, shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.18f), contentColor = Color.White)) {
                     Icon(Icons.Rounded.Info, null, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(6.dp)); Text("Detaylar", fontWeight = FontWeight.SemiBold)
+                }
+                Button(onClick = onList, shape = CircleShape, contentPadding = PaddingValues(horizontal = 14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.18f), contentColor = Color.White)) {
+                    Icon(if (inList) Icons.Rounded.Check else Icons.Rounded.Add, null, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(4.dp))
+                    Text(if (inList) "Listemde" else "Listeye Ekle", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                 }
             }
         }
-        if (wide && dots.first > 1) Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
+        if (dots.first > 1) Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically) {
             repeat(dots.first) { k ->
                 Box(Modifier.width(if (k == dots.second) 22.dp else 8.dp).height(8.dp).clip(CircleShape)
                     .background(if (k == dots.second) Accent1 else Color.White.copy(alpha = 0.6f)))
             }
         }
-        }
-        if (!wide) Row(Modifier.align(Alignment.TopEnd).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (Lang.isForeign(c.language) && !com.iptvplayer.app.data.FreeSource.isFree(c.url)) Badge("🎙 Türkçe dublaj")
         }
     }
 }
@@ -867,13 +859,15 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
     Column(Modifier.onGloballyPositioned { rowTop = it.positionInRoot().y; rowH = it.size.height.toFloat() }
         .onFocusChanged { if (it.hasFocus) snapRow(rowTop, rowH) else if (wide && rowState.firstVisibleItemIndex > 0) rowScope.launch { rowState.scrollToItem(0) } }) {
         Row(Modifier.fillMaxWidth().padding(start = pad, end = if (wide) pad else pad / 2), verticalAlignment = Alignment.CenterVertically) {
-            Text(if (numbered && wide) "🔥 $title" else title, style = if (wide) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
+            Text(if (numbered) "🔥 $title" else title, style = if (wide) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.weight(1f).padding(vertical = 4.dp))
             // TV: kırmızı çerçeveli "Tümünü Gör ›"
-            if (onAll != null) Text(if (wide) "Tümünü Gör  ›" else "Tümü ›", color = Color.White, fontWeight = FontWeight.SemiBold,
+            // Kırmızı çerçeveli "Tümünü Gör ›" (sahibin tasarımı)
+            if (onAll != null) Text("Tümünü Gör  ›", color = Color.White, fontWeight = FontWeight.SemiBold,
+                style = if (wide) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.focusRequester(allFocus).tvCard(outline = false, shape = CircleShape, onClick = onAll)
-                    .then(if (wide) Modifier.border(1.5.dp, Accent1, CircleShape).background(Color.Black.copy(alpha = 0.3f)) else Modifier.background(Color.White.copy(alpha = 0.12f)))
-                    .padding(horizontal = 16.dp, vertical = 6.dp))
+                    .border(1.5.dp, Accent1, CircleShape).background(Color.Black.copy(alpha = 0.3f))
+                    .padding(horizontal = if (wide) 16.dp else 12.dp, vertical = 6.dp))
         }
         // Seçilen kart sıranın başına kayar ve genişler, diğerleri dar kalır (sahip isteği 2026-11-30)
         // TV: sıra kenar boşluklarının içinde kalır (9. kart sağ boşluğa taşmaz); 6dp pay seçili kartın büyümesi için
