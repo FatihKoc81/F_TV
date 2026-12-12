@@ -182,11 +182,18 @@ object XtreamSource {
         val a = decode(PREFIX + rest.substringBeforeLast('/'))
         val id = rest.substringAfterLast('/')
         val o = JSONObject(api(a, "get_series_info", "&series_id=${enc(id)}"))
-        val eps = o.optJSONObject("episodes") ?: return emptyList()
         val cover = o.optJSONObject("info")?.optString("cover")?.ifBlank { null }
         val out = ArrayList<Channel>()
-        eps.keys().asSequence().sortedBy { it.toIntOrNull() ?: 0 }.forEach { season ->
-            val list = eps.optJSONArray(season) ?: return@forEach
+        // Paneller bölümleri iki biçimde verir: {"1":[...],"2":[...]} ya da [[...],[...]]
+        val seasons: List<Pair<String, JSONArray>> = o.optJSONObject("episodes")?.let { eps ->
+            eps.keys().asSequence().sortedBy { it.toIntOrNull() ?: 0 }.mapNotNull { k -> eps.optJSONArray(k)?.let { k to it } }.toList()
+        } ?: o.optJSONArray("episodes")?.let { arr ->
+            (0 until arr.length()).mapNotNull { i ->
+                val inner = arr.optJSONArray(i) ?: return@mapNotNull null
+                (inner.optJSONObject(0)?.optString("season")?.ifBlank { null } ?: "${i + 1}") to inner
+            }
+        } ?: return emptyList()
+        seasons.forEach { (season, list) ->
             for (i in 0 until list.length()) {
                 val e = list.getJSONObject(i)
                 val ext = e.optString("container_extension").ifBlank { "mp4" }

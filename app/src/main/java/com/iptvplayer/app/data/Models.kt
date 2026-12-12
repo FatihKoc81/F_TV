@@ -37,7 +37,7 @@ data class Channel(
     /** Dizinin toplam bölüm sayısı (platform paketi) */
     val episodes: Int? = null,
 ) {
-    val isSeries: Boolean get() = url.startsWith("archive-series://") || url.startsWith("xtream-series://")
+    val isSeries: Boolean get() = url.startsWith("archive-series://") || url.startsWith("xtream-series://") || url.startsWith("iptv-group://")
     val isVod: Boolean get() = kind == "movie" || isSeries || url.startsWith("archive://") || url.startsWith("youtube://") || url.startsWith("free://") || url.startsWith("free-tv://") || url.startsWith("netflix://") || url.startsWith("hbomax://")
     val allUrls: List<String> get() = listOf(url) + alternatives
 }
