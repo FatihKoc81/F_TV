@@ -15,7 +15,7 @@ import java.util.zip.GZIPInputStream
  * durumunu vermez; bu yüzden durum uygulamada açılıp kapatılır. Filmler platformun kendi uygulamasında açılır (DRM).
  */
 object StreamSource {
-    const val URL = "https://raw.githubusercontent.com/FatihKoc81/IPTV-Player/main/paketler/stream.json.gz"
+    const val URL = "https://raw.githubusercontent.com/FatihKoc81/F_TV/main/paketler/stream.json.gz"
 
     /** free: yasal ücretsiz (reklamlı) site; üyelik gerekmez, film sitenin kendi sayfasında açılır. */
     enum class Platform(val key: String, val label: String, val scheme: String, val packages: List<String>, val free: Boolean = false) {

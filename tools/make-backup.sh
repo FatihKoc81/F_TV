@@ -17,7 +17,7 @@ IPTV Player yedeği — sürüm 1.0.$N
 - server/F-STUDIO-IPTV.ipynb : dublaj için Google Colab not defteri
 - _git-gecmisi.bundle : tüm git geçmişi. Geri yüklemek için:  git clone _git-gecmisi.bundle iptv-player
 - Kaynak kodu derlemek için:  ./gradlew assembleRelease
-- Güncellemeler: https://github.com/FatihKoc81/IPTV-Player/releases
+- Güncellemeler: https://github.com/FatihKoc81/F_TV/releases
 TXT
 rm -f "$OUT"
 (cd "$TMP" && zip -qr "$OUT" IPTV-Player-yedek)

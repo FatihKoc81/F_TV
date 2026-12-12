@@ -15,7 +15,7 @@ import java.net.URL
 object KaggleServer {
     const val SLUG = "fstudio-iptv"
     private const val API = "https://www.kaggle.com/api/v1"
-    private const val REPO = "https://github.com/FatihKoc81/IPTV-Player.git"
+    private const val REPO = "https://github.com/FatihKoc81/F_TV.git"
     const val IDLE_MINUTES = 20
 
     /** Not defterinin kaynağı: ayarlar base64 içinde, kod depodan gelir. */

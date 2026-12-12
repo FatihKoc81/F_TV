@@ -14,7 +14,7 @@ import java.net.URL
  */
 object YoutubeSource {
     const val SCHEME = "youtube://"
-    const val URL = "https://raw.githubusercontent.com/FatihKoc81/IPTV-Player/main/paketler/youtube.json"
+    const val URL = "https://raw.githubusercontent.com/FatihKoc81/F_TV/main/paketler/youtube.json"
 
     fun isYoutube(url: String) = url.startsWith(SCHEME)
 

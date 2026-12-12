@@ -18,7 +18,7 @@ object FreeSource {
     const val SCHEME = "free://"
     /** Diziler (puhutv, JustWatch TV, Crunchyroll, Shahid…): ayrı paket, ayrı adres biçimi. */
     const val TV_SCHEME = "free-tv://"
-    private const val BASE = "https://raw.githubusercontent.com/FatihKoc81/IPTV-Player/main/paketler/"
+    private const val BASE = "https://raw.githubusercontent.com/FatihKoc81/F_TV/main/paketler/"
     const val URL = BASE + "free.json.gz"
     const val TV_URL = BASE + "free-tv.json.gz"
 
