@@ -302,62 +302,53 @@ private val LocalRowSnap = androidx.compose.runtime.staticCompositionLocalOf<(Fl
 
 @Composable
 private fun TopNav(vm: MainViewModel, wide: Boolean, onSettings: () -> Unit, onHelp: () -> Unit, down: FocusRequester) {
-    if (wide) { TvNav(vm, onSettings, onHelp, down); return }
+    // Sahibin tasarımı (2026-12-12): logo | ara + mikrofon tek kapsülde | kırmızı seçili sekmeler kapsülü; sağdaki simgeler yok
+    // (Ayarlar logo menüsünde, Listem sekmelerde)
+    val navDown = Modifier.focusProperties { this.down = down }
+    val pill = RoundedCornerShape(26.dp)
+    @Composable
+    fun divider() = Box(Modifier.padding(horizontal = if (wide) 14.dp else 6.dp).width(1.dp).height(if (wide) 34.dp else 26.dp).background(Color.White.copy(alpha = 0.3f)))
     Row(
         Modifier.fillMaxWidth()
-            // Kaydırınca afişler sekmelerin altında okunmuyordu: Netflix gibi üstten koyu geçiş (sahip 2026-12-12)
-            // Afişler arama kutusunun ve sekmelerin altından görünmesin: bar arkası tam koyu (sahip 2026-12-12)
-            .background(Background)
-            .onFocusChanged { TvFocus.navFocused = it.hasFocus }.focusProperties { this.down = down }
-            .padding(horizontal = if (wide) 36.dp else 10.dp, vertical = if (wide) 14.dp else 8.dp),
+            .then(if (wide) Modifier else Modifier.background(Background))
+            .onFocusChanged { TvFocus.navFocused = it.hasFocus }.then(navDown)
+            .padding(horizontal = if (wide) 36.dp else 8.dp, vertical = if (wide) 12.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         LogoMenu(vm, wide, onSettings, onHelp)
-        if (wide) Spacer(Modifier.weight(1f)) else Spacer(Modifier.width(6.dp))
-        LazyRow(
-            modifier = if (wide) Modifier else Modifier.weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically,
-        ) {
-            item {
-                // Arama: yuvarlatılmış köşeli dikdörtgen, sola doğru geniş (sahip isteği 2026-11-30)
-                val box = RoundedCornerShape(12.dp)
-                Row(
-                    Modifier.width(if (wide) 180.dp else 110.dp).focusProperties { this.down = down }
-                        .tvCard(outline = false, shape = box) { vm.searchOpen = true }
-                        .background(Color.Black.copy(alpha = 0.35f)).border(1.dp, Color.White.copy(alpha = 0.35f), box)
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Rounded.Search, "Ara", tint = Color.White)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Ara", color = Color.White.copy(alpha = 0.8f), maxLines = 1,
-                        style = if (wide) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium)
-                }
+        divider()
+        Row(Modifier.clip(pill).border(1.5.dp, Color.White.copy(alpha = 0.45f), pill).background(Color.Black.copy(alpha = 0.4f)),
+            verticalAlignment = Alignment.CenterVertically) {
+            Box(navDown.tvCard(outline = false, shape = pill) { vm.searchOpen = true }.padding(horizontal = if (wide) 14.dp else 9.dp, vertical = if (wide) 9.dp else 7.dp)) {
+                Icon(Icons.Rounded.Search, "Ara", tint = Color.White, modifier = Modifier.size(if (wide) 24.dp else 20.dp))
             }
-            item {
-                Box(Modifier.focusProperties { this.down = down }.tvCard(outline = false, shape = CircleShape) { vm.startVoiceSearch() }.padding(8.dp)) {
-                    Icon(Icons.Rounded.Mic, "Sesli ara", tint = Color.White)
-                }
-            }
-            items(NAV_TABS) { t ->
-                val sel = vm.tab == t
-                Text(
-                    t.label,
-                    color = if (sel) Color.Black else Color.White.copy(alpha = 0.85f),
-                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                    style = if (wide) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium,
-                    // Sekmeden aşağı ok: büyük filme / ilk kanala (kaydırılan sırada üst ayar çocuklara geçmiyor, her öğeye ayrı)
-                    modifier = Modifier.focusProperties { this.down = down }.tvCard(outline = false, shape = CircleShape) { vm.selectTab(t) }
-                        .background(if (sel) Color.White.copy(alpha = 0.92f) else Color.Transparent)
-                        .padding(horizontal = if (wide) 14.dp else 12.dp, vertical = if (wide) 8.dp else 6.dp),
-                )
+            Box(Modifier.width(1.dp).height(if (wide) 22.dp else 18.dp).background(Color.White.copy(alpha = 0.35f)))
+            Box(navDown.tvCard(outline = false, shape = pill) { vm.startVoiceSearch() }.padding(horizontal = if (wide) 14.dp else 9.dp, vertical = if (wide) 9.dp else 7.dp)) {
+                Icon(Icons.Rounded.Mic, "Sesli ara", tint = Color.White, modifier = Modifier.size(if (wide) 24.dp else 20.dp))
             }
         }
-        if (wide) Spacer(Modifier.weight(1f))
+        divider()
+        LazyRow(
+            Modifier.weight(1f, fill = false).clip(pill).border(1.dp, Color.White.copy(alpha = 0.28f), pill).background(Color.Black.copy(alpha = 0.4f)),
+            contentPadding = PaddingValues(4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically,
+        ) {
+            items(NAV_TABS) { t ->
+                val sel = vm.tab == t
+                Row(
+                    navDown.tvCard(outline = false, shape = pill) { vm.selectTab(t) }
+                        .background(if (sel) Accent1 else Color.Transparent).padding(horizontal = if (wide) 12.dp else 10.dp, vertical = if (wide) 7.dp else 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(tabIcon(t), null, tint = Color.White, modifier = Modifier.size(if (wide) 18.dp else 16.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text(t.label, color = Color.White, fontWeight = if (sel) FontWeight.Bold else FontWeight.SemiBold,
+                        style = if (wide) MaterialTheme.typography.labelLarge else MaterialTheme.typography.labelMedium, maxLines = 1)
+                }
+            }
+        }
     }
 }
 
-/** Sekme simgeleri (TV üst barı). */
 private fun tabIcon(t: Tab) = when (t) {
     Tab.HOME -> Icons.Rounded.Home
     Tab.FILMS -> Icons.Rounded.Movie
@@ -365,59 +356,6 @@ private fun tabIcon(t: Tab) = when (t) {
     Tab.LIVE -> Icons.Rounded.LiveTv
     Tab.CATEGORIES -> Icons.Rounded.GridView
     Tab.LISTS -> Icons.Rounded.Bookmark
-}
-
-/**
- * TV üst barı (sahibin tasarımı 2026-11-30): solda çerçeveli logo, ayraç, simgeli sekmeler tek kapsülde (seçili sekme kırmızı),
- * sağda yuvarlak köşeli kare düğmeler: arama, sesli arama, ayarlar.
- */
-@Composable
-private fun TvNav(vm: MainViewModel, onSettings: () -> Unit, onHelp: () -> Unit, down: FocusRequester) {
-    val navDown = Modifier.focusProperties { this.down = down }
-    Row(
-        Modifier.fillMaxWidth().onFocusChanged { TvFocus.navFocused = it.hasFocus }.then(navDown)
-            .padding(horizontal = 36.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        LogoMenu(vm, true, onSettings, onHelp)
-        Spacer(Modifier.width(14.dp))
-        Box(Modifier.width(1.dp).height(34.dp).background(Color.White.copy(alpha = 0.3f)))
-        Spacer(Modifier.width(14.dp))
-        val pill = RoundedCornerShape(26.dp)
-        Row(
-            Modifier.clip(pill).border(1.dp, Color.White.copy(alpha = 0.28f), pill).background(Color.Black.copy(alpha = 0.4f)).padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically,
-        ) {
-            NAV_TABS.filter { it != Tab.LISTS }.forEach { t ->
-                val sel = vm.tab == t
-                Row(
-                    navDown.tvCard(outline = false, shape = pill) { vm.selectTab(t) }
-                        .background(if (sel) Accent1 else Color.Transparent).padding(horizontal = 10.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(tabIcon(t), null, tint = Color.White, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(5.dp))
-                    Text(t.label, color = Color.White, fontWeight = if (sel) FontWeight.Bold else FontWeight.SemiBold,
-                        style = MaterialTheme.typography.labelLarge, maxLines = 1)
-                }
-            }
-        }
-        Spacer(Modifier.weight(1f))
-        @Composable
-        fun square(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
-            val sq = RoundedCornerShape(12.dp)
-            Box(navDown.size(42.dp).tvCard(outline = false, shape = sq, onClick = onClick)
-                .border(1.dp, Color.White.copy(alpha = 0.45f), sq).background(Color.Black.copy(alpha = 0.4f)),
-                contentAlignment = Alignment.Center) { Icon(icon, label, tint = Color.White) }
-        }
-        square(Icons.Rounded.Search, "Ara") { vm.searchOpen = true }
-        Spacer(Modifier.width(10.dp))
-        square(Icons.Rounded.Mic, "Sesli ara") { vm.startVoiceSearch() }
-        Spacer(Modifier.width(10.dp))
-        square(Icons.Rounded.Bookmark, "Listem") { vm.selectTab(Tab.LISTS) }
-        Spacer(Modifier.width(10.dp))
-        square(Icons.Rounded.Person, "Ayarlar") { vm.settingsOpen = true; vm.settingsPage = null }
-    }
 }
 
 /** Üstteki sekmeler (sahip isteği 2026-11-30): Ana Sayfa, Filmler, Diziler, Canlı TV, Kategoriler, Listem. */
