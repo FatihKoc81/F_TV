@@ -541,7 +541,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val films = com.iptvplayer.app.data.Adult.demoteSteamy(if (iF.isEmpty()) ready else interleave(iF, ready))
             val (steamy, clean) = films.partition(com.iptvplayer.app.data.Adult::isSteamy)
             val fS = com.iptvplayer.app.data.Adult.demoteSteamy(sS.filter { recentEnough(it) })
-            Built(sF, sS, films, iS + if (inApp) arch else emptyList(), steamy, topRated(clean), clean.take(30), genreRows(clean),
+            Built(sF, sS, films, iS + if (inApp) arch else emptyList(), steamy, topRated(clean), clean.take(30), spreadRows(genreRows(clean)),
                 fS, genreRows(fS + iS),
                 (iF.groupBy { it.group } + iS.groupBy { "Dizi • " + it.group }).filterKeys { it.isNotBlank() && it != "Dizi • " }.toList()
                     .sortedBy { (g, _) -> (if (g.startsWith("Dizi • ")) "1" else "0") + g })
@@ -689,6 +689,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Dizi türleri (Kategoriler sayfası). */
     var seriesGenres by mutableStateOf<List<Pair<String, List<Channel>>>>(emptyList()); private set
+
+    /**
+     * Aynı film üst üste her sırada görünmesin (sahip 2026-12-12: Coco Komedi, Aile ve Animasyon'un başında): her sıranın
+     * görünen ilk 20 kartı önceki sıralarda gösterilmemiş filmlerden seçilir; "Tümü" yine türün tamamını açar.
+     */
+    private fun spreadRows(rows: List<Pair<String, List<Channel>>>): List<Pair<String, List<Channel>>> {
+        val shown = HashSet<String>()
+        return rows.map { (g, list) ->
+            val (fresh, seen) = list.partition { it.url !in shown }
+            val ordered = fresh + seen
+            ordered.take(20).forEach { shown += it.url }
+            g to ordered
+        }
+    }
 
     /** Tür sıraları: önce sahibin sırası (2026-11-30), sonra kalanlar büyükten küçüğe. Film birden çok türde yer alabilir. */
     private fun genreRows(list: List<Channel>): List<Pair<String, List<Channel>>> {

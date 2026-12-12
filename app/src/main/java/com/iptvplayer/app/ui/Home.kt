@@ -304,7 +304,8 @@ private fun TopNav(vm: MainViewModel, wide: Boolean, onSettings: () -> Unit, onH
     Row(
         Modifier.fillMaxWidth()
             // Kaydırınca afişler sekmelerin altında okunmuyordu: Netflix gibi üstten koyu geçiş (sahip 2026-12-12)
-            .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.92f), Color.Black.copy(alpha = 0.75f), Color.Transparent)))
+            // Afişler arama kutusunun ve sekmelerin altından görünmesin: bar arkası tam koyu (sahip 2026-12-12)
+            .background(Background)
             .onFocusChanged { TvFocus.navFocused = it.hasFocus }.focusProperties { this.down = down }
             .padding(horizontal = if (wide) 36.dp else 10.dp, vertical = if (wide) 14.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically,
