@@ -349,6 +349,15 @@ private fun TopNav(vm: MainViewModel, wide: Boolean, onSettings: () -> Unit, onH
     }
 }
 
+private fun tabIcon(t: Tab) = when (t) {
+    Tab.HOME -> Icons.Rounded.Home
+    Tab.FILMS -> Icons.Rounded.Movie
+    Tab.SERIES -> Icons.Rounded.Tv
+    Tab.LIVE -> Icons.Rounded.LiveTv
+    Tab.CATEGORIES -> Icons.Rounded.GridView
+    Tab.LISTS -> Icons.Rounded.Bookmark
+}
+
 /** Üstteki sekmeler (sahip isteği 2026-11-30): Ana Sayfa, Filmler, Diziler, Canlı TV, Kategoriler, Listem. */
 private val NAV_TABS = listOf(Tab.HOME, Tab.FILMS, Tab.SERIES, Tab.LIVE, Tab.CATEGORIES, Tab.LISTS)
 
