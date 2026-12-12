@@ -559,7 +559,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
             }) {
             // TV (sahibin tasarımı 2026-12-12): başlıksız, kartlar doğrudan tanıtım kartının altında
             ExpandRow("En yüksek puanlı 1000 film", vm.topFilms, wide, pad, numbered = true, firstFocus = rowFocus, firstReady = rowReady,
-                showHeader = !(wide && kind == Tab.HOME),
+                showHeader = !(wide && kind == Tab.HOME), topGap = if (wide && kind == Tab.HOME) 18.dp else 0.dp,
                 onAll = { vm.openAll("En yüksek puanlı filmler", vm.topFilms) }, onOpen = open) }
         }
         // Güncelleme kartı ilk sıranın altında: büyük film ve ilk sıra ekrana sığsın
@@ -778,7 +778,7 @@ private fun SteamyRow(vm: MainViewModel, wide: Boolean, pad: Dp, open: (Channel)
 @Composable
 private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp, numbered: Boolean = false,
                       firstFocus: FocusRequester? = null, firstReady: androidx.compose.runtime.MutableState<Boolean>? = null,
-                      onAll: (() -> Unit)? = null, showHeader: Boolean = true, onOpen: (Channel) -> Unit) {
+                      onAll: (() -> Unit)? = null, showHeader: Boolean = true, topGap: Dp = 0.dp, onOpen: (Channel) -> Unit) {
     var focused by remember(list) { mutableIntStateOf(-1) }
     // TV: ekranda tam 8 kart; sağda ve solda eşit boşluk, kartlar arası eşit aralık (sahip isteği 2026-11-30)
     val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
@@ -804,7 +804,8 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
     // Kumanda (sahip videosu 2026-12-12): aşağı inince sıraya hep ilk filmden girilir; sıradan çıkınca sıra başa döner
     val ownFirst = remember { FocusRequester() }
     val firstReq = firstFocus ?: ownFirst
-    Column(Modifier.onGloballyPositioned { rowTop = it.positionInRoot().y; rowH = it.size.height.toFloat() }
+    // TV ana sayfa: ilk sıra tanıtım kartından biraz aşağıda (sahip 2026-12-13)
+    Column(Modifier.padding(top = topGap).onGloballyPositioned { rowTop = it.positionInRoot().y; rowH = it.size.height.toFloat() }
         .onFocusChanged { if (it.hasFocus) snapRow(rowTop, rowH) else if (wide && rowState.firstVisibleItemIndex > 0) rowScope.launch { rowState.scrollToItem(0) } }) {
         if (showHeader) Row(Modifier.fillMaxWidth().padding(start = pad, end = if (wide) pad else pad / 2), verticalAlignment = Alignment.CenterVertically) {
             Text(if (numbered) "🔥 $title" else title, style = if (wide) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
@@ -819,6 +820,15 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
         }
         // Seçilen kart sıranın başına kayar ve genişler, diğerleri dar kalır (sahip isteği 2026-11-30)
         // TV: sıra kenar boşluklarının içinde kalır (9. kart sağ boşluğa taşmaz); 6dp pay seçili kartın büyümesi için
+        // Geçiş (sahip videosu 2026-12-13, kartlar sağa sola zıplıyordu): TV'de sıranın kendi "odağı görünür yap" kaydırması kapalı;
+        // seçilen kart tek bir kaydırmayla sıranın başına gelir (iki kaydırma birbiriyle yarışıyordu)
+        val rowSpec = remember(wide) {
+            object : androidx.compose.foundation.gestures.BringIntoViewSpec {
+                override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float =
+                    if (wide) 0f else androidx.compose.foundation.gestures.BringIntoViewSpec.Default.calculateScrollDistance(offset, size, containerSize)
+            }
+        }
+        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides rowSpec) {
         LazyRow(state = rowState, modifier = (if (wide) Modifier.padding(horizontal = pad - 6.dp) else Modifier)
                 .focusProperties { if (wide) enter = { if (rowState.firstVisibleItemIndex == 0) firstReq else FocusRequester.Default } },
             contentPadding = PaddingValues(horizontal = if (wide) 6.dp else pad, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(gap),
@@ -836,11 +846,9 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
                         Modifier.width(w).height(h)
                             .onFocusChanged {
                                 if (it.hasFocus) { focused = i; if (wide) rowScope.launch {
-                                    // Hedef: seçilen kart sıranın başında; öncekiler afiş genişliğinde. Tek yumuşak kaydırma (sıçrama yok)
-                                    val step = with(density) { (poster + gap).toPx() }
-                                    val delta = (i - rowState.firstVisibleItemIndex) * step - rowState.firstVisibleItemScrollOffset
-                                    if (kotlin.math.abs(delta) > step * 12) rowState.scrollToItem(i)
-                                    else rowState.animateScrollBy(delta, androidx.compose.animation.core.tween(ROW_ANIM_MS, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+                                    // Hedef: seçilen kart sıranın başında (Netflix gibi); gerçek kart genişliklerine göre tek kaydırma
+                                    if (kotlin.math.abs(i - rowState.firstVisibleItemIndex) > 12) rowState.scrollToItem(i)
+                                    else rowState.animateScrollToItem(i)
                                 } }
                                 else if (focused == i) focused = -1
                             }
@@ -877,6 +885,7 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
                     }
                 }
             }
+        }
         }
         val f = shown.getOrNull(focused)
         // TV: seçilen kartın bilgisi sabit yükseklikli alanda (odak gelince sıra büyüyüp sayfayı kaydırmaz)
