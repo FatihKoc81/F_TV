@@ -301,7 +301,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Dublaj kuruluysa ve film Türkçe değilse otomatik dublajlı açılsın mı? */
-    fun shouldAutoDub(c: Channel) = autoDub && dubConfig.isComplete && Lang.isForeign(c.language)
+    fun shouldAutoDub(c: Channel) = dubEnabled && autoDub && dubConfig.isComplete && Lang.isForeign(c.language)
+
+    var dubEnabled by mutableStateOf(store.dubEnabled()); private set
+    fun toggleDub() { dubEnabled = !dubEnabled; store.setDubEnabled(dubEnabled) }
 
     /** Ağırlıklı puan (IMDb Top 250 formülü): v/(v+m)·R + m/(v+m)·C; m = 50 oy, C = 6,0. */
     /**

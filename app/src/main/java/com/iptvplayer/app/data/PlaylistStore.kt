@@ -235,6 +235,9 @@ class PlaylistStore(private val context: Context) {
     fun markCatalogVersion(source: String) = prefs.edit().putInt("catver_$source", CATALOG_VERSION).apply()
 
     fun autoDub(): Boolean = prefs.getBoolean("auto_dub", true)
+    /** Türkçe dublaj düğmeleri ve otomatik dublaj (sahip 2026-12-12: varsayılan kapalı, Ayarlar'dan açılır) */
+    fun dubEnabled(): Boolean = prefs.getBoolean("dub_enabled", false)
+    fun setDubEnabled(v: Boolean) = prefs.edit().putBoolean("dub_enabled", v).apply()
     fun setAutoDub(v: Boolean) = prefs.edit().putBoolean("auto_dub", v).apply()
 
     /** Proje 2026-11-30'da GitLab'dan GitHub'a taşındı: eski GitLab kaynağı ayarlıysa yok sayılır (varsayılan GitHub). */

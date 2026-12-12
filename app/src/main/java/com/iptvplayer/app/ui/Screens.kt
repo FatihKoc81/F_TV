@@ -403,11 +403,11 @@ internal fun ChannelsScreen(vm: MainViewModel, playlist: Playlist) {
                 c, c.url in vm.favorites,
                 onDismiss = { menuFor = null },
                 onPlay = { menuFor = null; play(i) },
-                onDub = {
+                onDub = if (!vm.dubEnabled) null else ({
                     menuFor = null
                     if (vm.dubConfig.isComplete) PlayerActivity.start(context, visible, i, dub = true)
                     else vm.message = "Önce ⚙ Ayarlar'dan dublaj sunucusunu bağlayın (ana ekran, sağ üst)."
-                },
+                }),
                 onFavorite = { menuFor = null; vm.toggleFavorite(c) },
             )
         }
@@ -584,7 +584,7 @@ internal fun ChannelCard(c: Channel, favorite: Boolean, onClick: () -> Unit, onL
 @Composable
 private fun ChannelMenu(
     c: Channel, favorite: Boolean, onDismiss: () -> Unit,
-    onPlay: () -> Unit, onDub: () -> Unit, onFavorite: () -> Unit,
+    onPlay: () -> Unit, onDub: (() -> Unit)?, onFavorite: () -> Unit,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -594,11 +594,11 @@ private fun ChannelMenu(
                 Button(onClick = onPlay, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Default.PlayArrow, null); Spacer(Modifier.width(8.dp)); Text("İzle")
                 }
-                OutlinedButton(onClick = onDub, modifier = Modifier.fillMaxWidth()) { Text("🎙  Dublajlı izle (kendi sesimle)") }
+                if (onDub != null) OutlinedButton(onClick = onDub, modifier = Modifier.fillMaxWidth()) { Text("🎙  Dublajlı izle (kendi sesimle)") }
                 OutlinedButton(onClick = onFavorite, modifier = Modifier.fillMaxWidth()) {
                     Text(if (favorite) "★  Favorilerden çıkar" else "☆  Favorilere ekle")
                 }
-                Text(
+                if (onDub != null) Text(
                     "Dublaj yalnızca film/dizi gibi süresi belli videolarda çalışır, canlı kanallarda çalışmaz.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),

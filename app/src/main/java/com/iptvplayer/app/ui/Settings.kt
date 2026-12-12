@@ -80,7 +80,11 @@ fun SettingsScreen(vm: MainViewModel, openDubSettings: () -> Unit, openHelp: () 
                 when (vm.settingsPage) {
                     "parental" -> parentalItems(vm)
                     else -> {
-                        item { SettingRow(Icons.Rounded.Mic, "Dublaj ve Ses", "Kaggle sunucusu, otomatik dublaj, Ses Stüdyosu", openDubSettings) }
+                        // Türkçe dublaj tek düğmeyle açılır/kapanır; kapalıyken uygulamada dublaj düğmesi görünmez (sahip 2026-12-12)
+                        item { SettingRow(if (vm.dubEnabled) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                            "Türkçe dublaj: " + if (vm.dubEnabled) "açık" else "kapalı",
+                            if (vm.dubEnabled) "Dublajlı izle düğmeleri görünür · kapatmak için bas" else "Dublaj düğmeleri gizli · açmak için bas") { vm.toggleDub() } }
+                        if (vm.dubEnabled) item { SettingRow(Icons.Rounded.Mic, "Dublaj ve Ses", "Kaggle sunucusu, otomatik dublaj, Ses Stüdyosu", openDubSettings) }
                         item { SettingRow(Icons.Rounded.SystemUpdate, "Güncelleme", "Sürüm v${Updater.currentName} · denetle") { vm.checkUpdate() } }
                         item { SettingRow(Icons.Rounded.ViewList, "Listeler ve hesaplar", "M3U listeleri ve IPTV (Xtream) hesapları") { vm.settingsOpen = false; vm.selectTab(Tab.LISTS) } }
                         // Tek düğmeler (sahip 2026-12-12): basınca açılır/kapanır. IPTV hesaplarının içeriği her zaman görünür.
