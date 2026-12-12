@@ -136,7 +136,7 @@ fun App(vm: MainViewModel) {
             // TV: büyük film ekranın üst %66'sı (üst bar içinde), altında "En yüksek puanlı" sırası tam görünür
             // 2026-12-02 (sahip: "Açılışta tam ekran büyük filmi göstersin"): TV'de resim tüm ekranı kaplar; yazı ve düğmeler
             // üst %64'te, ilk sıra resmin alt kısmının üstünde durur (heroH = yerleşim yüksekliği, resim maxHeight)
-            val heroH = if (wide) maxHeight * 0.64f else (maxWidth - 24.dp) / 0.82f
+            val heroH = if (wide) maxHeight * 0.68f else (maxWidth - 24.dp) / 0.82f
             screenH = maxHeight
             // Kumanda odağı: tanıtım kartının Oynat düğmesi (üst bardan aşağı basınca da buraya gelir)
             val heroFocus = remember { FocusRequester() }
@@ -328,24 +328,28 @@ private fun TopNav(vm: MainViewModel, wide: Boolean, onSettings: () -> Unit, onH
             }
         }
         divider()
-        LazyRow(
-            Modifier.weight(1f, fill = false).clip(pill).border(1.dp, Color.White.copy(alpha = 0.28f), pill).background(Color.Black.copy(alpha = 0.4f)),
-            contentPadding = PaddingValues(4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically,
-        ) {
-            items(NAV_TABS) { t ->
-                val sel = vm.tab == t
-                Row(
-                    navDown.tvCard(outline = false, shape = pill) { vm.selectTab(t) }
-                        .background(if (sel) Accent1 else Color.Transparent).padding(horizontal = if (wide) 12.dp else 10.dp, vertical = if (wide) 7.dp else 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(tabIcon(t), null, tint = Color.White, modifier = Modifier.size(if (wide) 18.dp else 16.dp))
-                    Spacer(Modifier.width(5.dp))
-                    Text(t.label, color = Color.White, fontWeight = if (sel) FontWeight.Bold else FontWeight.SemiBold,
-                        style = if (wide) MaterialTheme.typography.labelLarge else MaterialTheme.typography.labelMedium, maxLines = 1)
-                }
+        @Composable
+        fun tab(t: Tab) {
+            val sel = vm.tab == t
+            Row(
+                navDown.tvCard(outline = false, shape = pill) { vm.selectTab(t) }
+                    .background(if (sel) Accent1 else Color.Transparent).padding(horizontal = if (wide) 14.dp else 10.dp, vertical = if (wide) 7.dp else 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(tabIcon(t), null, tint = Color.White, modifier = Modifier.size(if (wide) 20.dp else 16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(t.label, color = Color.White, fontWeight = if (sel) FontWeight.Bold else FontWeight.SemiBold,
+                    style = if (wide) MaterialTheme.typography.titleSmall else MaterialTheme.typography.labelMedium, maxLines = 1)
             }
         }
+        val pillMod = Modifier.clip(pill).border(1.dp, Color.White.copy(alpha = 0.28f), pill).background(Color.Black.copy(alpha = 0.4f))
+        // TV: sekme kapsülü sağ kenara kadar uzar, sekmeler eşit aralıklı; Listem logo menüsünde (sahibin tasarımı 2026-12-12)
+        if (wide) Row(Modifier.weight(1f).then(pillMod).padding(4.dp), horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically) { NAV_TABS.filter { it != Tab.LISTS }.forEach { tab(it) } }
+        else LazyRow(
+            Modifier.weight(1f, fill = false).then(pillMod),
+            contentPadding = PaddingValues(4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically,
+        ) { items(NAV_TABS) { tab(it) } }
     }
 }
 
@@ -549,7 +553,9 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
                 firstRowHasFocus.value = it.hasFocus
                 if (it.hasFocus && !userMoved.value && heroReady.value) scope.launch { listState.scrollToItem(0); runCatching { firstFocus.requestFocus() } }
             }) {
+            // TV (sahibin tasarımı 2026-12-12): başlıksız, kartlar doğrudan tanıtım kartının altında
             ExpandRow("En yüksek puanlı 1000 film", vm.topFilms, wide, pad, numbered = true, firstFocus = rowFocus, firstReady = rowReady,
+                showHeader = !(wide && kind == Tab.HOME),
                 onAll = { vm.openAll("En yüksek puanlı filmler", vm.topFilms) }, onOpen = open) }
         }
         // Güncelleme kartı ilk sıranın altında: büyük film ve ilk sıra ekrana sığsın
@@ -768,7 +774,7 @@ private fun SteamyRow(vm: MainViewModel, wide: Boolean, pad: Dp, open: (Channel)
 @Composable
 private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp, numbered: Boolean = false,
                       firstFocus: FocusRequester? = null, firstReady: androidx.compose.runtime.MutableState<Boolean>? = null,
-                      onAll: (() -> Unit)? = null, onOpen: (Channel) -> Unit) {
+                      onAll: (() -> Unit)? = null, showHeader: Boolean = true, onOpen: (Channel) -> Unit) {
     var focused by remember(list) { mutableIntStateOf(-1) }
     // TV: ekranda tam 8 kart; sağda ve solda eşit boşluk, kartlar arası eşit aralık (sahip isteği 2026-11-30)
     val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
@@ -796,7 +802,7 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
     val firstReq = firstFocus ?: ownFirst
     Column(Modifier.onGloballyPositioned { rowTop = it.positionInRoot().y; rowH = it.size.height.toFloat() }
         .onFocusChanged { if (it.hasFocus) snapRow(rowTop, rowH) else if (wide && rowState.firstVisibleItemIndex > 0) rowScope.launch { rowState.scrollToItem(0) } }) {
-        Row(Modifier.fillMaxWidth().padding(start = pad, end = if (wide) pad else pad / 2), verticalAlignment = Alignment.CenterVertically) {
+        if (showHeader) Row(Modifier.fillMaxWidth().padding(start = pad, end = if (wide) pad else pad / 2), verticalAlignment = Alignment.CenterVertically) {
             Text(if (numbered) "🔥 $title" else title, style = if (wide) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.weight(1f).padding(vertical = 4.dp))
             // TV: kırmızı çerçeveli "Tümünü Gör ›"
