@@ -369,15 +369,40 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Netflix / HBO Max ayrı sıra değil: normal tür sıralarına ve en yüksek puanlı 1000 filme karışır (sahip 2026-12-03). */
+    // İçerik kaynağı (sahip 2026-12-12): hazır filmler Ayarlar'dan kapatılabilir; IPTV (Xtream/M3U) hesaplarının
+    // filmleri ve dizileri her zaman katalogdadır. Kapalıyken yalnız IPTV içeriği görünür.
+    var builtInCatalog by mutableStateOf(store.builtInCatalog()); private set
+    var iptvFilms by mutableStateOf<List<Channel>>(emptyList()); private set
+    var iptvSeries by mutableStateOf<List<Channel>>(emptyList()); private set
+    private var archiveSeries: List<Channel> = emptyList()
+
+    fun setBuiltInCatalog(v: Boolean) {
+        store.setBuiltInCatalog(v)
+        builtInCatalog = v
+        composeCatalog()
+    }
+
+    private suspend fun loadIptvCatalog() {
+        val lists = playlists.filterNot { it.source.startsWith("archive:") || it.source.startsWith(LiveTv.PREFIX) }
+        val all = lists.flatMap { p -> runCatching { store.channels(p) }.getOrDefault(emptyList()) }
+        iptvFilms = all.filter { it.kind == "movie" && !it.isSeries }.distinctBy { it.url }
+        iptvSeries = all.filter { it.isSeries }.distinctBy { it.url }
+    }
+
+    private fun reloadIptvCatalog() { viewModelScope.launch { loadIptvCatalog(); composeCatalog() } }
+
     private fun composeCatalog() {
         // Sevişme ağırlıklı filmler tür sıralarında ve en yüksek puanlılarda en sona (sahip 2026-12-12)
-        allFilms = com.iptvplayer.app.data.Adult.demoteSteamy(interleave(youtubeFilms.filterNot { isBroken(it) }, streamFilms.filter { recentEnough(it) }))
+        val ready = if (builtInCatalog) interleave(youtubeFilms.filterNot { isBroken(it) }, streamFilms.filter { recentEnough(it) }) else emptyList()
+        allFilms = com.iptvplayer.app.data.Adult.demoteSteamy(if (iptvFilms.isEmpty()) ready else interleave(iptvFilms, ready))
+        allSeries = iptvSeries + if (builtInCatalog) archiveSeries else emptyList()
+        homeSeries = allSeries.take(30)
         val (steamy, clean) = allFilms.partition(com.iptvplayer.app.data.Adult::isSteamy)
         steamyFilms = steamy
         topFilms = topRated(clean)
         homeFilms = clean.take(30)
         homeGenres = genreRows(clean)
-        freeSeries = com.iptvplayer.app.data.Adult.demoteSteamy(streamSeries.filter { recentEnough(it) })
+        freeSeries = if (builtInCatalog) com.iptvplayer.app.data.Adult.demoteSteamy(streamSeries.filter { recentEnough(it) }) else emptyList()
     }
 
     /** İki listeyi sırayla karıştırır (a1, b1, a2, b2…), kalanlar sona. */
@@ -456,10 +481,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 yt?.let { youtubeFilms = it.await() }
                 st?.let { streamAll = it.await() }
                 freeFilms = emptyList()
+                loadIptvCatalog()
                 applyStream()
                 catalogReady = true
-                allSeries = catalog(ArchiveSource.SOURCE_SERIES, "Diziler").filter { recentEnough(it) }
-                homeSeries = allSeries.take(30)
+                archiveSeries = catalog(ArchiveSource.SOURCE_SERIES, "Diziler").filter { recentEnough(it) }
+                composeCatalog()
             } catch (e: Exception) {
                 message = "Katalog yüklenemedi: ${e.message}"
             } finally {
@@ -576,7 +602,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 homeMovieChannels = store.categoryChannels("movies").filterNot { isBroken(it) }
                     .sortedByDescending { it.language == "tr" || it.name.contains("TR", true) }.take(30)
             }
-            playlists.firstOrNull { it.source == ArchiveSource.SOURCE_SERIES }?.let { p ->
+            if (builtInCatalog) playlists.firstOrNull { it.source == ArchiveSource.SOURCE_SERIES }?.let { p ->
                 runCatching {
                     // Her diziden bir bölüm (en çok izlenen), en popüler diziler önde
                     homeSeries = store.channels(p).groupBy { it.group }.values
@@ -596,12 +622,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val ok = runCatching { store.add(name.ifBlank { "IPTV hesabım" }, x) }.getOrNull()
             if (ok != null) {
                 playlists = store.playlists()
+                reloadIptvCatalog()
                 message = "\"${ok.name}\" IPTV hesabı olarak eklendi: ${ok.channelCount} içerik (kanallar, filmler ve diziler)."
                 return@work
             }
         }
         val p = store.add(name, source)
         playlists = store.playlists()
+        reloadIptvCatalog()
         message = "\"${p.name}\" eklendi: ${p.channelCount} kanal"
     }
 
@@ -626,6 +654,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun refreshList(p: Playlist) = work {
         val (updated, list) = store.refresh(p)
         playlists = store.playlists()
+        reloadIptvCatalog()
         if (openPlaylist?.id == p.id) {
             openPlaylist = updated
             channels = list
@@ -637,6 +666,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun delete(p: Playlist) {
         store.delete(p)
         playlists = store.playlists()
+        reloadIptvCatalog()
     }
 
     fun toggleFavorite(c: Channel) {
