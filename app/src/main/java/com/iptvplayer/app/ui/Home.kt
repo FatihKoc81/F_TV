@@ -205,8 +205,12 @@ private fun CategoriesPage(vm: MainViewModel, wide: Boolean) {
     val pad = if (wide) 36.dp else 12.dp
     val films = vm.homeGenres
     val shows = vm.seriesGenres
-    if (films.isEmpty() && vm.browseLoading) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Accent1) }
+    val iptv = vm.iptvCategories
+    if (films.isEmpty() && shows.isEmpty() && iptv.isEmpty()) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            if (vm.browseLoading || vm.composing) CircularProgressIndicator(color = Accent1)
+            else Text("Henüz kategori yok. Ayarlar'dan film kaynaklarını aç ya da IPTV hesabı ekle.", color = Muted, textAlign = TextAlign.Center, modifier = Modifier.padding(24.dp))
+        }
         return
     }
     androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
@@ -216,6 +220,10 @@ private fun CategoriesPage(vm: MainViewModel, wide: Boolean) {
         modifier = Modifier.fillMaxSize(),
     ) {
         val full = androidx.compose.foundation.lazy.grid.GridItemSpan(Int.MAX_VALUE)
+        // IPTV hesabının kategorileri en üstte (sahip 2026-12-12)
+        if (iptv.isNotEmpty()) item(span = { full }) { CategoryHeader("IPTV kategorileri") }
+        iptv.forEach { (g, list) -> item(key = "ci_$g") { GenreTile(g, wide, list.size) {
+            vm.openAll(g, list, inTab = Tab.CATEGORIES) } } }
         if (films.isNotEmpty()) item(span = { full }) { CategoryHeader("Film kategorileri") }
         films.forEach { (g, list) -> item(key = "cf_$g") { GenreTile(genreLabel(g), wide, list.size) { vm.openGenre(g) } } }
         if (shows.isNotEmpty()) item(span = { full }) { CategoryHeader("Dizi kategorileri") }
@@ -725,7 +733,7 @@ private fun HeroCard(c: Channel, wide: Boolean, height: Dp, pad: Dp, focus: Focu
             val dur = c.runtime?.let { m -> if (m >= 60) "${m / 60} sa ${m % 60} dk" else "$m dk" }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(if (wide) listOfNotNull((c.genres.firstOrNull() ?: c.group).takeIf { it.isNotBlank() }?.let(::genreLabel), c.year?.toString(),
-                        c.seasons?.let { "$it sezon" } ?: dur, c.age, c.score?.let { "★ %.1f".format(it) }).joinToString("  •  ") else metaLine(c),
+                        c.seasons?.let { "$it sezon" + (c.episodes?.let { e -> " · $e bölüm" } ?: "") } ?: dur, c.age, c.score?.let { "★ %.1f".format(it) }).joinToString("  •  ") else metaLine(c),
                     style = MaterialTheme.typography.bodyMedium, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1)
             }
             if (!wide) cleanDescription(c.description)?.let {
@@ -986,7 +994,7 @@ private fun DetailsOverlay(vm: MainViewModel, c: Channel, wide: Boolean) {
             // Yıl · tür · süre (dizide sezon), yaş sınırı, puan
             val dur = c.runtime?.let { m -> if (m >= 60) "${m / 60} sa. ${m % 60} dk." else "$m dk." }
             val line = listOfNotNull(c.year?.toString(), (c.genres.firstOrNull() ?: c.group).takeIf { it.isNotBlank() }?.let(::genreLabel),
-                c.seasons?.let { "$it sezon" } ?: dur, c.score?.let { "★ %.1f".format(it) }).joinToString("  •  ")
+                c.seasons?.let { "$it sezon" + (c.episodes?.let { e -> " · $e bölüm" } ?: "") } ?: dur, c.score?.let { "★ %.1f".format(it) }).joinToString("  •  ")
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(line, color = Color.White, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
                 c.age?.let {
@@ -1075,22 +1083,46 @@ private fun DetailsOverlay(vm: MainViewModel, c: Channel, wide: Boolean) {
                     vm.episodesError != null -> item { Text(vm.episodesError!!, color = Muted, modifier = Modifier.padding(top = 10.dp)) }
                     eps == null -> item { Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Accent1) } }
                     else -> {
-                        var lastSeason: String? = null
-                        eps.forEachIndexed { i, ep ->
-                            if (ep.group != lastSeason && ep.group != c.name) {
-                                lastSeason = ep.group
-                                item(key = "season_$i") { Text(ep.group, color = Muted, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = if (wide) 48.dp else 16.dp, top = 16.dp, bottom = 6.dp)) }
-                            }
-                            item(key = "ep_$i") {
-                                Row(
-                                    Modifier.fillMaxWidth().padding(horizontal = if (wide) 48.dp else 16.dp, vertical = 4.dp)
-                                        .tvCard(outline = false, shape = RoundedCornerShape(8.dp)) { PlayerActivity.start(context, eps, i, dub = vm.shouldAutoDub(ep)) }
-                                        .background(SurfaceColor).padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text("${i + 1}", color = Muted, fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleLarge, modifier = Modifier.width(52.dp))
-                                    Text(ep.name, color = Color.White, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                    Icon(Icons.Rounded.PlayArrow, null, tint = Color.White)
+                        // Netflix gibi: sezon seçici, bölüm sayısı; her bölümde küçük resim, ad, süre ve özet (sahip 2026-12-12)
+                        val seasons = eps.map { it.group }.distinct()
+                        item(key = "season_bar") {
+                            var season by remember(c) { mutableStateOf(seasons.firstOrNull()) }
+                            val hp = if (wide) 48.dp else 16.dp
+                            Column {
+                                Text("${seasons.size} sezon · ${eps.size} bölüm", color = Muted, style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.padding(horizontal = hp, vertical = 4.dp))
+                                if (seasons.size > 1) LazyRow(contentPadding = PaddingValues(horizontal = hp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.padding(vertical = 8.dp)) {
+                                    items(seasons) { sn ->
+                                        val on = sn == season
+                                        Box(Modifier.tvCard(outline = false, shape = CircleShape) { season = sn }
+                                            .background(if (on) Color.White else SurfaceColor, CircleShape).padding(horizontal = 16.dp, vertical = 8.dp)) {
+                                            Text(sn, color = if (on) Color.Black else Color.White, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                                eps.forEachIndexed { i, ep ->
+                                    if (seasons.size > 1 && ep.group != season) return@forEachIndexed
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(horizontal = hp, vertical = 6.dp)
+                                            .tvCard(outline = false, shape = RoundedCornerShape(8.dp)) { PlayerActivity.start(context, eps, i, dub = vm.shouldAutoDub(ep)) }
+                                            .padding(4.dp),
+                                        verticalAlignment = Alignment.Top,
+                                    ) {
+                                        Box(Modifier.width(if (wide) 200.dp else 130.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(6.dp)).background(SurfaceColor),
+                                            contentAlignment = Alignment.Center) {
+                                            SubcomposeAsyncImage(model = ep.logo ?: c.backdrop ?: c.logo, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                            Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(30.dp)
+                                                .background(Color.Black.copy(alpha = 0.45f), CircleShape).padding(3.dp))
+                                        }
+                                        Spacer(Modifier.width(12.dp))
+                                        Column(Modifier.weight(1f)) {
+                                            Text(ep.name, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                            ep.runtime?.let { Text("$it dk.", color = Muted, style = MaterialTheme.typography.bodySmall) }
+                                            ep.description?.let { Text(it, color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.bodySmall,
+                                                maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp)) }
+                                        }
+                                    }
                                 }
                             }
                         }

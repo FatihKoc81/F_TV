@@ -199,7 +199,13 @@ object XtreamSource {
                 val ext = e.optString("container_extension").ifBlank { "mp4" }
                 val num = e.optString("episode_num").ifBlank { "${i + 1}" }
                 val title = e.optString("title").ifBlank { "$seriesName $num" }
+                val ei = e.optJSONObject("info")
+                // Netflix gibi: bölümün özeti ve süresi de gösterilir
+                val secs = ei?.optInt("duration_secs", 0)?.takeIf { it > 0 }
+                    ?: ei?.optString("duration")?.split(":")?.mapNotNull { it.toIntOrNull() }?.takeIf { it.size == 3 }?.let { it[0] * 3600 + it[1] * 60 + it[2] }
                 out += Channel(
+                    description = ei?.optString("plot")?.ifBlank { null },
+                    runtime = secs?.let { (it + 30) / 60 }?.takeIf { it > 0 },
                     name = "$num. Bölüm: " + title.replace(Regex("(?i)^.*?S\\d+\\s*E\\d+\\s*[-–:]?\\s*"), "").ifBlank { title },
                     url = "${a.base}/series/${enc(a.user)}/${enc(a.pass)}/${e.optString("id")}.$ext",
                     group = "$season. Sezon",
