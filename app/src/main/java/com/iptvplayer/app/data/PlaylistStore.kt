@@ -79,7 +79,18 @@ class PlaylistStore(private val context: Context) {
     suspend fun adultChannels(): List<Channel> = withContext(Dispatchers.IO) {
         playlists().filterNot { it.source.startsWith("archive:") }.flatMap { p ->
             runCatching { M3uParser.parse(rawText(p)).filter { Adult.isAdult(it) } }.getOrDefault(emptyList())
-        }.distinctBy { it.url }
+        }.distinctBy { it.url }.let(::rotateOrder)
+    }
+
+    /**
+     * Sıra 6 saatte bir 10 basamak kayar (sahip 2026-12-13): 100. kanal 600 saat sonra 1100. olur; sona gelen başa döner.
+     * Saate bağlı olduğu için her açılışta aynı 6 saatlik dilimde aynı sırada görünür.
+     */
+    private fun rotateOrder(list: List<Channel>): List<Channel> {
+        if (list.size < 2) return list
+        val step = (System.currentTimeMillis() / (6 * 3600_000L)) * 10
+        val k = (step % list.size).toInt()
+        return list.takeLast(k) + list.dropLast(k)
     }
 
     fun adultPinHash(): String? = prefs.getString("adult_pin", null)
