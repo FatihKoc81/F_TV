@@ -83,12 +83,12 @@ class PlaylistStore(private val context: Context) {
     }
 
     /**
-     * Sıra 6 saatte bir 10 basamak kayar (sahip 2026-12-13): 100. kanal 600 saat sonra 1100. olur; sona gelen başa döner.
+     * Sıra 6 saatte bir 1000 basamak kayar (sahip 2026-12-13): 100. kanal 6 saat sonra 1100. olur; sona gelen başa döner.
      * Saate bağlı olduğu için her açılışta aynı 6 saatlik dilimde aynı sırada görünür.
      */
     private fun rotateOrder(list: List<Channel>): List<Channel> {
         if (list.size < 2) return list
-        val step = (System.currentTimeMillis() / (6 * 3600_000L)) * 10
+        val step = (System.currentTimeMillis() / (6 * 3600_000L)) * 1000
         val k = (step % list.size).toInt()
         return list.takeLast(k) + list.dropLast(k)
     }
