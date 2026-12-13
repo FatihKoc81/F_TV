@@ -341,6 +341,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var homeGenres by mutableStateOf<List<Pair<String, List<Channel>>>>(emptyList()); private set
     /** Sevişme ağırlıklı filmler: yalnız kendi sıralarında (ana sayfada üstten 20. kategori, sahip 2026-12-12). */
     var steamyFilms by mutableStateOf<List<Channel>>(emptyList()); private set
+    private var steamyBase: List<Channel> = emptyList()
+    /**
+     * IPTV hesabındaki yetişkin (+18) filmler (sahip 2026-12-13: "Tutkulu filmlerde göster"): yalnız Özel Kanallar şifresi
+     * girildikten sonra, uygulama kapanana kadar Tutkulu filmlerin sonunda görünür; şifresiz hiçbir yerde görünmez.
+     */
+    private var adultVod: List<Channel> = emptyList()
     /** Netflix / HBO Max / Prime Video / Disney+ kataloğu (tümü); gösterilen yalnız üyeliği açık platformlar. */
     private var streamAll: List<Channel> = emptyList()
     var memberships by mutableStateOf(initialMemberships()); private set
@@ -551,7 +557,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         streamFilms = b.streamFilms; streamSeries = b.streamSeries
         allFilms = b.allFilms; allSeries = b.allSeries; homeSeries = b.allSeries.take(30)
-        steamyFilms = b.steamy; topFilms = b.top; homeFilms = b.home; homeGenres = b.genres; freeSeries = b.freeSeries; seriesGenres = b.seriesGenres
+        steamyBase = b.steamy; steamyFilms = steamyBase + adultVod; topFilms = b.top; homeFilms = b.home; homeGenres = b.genres; freeSeries = b.freeSeries; seriesGenres = b.seriesGenres
         iptvCategories = b.iptvCats
     }
 
@@ -755,7 +761,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         else if (store.adultPinHash() != com.iptvplayer.app.data.Adult.hash(pin)) return false
         adultOpen = true
         adultList = null
-        viewModelScope.launch { adultList = store.adultChannels() }
+        viewModelScope.launch {
+            val all = store.adultChannels()
+            adultList = all
+            adultVod = all.filter { it.kind == "movie" || (it.kind == null && looksVod(it.url)) }
+            steamyFilms = steamyBase + adultVod
+        }
         return true
     }
 
