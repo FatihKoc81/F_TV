@@ -437,7 +437,39 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         iptvFilms = films
         iptvSeries = (all.filter { it.isSeries }.map(::tidyIptv) + virtual).distinctBy { it.url }
+        saveIptvCache(lists)
     }
+
+    // Açılış hızı (sahip 2026-12-14: "20 saniye süren açılış mı olur"): işlenmiş IPTV kataloğu diske yazılır; sonraki açılışta
+    // hemen o gösterilir, hesap arkada yeniden okunur. Hesap listesi değişince (id/güncelleme zamanı) önbellek geçersiz.
+    private fun iptvCacheFile() = java.io.File(getApplication<android.app.Application>().filesDir, "iptv_catalog.bin")
+    private fun iptvCacheKey(lists: List<Playlist>) = "v1|" + lists.joinToString(",") { it.id + ":" + it.updatedAt }
+
+    private fun saveIptvCache(lists: List<Playlist>) {
+        runCatching {
+            val f = iptvCacheFile(); val tmp = java.io.File(f.path + ".tmp")
+            java.io.ObjectOutputStream(java.io.BufferedOutputStream(tmp.outputStream(), 1 shl 16)).use {
+                it.writeObject(iptvCacheKey(lists)); it.writeObject(ArrayList(iptvFilms)); it.writeObject(ArrayList(iptvSeries))
+                it.writeObject(HashMap(groupEpisodes.mapValues { (_, v) -> ArrayList(v) }))
+            }
+            tmp.renameTo(f)
+        }
+    }
+
+    /** Önbellekteki IPTV kataloğu yüklenebildiyse true. */
+    @Suppress("UNCHECKED_CAST")
+    private fun loadIptvCache(): Boolean = runCatching {
+        val f = iptvCacheFile()
+        if (!f.exists()) return false
+        val lists = playlists.filterNot { it.source.startsWith("archive:") || it.source.startsWith(LiveTv.PREFIX) }
+        java.io.ObjectInputStream(java.io.BufferedInputStream(f.inputStream(), 1 shl 16)).use {
+            if (it.readObject() != iptvCacheKey(lists)) return false
+            val films = it.readObject() as List<Channel>; val series = it.readObject() as List<Channel>
+            val eps = it.readObject() as Map<String, List<Channel>>
+            groupEpisodes.putAll(eps); iptvFilms = films; iptvSeries = series
+        }
+        true
+    }.getOrDefault(false)
 
     /**
      * IPTV adları ve kategorileri sadeleşir (sahip 2026-12-12): "Backrooms | 2026 | 6.7 | NF" -> "Backrooms" (yıl 2026, puan 6.7);
@@ -642,6 +674,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 composeCatalogNow()
                 // Ana sayfa doğrudan son hâliyle açılsın (sahip 2026-12-14: önce eksik sıralar, birkaç sn sonra TOP 1000 geliyordu):
                 // IPTV hesabı yüklenene kadar (en çok 20 sn) "Yükleniyor..." kalır
+                // Önbellekteki IPTV kataloğu varsa beklemeden gösterilir; güncel hâli arkada okunur
+                if (iptvFilms.isEmpty() && withContext(Dispatchers.IO) { loadIptvCache() }) { composeCatalogNow(); catalogReady = true }
                 val iptv = async { runCatching { withContext(Dispatchers.Default) { loadIptvCatalog() } } }
                 val inTime = kotlinx.coroutines.withTimeoutOrNull(20_000) { iptv.await() } != null
                 if (inTime) composeCatalogNow()
