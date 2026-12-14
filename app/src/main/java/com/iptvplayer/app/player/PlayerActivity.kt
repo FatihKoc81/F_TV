@@ -505,6 +505,7 @@ class PlayerActivity : ComponentActivity() {
     // IPTV sağlayıcısı önceki bağlantıyı (telefon) bir süre tutup yeni cihazı reddeder (sahip 2026-12-14, TV'de HTTP hatası):
     // film bozuk sayılmaz, 15 sn arayla en çok 8 kez (2 dk) kendiliğinden yeniden denenir
     private var rejectTries = 0
+    private var accountNote: String? = null
     private fun isReject(code: Int) = code == 401 || code == 403 || code == 429 || code == 456 || code == 458 || code == 509 || code in 500..599
 
     private fun explainError(e: PlaybackException): String {
@@ -550,7 +551,13 @@ class PlayerActivity : ComponentActivity() {
             }
             if (isReject(code) && rejectTries < 8) {
                 rejectTries++
-                showInfo("${ch.name}\nIPTV sunucusu şu an bağlantı vermiyor (HTTP $code; önceki cihazın bağlantısı sürüyor olabilir).\n15 sn sonra yeniden deneniyor ($rejectTries/8)…", sticky = true)
+                val msg = "${ch.name}\nIPTV sunucusu bağlantı vermiyor (HTTP $code).\n15 sn sonra yeniden deneniyor ($rejectTries/8)…"
+                showInfo(msg + (accountNote?.let { "\n$it" } ?: ""), sticky = true)
+                if (accountNote == null) lifecycleScope.launch {
+                    val note = withContext(Dispatchers.IO) { XtreamSource.accountStatus(cur) } ?: return@launch
+                    accountNote = note
+                    if (channels.getOrNull(index) == ch && rejectTries > 0) showInfo("$msg\n$note", sticky = true)
+                }
                 handler.postDelayed({ if (player != null && channels.getOrNull(index) == ch) { triedAsHls = false; uaIndex = 0; prepare(ch, forceHls = false) } }, 15_000)
                 return
             }
@@ -563,7 +570,7 @@ class PlayerActivity : ComponentActivity() {
                 prepare(ch, forceHls = false)
                 return
             }
-            showInfo("${ch.name}\nYayın açılamadı: ${explainError(error)}\n(${error.errorCodeName})" + if (!dubMode) "\nYUKARI/AŞAĞI ile başka kanala geç" else "", sticky = true)
+            showInfo("${ch.name}\nYayın açılamadı: ${explainError(error)}\n(${error.errorCodeName})" + (accountNote?.let { "\n$it" } ?: "") + if (!dubMode) "\nYUKARI/AŞAĞI ile başka kanala geç" else "", sticky = true)
         }
 
         override fun onPlaybackStateChanged(state: Int) {
