@@ -437,7 +437,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         iptvFilms = films
         iptvSeries = (all.filter { it.isSeries }.map(::tidyIptv) + virtual).distinctBy { it.url }
-        saveIptvCache(lists)
     }
 
     // Açılış hızı (sahip 2026-12-14: "20 saniye süren açılış mı olur"): işlenmiş IPTV kataloğu diske yazılır; sonraki açılışta
@@ -670,7 +669,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val st: kotlinx.coroutines.Deferred<List<Channel>>? = if (streamAll.isEmpty()) async(Dispatchers.IO) { runCatching { com.iptvplayer.app.data.StreamSource.load(getApplication()) }.getOrDefault(emptyList()) } else null
                 // TV açılışı (sahip 2026-12-14: "XP hemen açılıyor, bizimki Yükleniyor'da"): telefonda saklanan IPTV kataloğu
                 // YouTube/platform listeleri beklenmeden hemen gösterilir; onlar en çok 8 sn beklenir, gelmezse arkadan eklenir
-                if (iptvFilms.isEmpty() && withContext(Dispatchers.IO) { loadIptvCache() }) { composeCatalogNow(); catalogReady = true }
+                // Saklanan katalog kapalı (sahip 2026-12-14: "güncelleyince açılıyor, çıkınca giremiyorum"): on binlerce filmi
+                // diskten tek seferde okumak TV'nin belleğini aşıyordu. Eski dosya silinir.
+                withContext(Dispatchers.IO) { runCatching { iptvCacheFile().delete(); java.io.File(iptvCacheFile().path + ".tmp").delete() } }
                 yt?.let { d -> kotlinx.coroutines.withTimeoutOrNull(8_000) { d.await() }?.let { youtubeFilms = it }
                     ?: launch { youtubeFilms = d.await(); composeCatalogNow() } }
                 st?.let { d -> kotlinx.coroutines.withTimeoutOrNull(8_000) { d.await() }?.let { streamAll = it }
