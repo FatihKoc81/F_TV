@@ -210,7 +210,7 @@ private fun navHeight(wide: Boolean) = if (wide) 78.dp else 60.dp
 private fun CategoriesPage(vm: MainViewModel, wide: Boolean) {
     // Kategori adları alt alta; dokununca o kategori açılır (sahip 2026-12-12). Katalogdan doğrudan hesaplanır.
     val pad = if (wide) 36.dp else 16.dp
-    val films = remember(vm.allFilms) { vm.categoryRows(vm.allFilms.filterNot(com.iptvplayer.app.data.Adult::isSteamy)) }
+    val films = remember(vm.allFilms) { com.iptvplayer.app.Brand.pinRows(vm.categoryRows(vm.allFilms.filterNot(com.iptvplayer.app.data.Adult::isSteamy)), vm.streamAll) }
     val shows = remember(vm.allSeries, vm.freeSeries) { vm.categoryRows((vm.freeSeries + vm.allSeries).distinctBy { it.url }) }
     val steamy = vm.steamyFilms
     if (films.isEmpty() && shows.isEmpty()) {

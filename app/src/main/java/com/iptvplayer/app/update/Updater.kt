@@ -39,12 +39,14 @@ object Updater {
     val currentName: String get() = BuildConfig.VERSION_NAME
 
     /** "v1.0.42" -> 42 */
-    fun versionFromTag(tag: String): Int? = tag.trim().removePrefix("v").split('.').lastOrNull()?.toIntOrNull()
+    fun versionFromTag(tag: String): Int? = tag.trim().substringAfterLast('-').removePrefix("v").split('.').lastOrNull()?.toIntOrNull()
 
     /** Yeni sürüm varsa bilgisini, yoksa null döndürür. Engelleyicidir (IO iş parçacığında çağırın). */
     fun check(): UpdateInfo? {
         if (repo.isBlank()) throw IOException("Güncelleme kaynağı ayarlanmamış. ⓘ menüsünden kaynağı girin.")
-        val c = URL(latestUrl(repo)).openConnection() as HttpURLConnection
+        val prefix = BuildConfig.RELEASE_PREFIX
+        val url = if (prefix.isBlank()) latestUrl(repo) else listUrl(repo)
+        val c = URL(url).openConnection() as HttpURLConnection
         val text = try {
             c.setRequestProperty("Accept", "application/json")
             c.setRequestProperty("User-Agent", "IPTVPlayer")
@@ -56,7 +58,20 @@ object Updater {
         } finally {
             c.disconnect()
         }
-        return parse(text)?.takeIf { it.versionCode > currentVersion }
+        val json = if (prefix.isBlank()) text else pickRelease(text, prefix) ?: return null
+        return parse(json)?.takeIf { it.versionCode > currentVersion }
+    }
+
+    /** GitHub sürüm listesi (İBRAHİM kendi "ibrahim-v…" sürümlerini F TV'ninkilerden ayırır). */
+    fun listUrl(source: String): String =
+        "https://api.github.com/repos/${source.trim().removePrefix("https://").removePrefix("http://").removePrefix("github.com/").trimEnd('/')}/releases?per_page=30"
+
+    /** Listeden etiketi [prefix] ile başlayan en yüksek sürüm (JSON nesnesi olarak). */
+    fun pickRelease(listJson: String, prefix: String): String? {
+        val a = org.json.JSONArray(listJson)
+        return (0 until a.length()).map { a.getJSONObject(it) }
+            .filter { it.optString("tag_name").startsWith(prefix) && !it.optBoolean("draft") }
+            .maxByOrNull { versionFromTag(it.optString("tag_name").removePrefix(prefix)) ?: -1 }?.toString()
     }
 
     fun parse(json: String, apkName: String = BuildConfig.APK_NAME): UpdateInfo? {

@@ -28,6 +28,7 @@ android {
             resValue("string", "app_name", "F TV")
             buildConfigField("String", "APP_NAME", "\"F TV\"")
             buildConfigField("String", "APK_NAME", "\"F-TV.apk\"")
+            buildConfigField("String", "RELEASE_PREFIX", "\"\"")
         }
         create("ibrahim") {
             dimension = "marka"
@@ -35,6 +36,8 @@ android {
             resValue("string", "app_name", "İBRAHİM")
             buildConfigField("String", "APP_NAME", "\"İBRAHİM\"")
             buildConfigField("String", "APK_NAME", "\"IBRAHIM.apk\"")
+            // Ayrı sürüm hattı: yalnız "ibrahim" dalından derlenen "ibrahim-v1.0.N" sürümleri
+            buildConfigField("String", "RELEASE_PREFIX", "\"ibrahim-\"")
         }
     }
 

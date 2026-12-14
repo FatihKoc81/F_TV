@@ -348,7 +348,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      */
     private var adultVod: List<Channel> = emptyList()
     /** Netflix / HBO Max / Prime Video / Disney+ kataloğu (tümü); gösterilen yalnız üyeliği açık platformlar. */
-    private var streamAll: List<Channel> = emptyList()
+    var streamAll: List<Channel> = emptyList(); private set
     var memberships by mutableStateOf(initialMemberships()); private set
 
     /** Sonradan eklenen platformlar (Prime Video, Disney+ — 2026-12-12) ilk açılışta açık gelir; sahip Ayarlar'dan kapatabilir. */
@@ -557,7 +557,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         streamFilms = b.streamFilms; streamSeries = b.streamSeries
         allFilms = b.allFilms; allSeries = b.allSeries; homeSeries = b.allSeries.take(30)
-        steamyBase = b.steamy; steamyFilms = steamyBase + adultVod; topFilms = b.top; homeFilms = b.home; homeGenres = b.genres; freeSeries = b.freeSeries; seriesGenres = b.seriesGenres
+        steamyBase = b.steamy; steamyFilms = steamyBase + adultVod; topFilms = b.top; homeFilms = b.home; homeGenres = com.iptvplayer.app.Brand.pinRows(b.genres, stream); freeSeries = b.freeSeries; seriesGenres = b.seriesGenres
         iptvCategories = b.iptvCats
     }
 

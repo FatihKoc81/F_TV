@@ -54,4 +54,13 @@ class UpdaterTest {
         assertEquals("https://x/IBRAHIM.apk", Updater.parse(json, "IBRAHIM.apk")!!.apkUrl)
         assertNull(Updater.parse("""{"tag_name":"v1.0.5","assets":[{"name":"F-TV.apk","browser_download_url":"https://x/a.apk"}]}""", "IBRAHIM.apk"))
     }
+
+    @Test
+    fun picksIbrahimReleaseFromList() {
+        val list = """[{"tag_name":"v1.0.200","assets":[]},{"tag_name":"ibrahim-v1.0.180","assets":[]},{"tag_name":"ibrahim-v1.0.175","assets":[]}]"""
+        val r = Updater.pickRelease(list, "ibrahim-")!!
+        assertEquals(180, Updater.versionFromTag(org.json.JSONObject(r).getString("tag_name")))
+        assertNull(Updater.pickRelease("""[{"tag_name":"v1.0.200"}]""", "ibrahim-"))
+        assertEquals("https://api.github.com/repos/a/b/releases?per_page=30", Updater.listUrl("a/b"))
+    }
 }
