@@ -557,7 +557,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         streamFilms = b.streamFilms; streamSeries = b.streamSeries
         allFilms = b.allFilms; allSeries = b.allSeries; homeSeries = b.allSeries.take(30)
-        steamyBase = b.steamy; steamyFilms = steamyBase + adultVod; topFilms = b.top; homeFilms = b.home; homeGenres = com.iptvplayer.app.Brand.pinRows(b.genres, stream); freeSeries = b.freeSeries; seriesGenres = b.seriesGenres
+        steamyBase = b.steamy; steamyFilms = steamyBase + adultVod; topFilms = b.top; homeFilms = b.home; homeGenres = com.iptvplayer.app.Brand.pinRows(b.genres, b.allSeries + b.allFilms + stream); freeSeries = b.freeSeries; seriesGenres = b.seriesGenres
         iptvCategories = b.iptvCats
     }
 
