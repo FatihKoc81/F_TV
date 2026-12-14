@@ -556,9 +556,16 @@ class PlayerActivity : ComponentActivity() {
                 if (accountNote == null) lifecycleScope.launch {
                     val note = withContext(Dispatchers.IO) { XtreamSource.accountStatus(cur) } ?: return@launch
                     accountNote = note
+                    // Süresi dolmuş / kapatılmış hesap (sahip 2026-12-14: TV'deki hesap "Expired"): yeniden denemek boşuna
+                    if (!note.startsWith("Hesap: Active")) {
+                        rejectTries = 99
+                        if (channels.getOrNull(index) == ch) showInfo("${ch.name}\nBu cihazdaki IPTV hesabı geçersiz: $note\n" +
+                            "Ayarlar'dan süresi dolan hesabı silip güncel hesabı (sunucu, kullanıcı adı, şifre) ekle.", sticky = true)
+                        return@launch
+                    }
                     if (channels.getOrNull(index) == ch && rejectTries > 0) showInfo("$msg\n$note", sticky = true)
                 }
-                handler.postDelayed({ if (player != null && channels.getOrNull(index) == ch) { triedAsHls = false; uaIndex = 0; prepare(ch, forceHls = false) } }, 15_000)
+                handler.postDelayed({ if (player != null && channels.getOrNull(index) == ch && rejectTries <= 8) { triedAsHls = false; uaIndex = 0; prepare(ch, forceHls = false) } }, 15_000)
                 return
             }
             // Bu adres bozuk: işaretle, sıradaki yedek yayına geç (sunucu reddi bozukluk sayılmaz)

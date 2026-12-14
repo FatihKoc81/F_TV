@@ -114,7 +114,7 @@ object XtreamSource {
         val max = info.optString("max_connections").ifBlank { "?" }
         val exp = info.optString("exp_date").toLongOrNull()?.let { java.text.SimpleDateFormat("dd.MM.yyyy", java.util.Locale("tr")).format(java.util.Date(it * 1000)) }
         buildString {
-            append("Hesap: ").append(if (info.optInt("auth", 0) == 1) info.optString("status").ifBlank { "Active" } else "giriş reddedildi")
+            append("Hesap: ").append(if (info.optInt("auth", 0) == 1) info.optString("status").ifBlank { "Active" }.let { if (it.equals("active", true)) "Active" else it } else "giriş reddedildi")
             append(" · bağlantı ").append(active).append("/").append(max)
             exp?.let { append(" · bitiş ").append(it) }
             if (active.toIntOrNull() != null && active == max) append("\nBağlantı sınırı dolu: başka bir uygulama/cihaz bu hesabı kullanıyor.")
