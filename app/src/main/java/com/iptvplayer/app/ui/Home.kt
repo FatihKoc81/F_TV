@@ -559,9 +559,9 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
                 firstRowHasFocus.value = it.hasFocus
                 if (it.hasFocus && !userMoved.value && heroReady.value) scope.launch { listState.scrollToItem(0); runCatching { firstFocus.requestFocus() } }
             }) {
-            // TV (sahibin tasarımı 2026-12-12): başlıksız, kartlar doğrudan tanıtım kartının altında
+            // TV (sahibin tasarımı 2026-12-12): başlıksız, kartlar doğrudan tanıtım kartının altında; 2026-12-14: sıra 2dp yukarı, büyük film üste ve alta 5dp eşit
             ExpandRow("En yüksek puanlı 1000 film", vm.topFilms, wide, pad, numbered = true, firstFocus = rowFocus, firstReady = rowReady,
-                showHeader = !(wide && kind == Tab.HOME), topGap = if (wide && kind == Tab.HOME) (-8).dp else 0.dp,
+                showHeader = !(wide && kind == Tab.HOME), topGap = if (wide && kind == Tab.HOME) (-9).dp else 0.dp,
                 onAll = { vm.openAll("En yüksek puanlı filmler", vm.topFilms) }, onOpen = open) }
         }
         // Güncelleme kartı ilk sıranın altında: büyük film ve ilk sıra ekrana sığsın
@@ -667,7 +667,7 @@ private fun HeroCard(c: Channel, wide: Boolean, height: Dp, pad: Dp, focus: Focu
     // Sahibin tasarımı (2026-12-12): tanıtım alanı yuvarlak köşeli çerçevede; çerçeve solda kırmızı, sağda mavi ışıltılı
     val shape = RoundedCornerShape(if (wide) 24.dp else 18.dp)
     val neon = Brush.horizontalGradient(listOf(Accent1, Color(0xFF7C3AED), Color(0xFF3B82F6)))
-    Box((if (wide) Modifier.padding(start = 8.dp, end = 8.dp, top = 43.dp) else Modifier.padding(horizontal = pad))
+    Box((if (wide) Modifier.padding(start = 8.dp, end = 8.dp, top = 42.dp) else Modifier.padding(horizontal = pad))
         .fillMaxWidth().height(height)
         .shadow(18.dp, shape, ambientColor = Accent1, spotColor = Color(0xFF3B82F6))
         .clip(shape).border(2.dp, neon, shape)) {
