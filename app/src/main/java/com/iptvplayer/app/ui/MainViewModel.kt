@@ -679,12 +679,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 // Önce hazır katalog gösterilir; IPTV hesabının on binlerce içeriği arkadan eklenir
                 composeCatalogNow()
                 // Ana sayfa doğrudan son hâliyle açılsın (sahip 2026-12-14: önce eksik sıralar, birkaç sn sonra TOP 1000 geliyordu):
-                // IPTV hesabı yüklenene kadar (en çok 20 sn) "Yükleniyor..." kalır
+                // IPTV hesabı yüklenene kadar (en çok 90 sn; sahip 2026-12-14: yarım ana sayfa hiç görünmesin) "Yükleniyor..." kalır
                 // Önbellekteki IPTV kataloğu varsa beklemeden gösterilir; güncel hâli arkada okunur
                 // IPTV filmlerinin IMDb puanları platform listesinden gelir: o gelmeden katalog işlenmez (saklı katalog bu arada görünür)
                 st?.let { if (streamAll.isEmpty()) streamAll = it.await() }
                 val iptv = async { runCatching { withContext(Dispatchers.Default) { loadIptvCatalog() } } }
-                val inTime = kotlinx.coroutines.withTimeoutOrNull(20_000) { iptv.await() } != null
+                val inTime = kotlinx.coroutines.withTimeoutOrNull(90_000) { iptv.await() } != null
                 if (inTime) composeCatalogNow()
                 catalogReady = true
                 if (!inTime) { iptv.await(); composeCatalogNow() }
