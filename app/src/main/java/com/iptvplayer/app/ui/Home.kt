@@ -1237,6 +1237,8 @@ private fun MyListPage(vm: MainViewModel, wide: Boolean) {
     var toDelete by remember { mutableStateOf<Playlist?>(null) }
     val pad = if (wide) 36.dp else 12.dp
     val lists = vm.playlists.filterNot { it.source.startsWith("archive:") }
+    var parentalTaps by remember { mutableStateOf(0) }
+    var parentalLast by remember { mutableStateOf(0L) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         // Film / dizi / bölüm sayıları (sahip 2026-12-12); altında ayrıntı ve toplam
         item {
@@ -1247,8 +1249,9 @@ private fun MyListPage(vm: MainViewModel, wide: Boolean) {
             val onPlatform = vm.allFilms.size - inApp
             // Tüm sayılar kart içinde (sahip 2026-12-12)
             @Composable
-            fun card(mod: Modifier, label: String, n: Int) = Column(
-                mod.clip(RoundedCornerShape(14.dp)).border(1.5.dp, MenuBlue, RoundedCornerShape(14.dp))
+            fun card(mod: Modifier, label: String, n: Int, onClick: (() -> Unit)? = null) = Column(
+                mod.clip(RoundedCornerShape(14.dp)).then(if (onClick != null) Modifier.clickable(
+                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null, onClick = onClick) else Modifier).border(1.5.dp, MenuBlue, RoundedCornerShape(14.dp))
                     .background(MenuBlue.copy(alpha = 0.08f)).padding(vertical = 12.dp, horizontal = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -1259,7 +1262,13 @@ private fun MyListPage(vm: MainViewModel, wide: Boolean) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     card(Modifier.weight(1f), "Film", vm.allFilms.size)
                     card(Modifier.weight(1f), "Dizi", series.size)
-                    card(Modifier.weight(1f), "Dizi bölümü", eps)
+                    // Gizli giriş (sahip 2026-12-14): "Dizi bölümü"ne art arda 5 kez basınca Ebeveyn denetimi açılır
+                    card(Modifier.weight(1f), "Dizi bölümü", eps) {
+                        val now = System.currentTimeMillis()
+                        parentalTaps = if (now - parentalLast < 1500) parentalTaps + 1 else 1
+                        parentalLast = now
+                        if (parentalTaps >= 5) { parentalTaps = 0; vm.settingsOpen = true; vm.settingsPage = "parental" }
+                    }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     card(Modifier.weight(1f), "Uygulamada açılan film", inApp)
