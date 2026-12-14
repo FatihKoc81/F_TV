@@ -733,7 +733,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun genreRows(list: List<Channel>): List<Pair<String, List<Channel>>> {
         // Tek geçişte gruplanır (IPTV hesabıyla on binlerce içerik ve yüzlerce kategori olabiliyor)
         val buckets = LinkedHashMap<String, MutableList<Channel>>()
-        for (c in list) for (g in c.genres.ifEmpty { listOf(c.group) }.distinct()) buckets.getOrPut(g) { ArrayList() }.add(c)
+        // Animasyon yalnız Animasyon sırasında/kategorisinde (sahip 2026-12-14: Aile sırasında çizgi film çıkıyordu)
+        for (c in list) {
+            val gs = c.genres.ifEmpty { listOf(c.group) }.distinct()
+            for (g in if ("Animasyon" in gs) listOf("Animasyon") else gs) buckets.getOrPut(g) { ArrayList() }.add(c)
+        }
         // Asıl türü bu olanlar önde (sahip 2026-12-13: Aksiyon'da animasyon, Dram'da komedi görünüyordu):
         // Coco'nun türleri arasında macera da olsa önce Animasyon sırasında, diğer sıralarda en arkada
         return buckets.keys.sortedWith(compareBy<String>({ GENRE_ORDER.indexOf(it).let { i -> if (i < 0) Int.MAX_VALUE else i } }, { -(buckets[it]?.size ?: 0) }))
