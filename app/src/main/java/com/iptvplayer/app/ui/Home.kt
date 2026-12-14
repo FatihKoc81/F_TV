@@ -140,7 +140,7 @@ fun App(vm: MainViewModel) {
             // TV: büyük film ekranın üst %66'sı (üst bar içinde), altında "En yüksek puanlı" sırası tam görünür
             // 2026-12-02 (sahip: "Açılışta tam ekran büyük filmi göstersin"): TV'de resim tüm ekranı kaplar; yazı ve düğmeler
             // üst %64'te, ilk sıra resmin alt kısmının üstünde durur (heroH = yerleşim yüksekliği, resim maxHeight)
-            val heroH = if (wide) maxHeight * 0.68f - 6.dp else (maxWidth - 24.dp) / 0.82f
+            val heroH = if (wide) maxHeight * 0.68f + 2.dp else (maxWidth - 24.dp) / 0.82f
             screenH = maxHeight
             // Kumanda odağı: tanıtım kartının Oynat düğmesi (üst bardan aşağı basınca da buraya gelir)
             val heroFocus = remember { FocusRequester() }
