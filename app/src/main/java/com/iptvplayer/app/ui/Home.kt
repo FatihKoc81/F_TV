@@ -140,7 +140,7 @@ fun App(vm: MainViewModel) {
             // TV: büyük film ekranın üst %66'sı (üst bar içinde), altında "En yüksek puanlı" sırası tam görünür
             // 2026-12-02 (sahip: "Açılışta tam ekran büyük filmi göstersin"): TV'de resim tüm ekranı kaplar; yazı ve düğmeler
             // üst %64'te, ilk sıra resmin alt kısmının üstünde durur (heroH = yerleşim yüksekliği, resim maxHeight)
-            val heroH = if (wide) maxHeight * 0.68f else (maxWidth - 24.dp) / 0.82f
+            val heroH = if (wide) maxHeight * 0.68f + 5.dp else (maxWidth - 24.dp) / 0.82f
             screenH = maxHeight
             // Kumanda odağı: tanıtım kartının Oynat düğmesi (üst bardan aşağı basınca da buraya gelir)
             val heroFocus = remember { FocusRequester() }
@@ -316,7 +316,7 @@ private fun TopNav(vm: MainViewModel, wide: Boolean, onSettings: () -> Unit, onH
         Modifier.fillMaxWidth()
             .then(if (wide) Modifier else Modifier.background(Background))
             .onFocusChanged { TvFocus.navFocused = it.hasFocus }.then(navDown)
-            .padding(horizontal = if (wide) 36.dp else 8.dp, vertical = if (wide) 12.dp else 8.dp),
+            .padding(start = if (wide) 36.dp else 8.dp, end = if (wide) 36.dp else 8.dp, top = if (wide) 6.dp else 8.dp, bottom = if (wide) 12.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         LogoMenu(vm, wide, onSettings, onHelp)
@@ -559,7 +559,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
             }) {
             // TV (sahibin tasarımı 2026-12-12): başlıksız, kartlar doğrudan tanıtım kartının altında
             ExpandRow("En yüksek puanlı 1000 film", vm.topFilms, wide, pad, numbered = true, firstFocus = rowFocus, firstReady = rowReady,
-                showHeader = !(wide && kind == Tab.HOME), topGap = if (wide && kind == Tab.HOME) 18.dp else 0.dp,
+                showHeader = !(wide && kind == Tab.HOME), topGap = if (wide && kind == Tab.HOME) 5.dp else 0.dp,
                 onAll = { vm.openAll("En yüksek puanlı filmler", vm.topFilms) }, onOpen = open) }
         }
         // Güncelleme kartı ilk sıranın altında: büyük film ve ilk sıra ekrana sığsın
@@ -665,7 +665,7 @@ private fun HeroCard(c: Channel, wide: Boolean, height: Dp, pad: Dp, focus: Focu
     // Sahibin tasarımı (2026-12-12): tanıtım alanı yuvarlak köşeli çerçevede; çerçeve solda kırmızı, sağda mavi ışıltılı
     val shape = RoundedCornerShape(if (wide) 24.dp else 18.dp)
     val neon = Brush.horizontalGradient(listOf(Accent1, Color(0xFF7C3AED), Color(0xFF3B82F6)))
-    Box((if (wide) Modifier.padding(start = 8.dp, end = 8.dp, top = 6.dp) else Modifier.padding(horizontal = pad))
+    Box((if (wide) Modifier.padding(start = 8.dp, end = 8.dp, top = 18.dp) else Modifier.padding(horizontal = pad))
         .fillMaxWidth().height(height)
         .shadow(18.dp, shape, ambientColor = Accent1, spotColor = Color(0xFF3B82F6))
         .clip(shape).border(2.dp, neon, shape)) {
