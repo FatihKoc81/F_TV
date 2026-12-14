@@ -640,9 +640,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 freeFilms = emptyList()
                 // Önce hazır katalog gösterilir; IPTV hesabının on binlerce içeriği arkadan eklenir
                 composeCatalogNow()
+                // Ana sayfa doğrudan son hâliyle açılsın (sahip 2026-12-14: önce eksik sıralar, birkaç sn sonra TOP 1000 geliyordu):
+                // IPTV hesabı yüklenene kadar (en çok 20 sn) "Yükleniyor..." kalır
+                val iptv = async { runCatching { withContext(Dispatchers.Default) { loadIptvCatalog() } } }
+                val inTime = kotlinx.coroutines.withTimeoutOrNull(20_000) { iptv.await() } != null
+                if (inTime) composeCatalogNow()
                 catalogReady = true
-                runCatching { withContext(Dispatchers.Default) { loadIptvCatalog() } }
-                composeCatalogNow()
+                if (!inTime) { iptv.await(); composeCatalogNow() }
                 archiveSeries = catalog(ArchiveSource.SOURCE_SERIES, "Diziler").filter { recentEnough(it) }
                 composeCatalogNow()
             } catch (e: Exception) {
