@@ -98,6 +98,29 @@ object XtreamSource {
         throw IOException("Çok fazla yönlendirme")
     }
 
+    /**
+     * Film adresinden (…/movie|series|live/kullanıcı/şifre/id.uzantı) hesabın durumu: oynatma reddedilince ekranda gösterilir
+     * (sahip 2026-12-14, TV'de HTTP 401). Kullanıcı adı/şifre metne yazılmaz.
+     */
+    fun accountStatus(streamUrl: String): String? = runCatching {
+        val u = URL(streamUrl)
+        val parts = u.path.trim('/').split('/')
+        val i = parts.indexOfFirst { it == "movie" || it == "series" || it == "live" }
+        if (i < 0 || parts.size < i + 4) return null
+        val dec = { v: String -> java.net.URLDecoder.decode(v, "UTF-8") }
+        val base = "${u.protocol}://${u.host}${if (u.port > 0) ":${u.port}" else ""}" + parts.take(i).joinToString("") { "/$it" }
+        val info = JSONObject(api(Account(base, dec(parts[i + 1]), dec(parts[i + 2])))).optJSONObject("user_info") ?: return null
+        val active = info.optString("active_cons").ifBlank { "?" }
+        val max = info.optString("max_connections").ifBlank { "?" }
+        val exp = info.optString("exp_date").toLongOrNull()?.let { java.text.SimpleDateFormat("dd.MM.yyyy", java.util.Locale("tr")).format(java.util.Date(it * 1000)) }
+        buildString {
+            append("Hesap: ").append(if (info.optInt("auth", 0) == 1) info.optString("status").ifBlank { "Active" } else "giriş reddedildi")
+            append(" · bağlantı ").append(active).append("/").append(max)
+            exp?.let { append(" · bitiş ").append(it) }
+            if (active.toIntOrNull() != null && active == max) append("\nBağlantı sınırı dolu: başka bir uygulama/cihaz bu hesabı kullanıyor.")
+        }
+    }.getOrNull()
+
     private fun arr(text: String): JSONArray = runCatching { JSONArray(text) }.getOrElse { JSONArray() }
 
     private fun categories(a: Account, action: String): Map<String, String> {
