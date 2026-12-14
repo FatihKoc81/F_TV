@@ -592,6 +592,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var browseLoading by mutableStateOf(false); private set
     /** Katalog bir kez yüklendi (başarılı ya da değil): ana sayfa ondan önce ara görüntü göstermez. */
     var catalogReady by mutableStateOf(false); private set
+    /** Sinematik açılış animasyonu bitti (yapılandırma değişince yeniden oynamaz). */
+    var splashDone by mutableStateOf(false)
 
     fun inMyList(c: Channel) = myList.any { it.url == c.url }
     fun toggleMyList(c: Channel) {

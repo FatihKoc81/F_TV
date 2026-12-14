@@ -180,6 +180,8 @@ fun App(vm: MainViewModel) {
             text = { Text(msg) },
         )
     }
+    // Açılış animasyonu tüm ekranın üstünde; içerik hazır olunca kendini kapatır (sahip 2026-12-14)
+    if (!vm.splashDone) SplashIntro(ready = vm.catalogReady) { vm.splashDone = true }
 }
 
 @Composable

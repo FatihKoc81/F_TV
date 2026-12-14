@@ -22,6 +22,8 @@ class MainActivity : ComponentActivity() {
     /** Geri tuşu her yerde aynı çalışsın (arama kutusu, menüler, TV kumandası): bir önceki ekrana döner. */
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
         if (!appStarted) return super.dispatchKeyEvent(event)
+        // Açılış animasyonu sırasında kumanda tuşları arkadaki ekrana gitmez
+        if (!vm.splashDone && event.keyCode != android.view.KeyEvent.KEYCODE_BACK) return true
         if (event.keyCode == android.view.KeyEvent.KEYCODE_BACK || event.keyCode == android.view.KeyEvent.KEYCODE_ESCAPE) {
             if (event.action == android.view.KeyEvent.ACTION_UP && !event.isCanceled) {
                 if (!vm.back()) {
