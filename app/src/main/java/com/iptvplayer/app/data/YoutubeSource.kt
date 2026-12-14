@@ -45,6 +45,15 @@ object YoutubeSource {
         }
     }
 
+    // Animasyon yalnız Animasyon'da (sahip 2026-12-14: Aile sırasında Doru, Tarzan çizgi filmi çıkıyordu).
+    // Paketteki tür YouTube kanalından gelir ve çizgi filmleri "Aile"ye koyabiliyor: ad/açıklama, çocuk kanalları ve elle seçilenler
+    private val CARTOON_TEXT = Regex("(?i)çizgi film|animasyon|animation|animated|cartoon")
+    private val CARTOON_CHANNELS = setOf("Movie Time Kids", "Sinemood Kids", "Anibera TV", "Fanatik Çizgi Film", "Cartoon Network Türkiye")
+    private val CARTOON_IDS = setOf("_tm2XGCGX1o", "QiEjw7exWBk", "yF9a2u_G90Y", "K7x5AGUTv2g", "USimd9NTo38", "LYu_tqP1aGY")
+
+    fun isCartoon(id: String, title: String, desc: String, channel: String) =
+        id in CARTOON_IDS || channel in CARTOON_CHANNELS || CARTOON_TEXT.containsMatchIn(title) || CARTOON_TEXT.containsMatchIn(desc)
+
     fun parse(json: String): List<Channel> {
         val items = JSONObject(json).getJSONArray("items")
         return List(items.length()) { i ->
@@ -53,7 +62,8 @@ object YoutubeSource {
                 name = o.getString("t").ifBlank { "Film" },
                 url = SCHEME + o.getString("id"),
                 logo = o.optString("img").ifBlank { "https://i.ytimg.com/vi/${o.getString("id")}/hqdefault.jpg" },
-                group = o.optString("g").ifBlank { "Türk Filmleri" },
+                group = if (isCartoon(o.getString("id"), o.optString("t"), o.optString("d"), o.optString("c"))) "Animasyon"
+                    else o.optString("g").ifBlank { "Türk Filmleri" },
                 views = o.optLong("v").takeIf { it > 0 },
                 year = o.optString("y").toIntOrNull(),
                 description = listOfNotNull(o.optString("c").ifBlank { null }?.let { "Kanal: $it" },
