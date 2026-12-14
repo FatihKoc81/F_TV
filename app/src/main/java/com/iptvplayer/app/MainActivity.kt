@@ -26,7 +26,7 @@ class MainActivity : ComponentActivity() {
             if (event.action == android.view.KeyEvent.ACTION_UP && !event.isCanceled) {
                 if (!vm.back()) {
                     val now = System.currentTimeMillis()
-                    if (now - lastBackAt < 2500) finish()
+                    if (now - lastBackAt < 2500) finishAndRemoveTask()
                     else {
                         lastBackAt = now
                         android.widget.Toast.makeText(this, "Çıkmak için tekrar Geri'ye bas", android.widget.Toast.LENGTH_SHORT).show()
@@ -92,7 +92,44 @@ class MainActivity : ComponentActivity() {
         }
         val last = crashPrefs.getString("last", null)
         if (last != null) { showCrash(last, crashPrefs); return }
+        // Açılış kaydı (sahip 2026-12-14, TV: "çıkınca tekrar giremiyorum", hata ekranı da çıkmıyor): önceki açılış ilk kareye
+        // ulaşamadıysa (donma / sistemin öldürmesi) bir sonraki açılışta aşaması ve bellek durumu gösterilir
+        val stuck = crashPrefs.getString("boot", null)
+        if (stuck != null) {
+            crashPrefs.edit().remove("boot").commit()
+            showCrash("Son açılış ilk ekrana ulaşamadı (donma ya da sistem kapattı).\n$stuck", crashPrefs); return
+        }
+        bootStep(crashPrefs, "onCreate")
         startApp()
+        window.decorView.viewTreeObserver.addOnDrawListener(object : android.view.ViewTreeObserver.OnDrawListener {
+            var done = false
+            override fun onDraw() {
+                if (done) return
+                done = true
+                window.decorView.post { crashPrefs.edit().remove("boot").apply(); android.util.Log.i("FTV-acilis", "ilk kare ${memInfo()}") }
+            }
+        })
+    }
+
+    private fun memInfo(): String {
+        val r = Runtime.getRuntime(); val mb = 1024 * 1024
+        return "bellek ${(r.totalMemory() - r.freeMemory()) / mb}/${r.maxMemory() / mb} MB"
+    }
+
+    private fun bootStep(prefs: android.content.SharedPreferences, step: String) {
+        val v = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull()
+        val text = "Sürüm $v · aşama: $step · ${memInfo()} · ${java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale("tr")).format(java.util.Date())}"
+        prefs.edit().putString("boot", text).commit()
+        android.util.Log.i("FTV-acilis", text)
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        // Kapanan ekranın odak bağlantıları bırakılır: yoksa eski ekran ve tüm katalog bellekte kalıp ikinci açılışta TV'nin
+        // belleği iki katalog taşıyordu
+        com.iptvplayer.app.ui.TvFocus.reset()
+        // TV: uygulamadan Geri ile çıkılınca süreç de kapanır; sonraki açılış güncelleme sonrası gibi temiz başlar
+        if (isFinishing && !isChangingConfigurations && appStarted) android.os.Process.killProcess(android.os.Process.myPid())
     }
 
     private fun showCrash(text: String, crashPrefs: android.content.SharedPreferences) {

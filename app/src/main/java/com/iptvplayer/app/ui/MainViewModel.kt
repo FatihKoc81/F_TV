@@ -439,37 +439,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         iptvSeries = (all.filter { it.isSeries }.map(::tidyIptv) + virtual).distinctBy { it.url }
     }
 
-    // Açılış hızı (sahip 2026-12-14: "20 saniye süren açılış mı olur"): işlenmiş IPTV kataloğu diske yazılır; sonraki açılışta
-    // hemen o gösterilir, hesap arkada yeniden okunur. Hesap listesi değişince (id/güncelleme zamanı) önbellek geçersiz.
+    // Eski "hızlı açılış" önbelleği (Java serileştirme, tüm katalog tek dosyada) kaldırıldı: TV'de ikinci açılışı engelliyordu.
+    // Yeniden yapılacaksa Room/SQLite ile sayfalı okunmalı; tüm Channel nesneleri birden belleğe alınmamalı.
     private fun iptvCacheFile() = java.io.File(getApplication<android.app.Application>().filesDir, "iptv_catalog.bin")
-    // Anahtar hesapların kimliği ve adresi: hesap arkada yenilendi diye (updatedAt) önbellek geçersiz olmaz; yeni hâli zaten üzerine yazılır
-    private fun iptvCacheKey(lists: List<Playlist>) = "v2|" + lists.joinToString(",") { it.id + ":" + it.source.hashCode() }
-
-    private fun saveIptvCache(lists: List<Playlist>) {
-        runCatching {
-            val f = iptvCacheFile(); val tmp = java.io.File(f.path + ".tmp")
-            java.io.ObjectOutputStream(java.io.BufferedOutputStream(tmp.outputStream(), 1 shl 16)).use {
-                it.writeObject(iptvCacheKey(lists)); it.writeObject(ArrayList(iptvFilms)); it.writeObject(ArrayList(iptvSeries))
-                it.writeObject(HashMap(groupEpisodes.mapValues { (_, v) -> ArrayList(v) }))
-            }
-            tmp.renameTo(f)
-        }
-    }
-
-    /** Önbellekteki IPTV kataloğu yüklenebildiyse true. */
-    @Suppress("UNCHECKED_CAST")
-    private fun loadIptvCache(): Boolean = runCatching {
-        val f = iptvCacheFile()
-        if (!f.exists()) return false
-        val lists = playlists.filterNot { it.source.startsWith("archive:") || it.source.startsWith(LiveTv.PREFIX) }
-        java.io.ObjectInputStream(java.io.BufferedInputStream(f.inputStream(), 1 shl 16)).use {
-            if (it.readObject() != iptvCacheKey(lists)) return false
-            val films = it.readObject() as List<Channel>; val series = it.readObject() as List<Channel>
-            val eps = it.readObject() as Map<String, List<Channel>>
-            groupEpisodes.putAll(eps); iptvFilms = films; iptvSeries = series
-        }
-        true
-    }.getOrDefault(false)
 
     /**
      * IPTV adları ve kategorileri sadeleşir (sahip 2026-12-12): "Backrooms | 2026 | 6.7 | NF" -> "Backrooms" (yıl 2026, puan 6.7);
@@ -624,6 +596,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var browseLoading by mutableStateOf(false); private set
     /** Katalog bir kez yüklendi (başarılı ya da değil): ana sayfa ondan önce ara görüntü göstermez. */
     var catalogReady by mutableStateOf(false); private set
+    /** IPTV kataloğu 90 sn'de yüklenemedi (ana sayfa hata ve seçenek gösterir). */
+    var catalogTimedOut by mutableStateOf(false)
+    /** Kullanıcı TOP 1000 olmadan ana sayfayı açmayı seçti. */
+    var showPartialHome by mutableStateOf(false)
 
     fun inMyList(c: Channel) = myList.any { it.url == c.url }
     fun toggleMyList(c: Channel) {
@@ -681,14 +657,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 composeCatalogNow()
                 // Ana sayfa doğrudan son hâliyle açılsın (sahip 2026-12-14: önce eksik sıralar, birkaç sn sonra TOP 1000 geliyordu):
                 // IPTV hesabı yüklenene kadar (en çok 90 sn; sahip 2026-12-14: yarım ana sayfa hiç görünmesin) "Yükleniyor..." kalır
-                // Önbellekteki IPTV kataloğu varsa beklemeden gösterilir; güncel hâli arkada okunur
-                // IPTV filmlerinin IMDb puanları platform listesinden gelir: o gelmeden katalog işlenmez (saklı katalog bu arada görünür)
+                // IPTV filmlerinin IMDb puanları platform listesinden gelir: o gelmeden katalog işlenmez 
                 st?.let { if (streamAll.isEmpty()) streamAll = it.await() }
                 val iptv = async { runCatching { withContext(Dispatchers.Default) { loadIptvCatalog() } } }
                 val inTime = kotlinx.coroutines.withTimeoutOrNull(90_000) { iptv.await() } != null
                 if (inTime) composeCatalogNow()
+                // 90 sn'de gelmediyse ana sayfa hata + seçenek gösterir (sonsuz "Yükleniyor" yok); yükleme arkada sürer
+                catalogTimedOut = !inTime
                 catalogReady = true
-                if (!inTime) { iptv.await(); composeCatalogNow() }
+                if (!inTime) { iptv.await(); composeCatalogNow(); catalogTimedOut = false }
                 archiveSeries = catalog(ArchiveSource.SOURCE_SERIES, "Diziler").filter { recentEnough(it) }
                 composeCatalogNow()
             } catch (e: Exception) {

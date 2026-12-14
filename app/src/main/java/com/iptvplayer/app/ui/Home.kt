@@ -254,6 +254,13 @@ private const val ROW_LIMIT = 20
 
 /** Kumanda kurtarma: hiçbir öğe seçili değilken MainActivity buradan seçiciyi büyük filme ya da ilk sıraya koyar. */
 object TvFocus {
+    /** Ekran kapanınca eski ekranın odak bağlantıları bırakılır (yoksa eski ekran ve katalog bellekte kalıyordu). */
+    fun reset() {
+        anyFocus = false; navFocused = false
+        hero = null; firstRow = null; firstRowReady = { false }
+        fallback = null; fallbackReady = { false }
+    }
+
     /** Uygulama içinde seçili bir öğe var mı. */
     @Volatile var anyFocus = false
     /** Büyük film (Oynat) ve ilk sıranın ilk kartı; ana sayfa açıkken dolu. */
@@ -458,10 +465,26 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
 
     // 2026-12-03 (sahip videosu: ana sayfada ilk bir saniye başka sıralar/film görünüp sonra değişiyordu):
     // ana sayfa katalog hazır olana kadar yalnız yükleniyor göstergesi gösterir
-    if ((vm.allFilms.isEmpty() && vm.browseLoading && kind != Tab.HOME) || (kind == Tab.HOME && (!vm.catalogReady || (vm.topFilms.isEmpty() && vm.browseLoading)))) {
+    if ((vm.allFilms.isEmpty() && vm.browseLoading && kind != Tab.HOME) ||
+        (kind == Tab.HOME && !vm.showPartialHome && (!vm.catalogReady || (vm.topFilms.isEmpty() && vm.browseLoading)))) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            if (kind == Tab.HOME && vm.catalogTimedOut) {
+                // 90 sn'de IPTV kataloğu gelmedi: sonsuz bekleme yerine neden ve seçenek
+                val retry = remember { FocusRequester() }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("IPTV film listesi 90 saniyede yüklenemedi.", color = Color.White, style = MaterialTheme.typography.titleLarge)
+                    Text("Hesap sunucusu yavaş ya da yanıt vermiyor olabilir. Yükleme arkada sürüyor.", color = Color.White.copy(alpha = 0.7f))
+                    Spacer(Modifier.height(16.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Button(onClick = { vm.catalogTimedOut = false }, modifier = Modifier.focusRequester(retry),
+                            colors = ButtonDefaults.buttonColors(containerColor = Accent1)) { Text("Beklemeye devam et") }
+                        OutlinedButton(onClick = { vm.showPartialHome = true }) { Text("Ana sayfayı yine de aç", color = Color.White) }
+                    }
+                }
+                LaunchedEffect(Unit) { runCatching { retry.requestFocus() } }
+            }
             // Ekranın tam ortasında yalnız "Yükleniyor..." (sahip 2026-12-04)
-            Text("Yükleniyor...", color = Color.White, style = MaterialTheme.typography.titleLarge)
+            else Text("Yükleniyor...", color = Color.White, style = MaterialTheme.typography.titleLarge)
         }
         return
     }
