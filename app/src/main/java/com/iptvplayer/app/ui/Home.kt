@@ -458,7 +458,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
 
     // 2026-12-03 (sahip videosu: ana sayfada ilk bir saniye başka sıralar/film görünüp sonra değişiyordu):
     // ana sayfa katalog hazır olana kadar yalnız yükleniyor göstergesi gösterir
-    if ((vm.allFilms.isEmpty() && vm.browseLoading && kind != Tab.HOME) || (kind == Tab.HOME && !vm.catalogReady)) {
+    if ((vm.allFilms.isEmpty() && vm.browseLoading && kind != Tab.HOME) || (kind == Tab.HOME && (!vm.catalogReady || (vm.topFilms.isEmpty() && vm.browseLoading)))) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             // Ekranın tam ortasında yalnız "Yükleniyor..." (sahip 2026-12-04)
             Text("Yükleniyor...", color = Color.White, style = MaterialTheme.typography.titleLarge)
