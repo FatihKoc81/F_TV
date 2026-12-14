@@ -37,6 +37,8 @@ data class Channel(
     /** Dizinin toplam bölüm sayısı (platform paketi) */
     val episodes: Int? = null,
 ) : java.io.Serializable {
+    // Sabit: uygulama güncellense de saklanan katalog okunabilsin
+    companion object { private const val serialVersionUID = 1L }
     val isSeries: Boolean get() = url.startsWith("archive-series://") || url.startsWith("xtream-series://") || url.startsWith("iptv-group://")
     val isVod: Boolean get() = kind == "movie" || isSeries || url.startsWith("archive://") || url.startsWith("youtube://") || url.startsWith("free://") || url.startsWith("free-tv://") || url.startsWith("netflix://") || url.startsWith("hbomax://")
     val allUrls: List<String> get() = listOf(url) + alternatives
