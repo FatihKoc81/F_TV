@@ -20,6 +20,24 @@ android {
         buildConfigField("String", "UPDATE_REPO", "\"$repo\"")
     }
 
+    // Aynı uygulamanın iki markası: F TV ve İBRAHİM (ayrı paket adı, yan yana kurulur)
+    flavorDimensions += "marka"
+    productFlavors {
+        create("ftv") {
+            dimension = "marka"
+            resValue("string", "app_name", "F TV")
+            buildConfigField("String", "APP_NAME", "\"F TV\"")
+            buildConfigField("String", "APK_NAME", "\"F-TV.apk\"")
+        }
+        create("ibrahim") {
+            dimension = "marka"
+            applicationId = "com.iptvplayer.ibrahim"
+            resValue("string", "app_name", "İBRAHİM")
+            buildConfigField("String", "APP_NAME", "\"İBRAHİM\"")
+            buildConfigField("String", "APK_NAME", "\"IBRAHIM.apk\"")
+        }
+    }
+
     // Signing credentials are supplied outside the repository.
     val signingStorePath = providers.gradleProperty("RELEASE_STORE_FILE")
         .orElse(providers.environmentVariable("RELEASE_STORE_FILE")).orNull

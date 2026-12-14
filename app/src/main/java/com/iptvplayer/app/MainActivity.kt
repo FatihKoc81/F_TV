@@ -101,7 +101,7 @@ class MainActivity : ComponentActivity() {
             orientation = android.widget.LinearLayout.VERTICAL; setPadding(pad, pad, pad, pad); setBackgroundColor(0xFF101418.toInt())
         }
         root.addView(android.widget.TextView(this).apply {
-            this.text = "F TV son açılışta hata verdi. Bu ekranın fotoğrafını gönder."; textSize = 20f; setTextColor(0xFFFFFFFF.toInt())
+            this.text = "${BuildConfig.APP_NAME} son açılışta hata verdi. Bu ekranın fotoğrafını gönder."; textSize = 20f; setTextColor(0xFFFFFFFF.toInt())
         })
         fun btn(label: String, action: () -> Unit) = android.widget.Button(this).apply {
             this.text = label; isFocusable = true; setOnClickListener { action() }

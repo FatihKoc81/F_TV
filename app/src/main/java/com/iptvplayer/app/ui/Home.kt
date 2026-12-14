@@ -1179,7 +1179,7 @@ private fun SearchOverlay(vm: MainViewModel, wide: Boolean) {
             override fun onError(code: Int) {
                 listening = false
                 if (code == android.speech.SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS)
-                    vm.message = "Mikrofon izni yok. Ayarlar → Uygulamalar → F TV → İzinler → Mikrofon'u aç."
+                    vm.message = "Mikrofon izni yok. Ayarlar → Uygulamalar → ${com.iptvplayer.app.BuildConfig.APP_NAME} → İzinler → Mikrofon'u aç."
                 else if (code != android.speech.SpeechRecognizer.ERROR_NO_MATCH && code != android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
                     vm.message = "Sesli arama çalışmadı (hata $code). Tekrar dene."
             }
@@ -1191,7 +1191,7 @@ private fun SearchOverlay(vm: MainViewModel, wide: Boolean) {
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) startRecognizer()
-        else vm.message = "Sesli arama için mikrofon izni gerekiyor. İzin penceresinde \"İzin ver\"i seç ya da Ayarlar → Uygulamalar → F TV → İzinler'den aç."
+        else vm.message = "Sesli arama için mikrofon izni gerekiyor. İzin penceresinde \"İzin ver\"i seç ya da Ayarlar → Uygulamalar → ${com.iptvplayer.app.BuildConfig.APP_NAME} → İzinler'den aç."
     }
     fun listen() {
         if (listening) { recognizer?.stopListening(); listening = false; return }
@@ -1315,13 +1315,13 @@ private fun ApexUpdateCard(vm: MainViewModel) {
             Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Color(0xFF0B1528))
                 .border(2.dp, Color(0xFF2F7BE5), RoundedCornerShape(24.dp)).padding(start = 22.dp, end = 22.dp, top = 26.dp, bottom = 22.dp),
         ) {
-            Text("F TV GÜNCELLEMESİ", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.4.sp)
+            Text("${com.iptvplayer.app.BuildConfig.APP_NAME} GÜNCELLEMESİ", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.4.sp)
             val body = when {
                 vm.updateChecking -> "Güncellemeler denetleniyor…"
                 u == null -> "Uygulama güncel (sürüm ${com.iptvplayer.app.update.Updater.currentName})."
-                p == null -> "F TV ${u.versionName} sürümü indirilsin ve kurulsun mu?"
+                p == null -> "${com.iptvplayer.app.BuildConfig.APP_NAME} ${u.versionName} sürümü indirilsin ve kurulsun mu?"
                 p >= 1f -> "İndirme tamam (%100). Kurulum ekranında “Güncelle”ye dokun."
-                else -> "F TV indiriliyor, uygulamadan çıkma."
+                else -> "${com.iptvplayer.app.BuildConfig.APP_NAME} indiriliyor, uygulamadan çıkma."
             }
             Text(body, color = Color(0xFFC9D3E6), fontSize = 16.sp, lineHeight = 20.sp, modifier = Modifier.padding(top = 12.dp))
             if (p != null) Box(Modifier.padding(top = 14.dp).fillMaxWidth().height(8.dp).clip(CircleShape).background(Color(0xFF1B2A47))) {
@@ -1446,7 +1446,7 @@ private fun PhoneDetails(vm: MainViewModel, c: Channel) {
                         rating = if (rating > 0) 0 else 2; prefs.edit().putInt(c.url, rating).apply()
                     }
                     action(Icons.Rounded.Share, "Paylaş") {
-                        val text = displayTitle(c) + (c.year?.let { " ($it)" } ?: "") + " — F TV'de izliyorum"
+                        val text = displayTitle(c) + (c.year?.let { " ($it)" } ?: "") + " — ${com.iptvplayer.app.BuildConfig.APP_NAME} ile izliyorum"
                         context.startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND)
                             .setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, text), "Paylaş")
                             .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))

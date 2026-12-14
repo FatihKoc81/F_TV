@@ -44,4 +44,14 @@ class UpdaterTest {
         assertNull(Updater.parse("""{"tag_name":"v1.0.3","assets":[]}"""))
         assertEquals(7, Updater.versionFromTag("v1.0.7"))
     }
+
+    @Test
+    fun picksOwnApkFromSharedRelease() {
+        val json = """{"tag_name":"v1.0.90","assets":[
+            {"name":"F-TV.apk","browser_download_url":"https://x/F-TV.apk","size":1},
+            {"name":"IBRAHIM.apk","browser_download_url":"https://x/IBRAHIM.apk","size":2}]}"""
+        assertEquals("https://x/F-TV.apk", Updater.parse(json, "F-TV.apk")!!.apkUrl)
+        assertEquals("https://x/IBRAHIM.apk", Updater.parse(json, "IBRAHIM.apk")!!.apkUrl)
+        assertNull(Updater.parse("""{"tag_name":"v1.0.5","assets":[{"name":"F-TV.apk","browser_download_url":"https://x/a.apk"}]}""", "IBRAHIM.apk"))
+    }
 }

@@ -48,9 +48,9 @@ Uygulama film dosyası barındırmaz.
 
 ## Kendin derlemek
 ```
-./gradlew assembleRelease
+./gradlew assembleFtvRelease assembleIbrahimRelease
 ```
-APK: `app/build/outputs/apk/release/app-release.apk`
+APK: `app/build/outputs/apk/ftv/release/` (F TV), `app/build/outputs/apk/ibrahim/release/` (İBRAHİM)
 
 ## Release imzalama (GitHub Secrets)
 Release APK'sı için GitHub deposunda **Settings → Secrets and variables → Actions** bölümüne şu dört secret eklenir:

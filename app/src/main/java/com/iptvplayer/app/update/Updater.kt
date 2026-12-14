@@ -59,7 +59,7 @@ object Updater {
         return parse(text)?.takeIf { it.versionCode > currentVersion }
     }
 
-    fun parse(json: String): UpdateInfo? {
+    fun parse(json: String, apkName: String = BuildConfig.APK_NAME): UpdateInfo? {
         val o = JSONObject(json)
         val tag = o.optString("tag_name")
         val code = versionFromTag(tag) ?: return null
@@ -75,6 +75,15 @@ object Updater {
             return null
         }
         val assets = o.optJSONArray("assets") ?: return null
+        // Aynı sürümde F-TV.apk ve IBRAHIM.apk birlikte durur: önce bu uygulamanın kendi APK'sı
+        for (i in 0 until assets.length()) {
+            val a = assets.getJSONObject(i)
+            if (a.optString("name").equals(apkName, true)) {
+                return UpdateInfo(code, tag.removePrefix("v"), a.getString("browser_download_url"),
+                    o.optString("body").trim(), a.optLong("size"))
+            }
+        }
+        if (apkName != "F-TV.apk") return null  // İBRAHİM başka uygulamanın APK'sını kurmaya çalışmasın
         for (i in 0 until assets.length()) {
             val a = assets.getJSONObject(i)
             if (a.optString("name").endsWith(".apk", true)) {
@@ -89,7 +98,7 @@ object Updater {
     fun download(context: Context, info: UpdateInfo, progress: (Float) -> Unit): File {
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
         dir.listFiles()?.forEach { it.delete() }
-        val out = File(dir, "F-TV-${info.versionCode}.apk")
+        val out = File(dir, "${BuildConfig.APK_NAME.removeSuffix(".apk")}-${info.versionCode}.apk")
         var url = info.apkUrl
         repeat(5) {
             val c = URL(url).openConnection() as HttpURLConnection
