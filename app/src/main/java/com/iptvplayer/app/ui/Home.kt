@@ -435,7 +435,9 @@ private fun LogoMenu(vm: MainViewModel, wide: Boolean, onSettings: () -> Unit, o
 private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, firstFocus: FocusRequester, heroReady: androidx.compose.runtime.MutableState<Boolean>) {
     val context = LocalContext.current
     val pad = if (wide) 36.dp else 12.dp
-    val heroes = remember(vm.allFilms, vm.allSeries, kind) {
+    // Ana sayfa: katalog arkada yenilenince büyük film birden değişmesin (önbellekten açılış, sahip 2026-12-14)
+    val heroKey: Any = if (kind == Tab.HOME) (vm.catalogReady to vm.topFilms.isEmpty()) else (vm.allFilms to vm.allSeries)
+    val heroes = remember(heroKey, kind) {
         when (kind) {
             Tab.SERIES -> vm.freeSeries.take(8).ifEmpty { vm.allSeries.take(6) }
             Tab.FILMS -> vm.allFilms.drop(3).take(6)
