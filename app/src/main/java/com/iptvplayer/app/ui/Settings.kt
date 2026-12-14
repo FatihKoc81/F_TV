@@ -94,7 +94,7 @@ fun SettingsScreen(vm: MainViewModel, openDubSettings: () -> Unit, openHelp: () 
                         item { SettingRow(if (vm.redirectCatalog) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
                             "Başka siteye yönlendiren filmler: " + if (vm.redirectCatalog) "açık" else "kapalı",
                             "Netflix, Prime Video, HBO Max, Disney+, ücretsiz siteler · " + if (vm.redirectCatalog) "kapatmak için bas" else "açmak için bas") { vm.chooseRedirectCatalog(!vm.redirectCatalog) } }
-                        item { SettingRow(Icons.Rounded.Shield, "Ebeveyn denetimi", "Şifreli Özel Kanallar") { vm.settingsPage = "parental" } }
+                        // Ebeveyn denetimi gizli: Listem'deki "Dizi bölümü" kutusuna art arda 5 kez basınca açılır (sahip 2026-12-14)
                         item { SettingRow(Icons.Rounded.Info, "Hakkında ve yardım", "Kullanım, TMDB bilgisi", openHelp) }
                     }
                 }
