@@ -47,7 +47,7 @@ object YoutubeSource {
 
     // Animasyon yalnız Animasyon'da (sahip 2026-12-14: Aile sırasında Doru, Tarzan çizgi filmi çıkıyordu).
     // Paketteki tür YouTube kanalından gelir ve çizgi filmleri "Aile"ye koyabiliyor: ad/açıklama, çocuk kanalları ve elle seçilenler
-    private val CARTOON_TEXT = Regex("(?i)çizgi film|animasyon|animation|animated|cartoon")
+    private val CARTOON_TEXT = Regex("(?iu)çizgi film|animasyon|animation|animated|cartoon")
     private val CARTOON_CHANNELS = setOf("Movie Time Kids", "Sinemood Kids", "Anibera TV", "Fanatik Çizgi Film", "Cartoon Network Türkiye")
     private val CARTOON_IDS = setOf("_tm2XGCGX1o", "QiEjw7exWBk", "yF9a2u_G90Y", "K7x5AGUTv2g", "USimd9NTo38", "LYu_tqP1aGY")
 
