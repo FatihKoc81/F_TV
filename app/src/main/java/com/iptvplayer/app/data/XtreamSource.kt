@@ -51,8 +51,9 @@ object XtreamSource {
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
     // Bazı paneller tanımadıkları tarayıcı kimliğini engeller: sırayla yaygın IPTV oynatıcılarının kimlikleri denenir
-    private val AGENTS = listOf("IPTVSmartersPro", PlaylistStore.USER_AGENT, "okhttp/4.12.0", "VLC/3.0.20 LibVLC/3.0.20")
-    @Volatile private var agent: String? = null
+    val AGENTS = listOf("IPTVSmartersPro", PlaylistStore.USER_AGENT, "okhttp/4.12.0", "VLC/3.0.20 LibVLC/3.0.20")
+    /** Sunucunun kabul ettiği son kimlik (oynatıcı da önce bunu kullanır). */
+    @Volatile var agent: String? = null
 
     private fun api(a: Account, action: String? = null, extra: String = ""): String {
         val url = "${a.base}/player_api.php?username=${enc(a.user)}&password=${enc(a.pass)}" +

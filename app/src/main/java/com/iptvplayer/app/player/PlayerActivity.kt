@@ -47,6 +47,7 @@ import com.iptvplayer.app.data.YoutubeSource
 import com.iptvplayer.app.data.FreeSource
 import com.iptvplayer.app.data.Channel
 import com.iptvplayer.app.data.PlaylistStore
+import com.iptvplayer.app.data.XtreamSource
 import kotlin.math.abs
 
 @OptIn(UnstableApi::class)
@@ -59,6 +60,12 @@ class PlayerActivity : ComponentActivity() {
     private var index = 0
     private var triedAsHls = false
     private var altIndex = 0
+    // Oynatıcı kimliği (sahip 2026-12-14, TV'de HTTP 401; XP Player aynı TV'de açıyor): film listesinde olduğu gibi sunucunun
+    // kabul ettiği kimlik kullanılır, reddederse sıradaki denenir; işe yarayan cihazda saklanır
+    private var uaIndex = 0
+    private fun agents(ch: Channel): List<String> = listOfNotNull(
+        ch.userAgent, getSharedPreferences("player", MODE_PRIVATE).getString("ua", null), XtreamSource.agent,
+    ).plus(XtreamSource.AGENTS).distinct()
     private val store by lazy { PlaylistStore(this) }
     private val handler = Handler(Looper.getMainLooper())
     private val hideInfo = Runnable { info.visibility = View.GONE }
@@ -407,6 +414,7 @@ class PlayerActivity : ComponentActivity() {
         showControls()
         triedAsHls = false
         altIndex = 0
+        uaIndex = 0
         resumeMs = 0
         retried = false
         // Önceki filmin sunucu bağlantısı hemen kapansın (sağlayıcı açık bağlantıyı tutunca film bir daha açılmıyordu)
@@ -449,7 +457,7 @@ class PlayerActivity : ComponentActivity() {
         val p = player ?: return
         val headers = buildMap { ch.referrer?.let { put("Referer", it) } }
         val http = DefaultHttpDataSource.Factory()
-            .setUserAgent(ch.userAgent ?: PlaylistStore.USER_AGENT)
+            .setUserAgent(agents(ch).getOrElse(uaIndex) { PlaylistStore.USER_AGENT })
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(20_000)
@@ -533,10 +541,17 @@ class PlayerActivity : ComponentActivity() {
                 return
             }
             val code = httpCode(error)
+            if (isReject(code) && uaIndex + 1 < agents(ch).size) {
+                uaIndex++
+                showInfo("${ch.name}\nSunucu reddetti (HTTP $code), başka oynatıcı kimliği deneniyor (${uaIndex + 1}/${agents(ch).size})…")
+                triedAsHls = false
+                prepare(ch, forceHls = false)
+                return
+            }
             if (isReject(code) && rejectTries < 8) {
                 rejectTries++
                 showInfo("${ch.name}\nIPTV sunucusu şu an bağlantı vermiyor (HTTP $code; önceki cihazın bağlantısı sürüyor olabilir).\n15 sn sonra yeniden deneniyor ($rejectTries/8)…", sticky = true)
-                handler.postDelayed({ if (player != null && channels.getOrNull(index) == ch) { triedAsHls = false; prepare(ch, forceHls = false) } }, 15_000)
+                handler.postDelayed({ if (player != null && channels.getOrNull(index) == ch) { triedAsHls = false; uaIndex = 0; prepare(ch, forceHls = false) } }, 15_000)
                 return
             }
             // Bu adres bozuk: işaretle, sıradaki yedek yayına geç (sunucu reddi bozukluk sayılmaz)
@@ -555,6 +570,7 @@ class PlayerActivity : ComponentActivity() {
             if (state == Player.STATE_BUFFERING) armWatchdog()
             if (state == Player.STATE_READY) {
                 rejectTries = 0
+                channels.getOrNull(index)?.let { c -> agents(c).getOrNull(uaIndex)?.takeIf { uaIndex > 0 }?.let { getSharedPreferences("player", MODE_PRIVATE).edit().putString("ua", it).apply() } }
                 handler.removeCallbacks(watchdog)
                 handler.postDelayed(hideInfo, 2500)
                 // Açıldı: daha önce bozuk işaretlendiyse temizle
