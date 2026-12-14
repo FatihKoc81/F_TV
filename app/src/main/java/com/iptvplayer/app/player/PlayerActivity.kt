@@ -84,6 +84,7 @@ class PlayerActivity : ComponentActivity() {
     @SuppressLint("SetTextI18n")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.iptvplayer.app.Tls.install()
         channels = queue
         if (channels.isEmpty()) { finish(); return }
         index = (savedInstanceState?.getInt(KEY_INDEX) ?: startIndex).coerceIn(channels.indices)
@@ -137,7 +138,9 @@ class PlayerActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         if (!::channels.isInitialized || channels.isEmpty()) return
-        val p = ExoPlayer.Builder(this).build()
+        // TV (sahip 2026-12-14: "telefonda hepsi açılıyor, TV'de hiçbiri"): donanım çözücüsü biçimi açamazsa başka çözücü denenir
+        val renderers = androidx.media3.exoplayer.DefaultRenderersFactory(this).setEnableDecoderFallback(true)
+        val p = ExoPlayer.Builder(this, renderers).build()
         p.addListener(listener)
         p.playWhenReady = true
         player = p
@@ -487,6 +490,25 @@ class PlayerActivity : ComponentActivity() {
         if (!cs.live) handler.postDelayed(watchdog, 20_000)
     }
 
+    /** Hata kodunun Türkçe nedeni (TV'de yalnız "ERROR_CODE…" görünüyordu). */
+    private fun explainError(e: PlaybackException): String {
+        var c: Throwable? = e.cause; var http = 0
+        while (c != null) { if (c is androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) { http = c.responseCode; break }; c = c.cause }
+        val ssl = generateSequence(e.cause) { it.cause }.any { it is javax.net.ssl.SSLException }
+        return when {
+            http == 401 || http == 403 || http == 458 || http == 509 || http == 456 ->
+                "IPTV sunucusu bu cihazı reddetti (HTTP $http). Hesap aynı anda tek cihaza izin veriyor olabilir; telefonda film açıksa kapatıp birkaç dakika bekle."
+            http == 404 || http == 410 -> "Film sunucuda yok (HTTP $http)."
+            http > 0 -> "Sunucu hata verdi (HTTP $http)."
+            ssl -> "Güvenli bağlantı kurulamadı (cihazın Android sürümü eski olabilir)."
+            e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED || e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
+                "Sunucuya bağlanılamadı."
+            e.errorCode in 4000..4999 -> "Bu cihaz filmin görüntü/ses biçimini çözemiyor."
+            e.errorCode in 3000..3999 -> "Yayın biçimi okunamadı."
+            else -> "Bilinmeyen hata."
+        }
+    }
+
     private val listener = object : Player.Listener {
         override fun onPlayerError(error: PlaybackException) {
             val p = player ?: return
@@ -512,7 +534,7 @@ class PlayerActivity : ComponentActivity() {
                 prepare(ch, forceHls = false)
                 return
             }
-            showInfo("${ch.name}\nYayın açılamadı (${error.errorCodeName})" + if (!dubMode) "\nYUKARI/AŞAĞI ile başka kanala geç" else "", sticky = true)
+            showInfo("${ch.name}\nYayın açılamadı: ${explainError(error)}\n(${error.errorCodeName})" + if (!dubMode) "\nYUKARI/AŞAĞI ile başka kanala geç" else "", sticky = true)
         }
 
         override fun onPlaybackStateChanged(state: Int) {

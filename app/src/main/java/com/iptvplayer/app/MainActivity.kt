@@ -78,6 +78,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Tls.install()
         // 2026-12-03 (sahip: TV'de güncellemeden sonra "basıyorum, hiçbir şey olmuyor"): Google TV çökmeyi sessizce kapatır.
         // Çökme metni kaydedilir; sonraki açılışta Compose'dan önce düz bir ekranda gösterilir (fotoğrafı çekilebilsin),
         // "Verileri sıfırla" bozuk kayıtlı veriyi temizler.

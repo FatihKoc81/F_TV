@@ -113,6 +113,8 @@ dependencies {
 
     val media3 = "1.5.1"
     implementation("androidx.media3:media3-exoplayer:$media3")
+    // Eski Android TV'lerde (7.x ve öncesi) güncel TLS ve kök sertifikalar
+    implementation("org.conscrypt:conscrypt-android:2.5.2")
     implementation("androidx.media3:media3-exoplayer-hls:$media3")
     implementation("androidx.media3:media3-exoplayer-dash:$media3")
     implementation("androidx.media3:media3-ui:$media3")
