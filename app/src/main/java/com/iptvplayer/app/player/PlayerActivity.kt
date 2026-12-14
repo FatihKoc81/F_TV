@@ -594,6 +594,11 @@ class PlayerActivity : ComponentActivity() {
             }
             // Netflix / HBO Max: platformun kendi uygulamasında açılır (DRM; üyelik sahibinde)
             list.getOrNull(index)?.takeIf { com.iptvplayer.app.data.StreamSource.isStream(it.url) }?.let {
+                // Ayarlarda "Başka siteye yönlendiren filmler" kapalıysa asla yönlendirme yok (sahip 2026-12-14)
+                if (!PlaylistStore(context).redirectCatalog()) {
+                    android.widget.Toast.makeText(context, "Bu içerik başka siteye yönlendiriyor. Ayarlar'da \"Başka siteye yönlendiren filmler\" kapalı.", android.widget.Toast.LENGTH_LONG).show()
+                    return
+                }
                 PlaylistStore(context).addRecentChannel(it)
                 if (!com.iptvplayer.app.data.StreamSource.open(context, it))
                     android.widget.Toast.makeText(context, "${it.platforms} uygulaması bu cihazda kurulu değil.", android.widget.Toast.LENGTH_LONG).show()

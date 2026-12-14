@@ -164,6 +164,7 @@ object StreamSource {
      * (sahip 2026-12-12: "filme tıklayınca açılacağı platforma yönlendirsin"). Adres de yoksa false.
      */
     fun open(context: Context, c: Channel): Boolean {
+        if (!PlaylistStore(context).redirectCatalog()) return false  // yönlendirme kapalı: hiçbir yoldan açılmaz
         val p = platformOf(c.url) ?: return false
         val web = c.url.substringAfter('|', "").ifBlank { null }
         val pm = context.packageManager
