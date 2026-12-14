@@ -69,7 +69,7 @@ jobs:
           path: ${{ env.APK }}
 
       - name: Release oluştur (telefondan kolay indirme)
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ibrahim')
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.TAG_PREFIX }}v1.0.${{ env.N }}
