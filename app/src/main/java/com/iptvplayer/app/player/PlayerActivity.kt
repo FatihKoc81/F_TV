@@ -490,9 +490,17 @@ class PlayerActivity : ComponentActivity() {
     }
 
     /** Hata kodunun Türkçe nedeni (TV'de yalnız "ERROR_CODE…" görünüyordu). */
+    private fun httpCode(e: PlaybackException): Int =
+        generateSequence(e.cause) { it.cause }.filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
+            .firstOrNull()?.responseCode ?: 0
+
+    // IPTV sağlayıcısı önceki bağlantıyı (telefon) bir süre tutup yeni cihazı reddeder (sahip 2026-12-14, TV'de HTTP hatası):
+    // film bozuk sayılmaz, 15 sn arayla en çok 8 kez (2 dk) kendiliğinden yeniden denenir
+    private var rejectTries = 0
+    private fun isReject(code: Int) = code == 401 || code == 403 || code == 429 || code == 456 || code == 458 || code == 509 || code in 500..599
+
     private fun explainError(e: PlaybackException): String {
-        var c: Throwable? = e.cause; var http = 0
-        while (c != null) { if (c is androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) { http = c.responseCode; break }; c = c.cause }
+        val http = httpCode(e)
         val ssl = generateSequence(e.cause) { it.cause }.any { it is javax.net.ssl.SSLException }
         return when {
             http == 401 || http == 403 || http == 458 || http == 509 || http == 456 ->
@@ -519,13 +527,20 @@ class PlayerActivity : ComponentActivity() {
             val ch = channels[index]
             val cur = ch.allUrls.getOrElse(altIndex) { ch.url }
             // Uzantısı olmayan adresler çoğu zaman HLS'dir: bir de öyle dene
-            if (!triedAsHls && !ArchiveSource.isArchive(cur) && !cur.contains(".m3u8", ignoreCase = true)) {
+            if (!triedAsHls && !isReject(httpCode(error)) && !ArchiveSource.isArchive(cur) && !cur.contains(".m3u8", ignoreCase = true)) {
                 triedAsHls = true
                 prepare(ch, forceHls = true)
                 return
             }
-            // Bu adres bozuk: işaretle, sıradaki yedek yayına geç
-            if (!dubMode) store.markBroken(cur, true)
+            val code = httpCode(error)
+            if (isReject(code) && rejectTries < 8) {
+                rejectTries++
+                showInfo("${ch.name}\nIPTV sunucusu şu an bağlantı vermiyor (HTTP $code; önceki cihazın bağlantısı sürüyor olabilir).\n15 sn sonra yeniden deneniyor ($rejectTries/8)…", sticky = true)
+                handler.postDelayed({ if (player != null && channels.getOrNull(index) == ch) { triedAsHls = false; prepare(ch, forceHls = false) } }, 15_000)
+                return
+            }
+            // Bu adres bozuk: işaretle, sıradaki yedek yayına geç (sunucu reddi bozukluk sayılmaz)
+            if (!dubMode && !isReject(code)) store.markBroken(cur, true)
             if (altIndex + 1 < ch.allUrls.size) {
                 altIndex++
                 triedAsHls = false
@@ -539,6 +554,7 @@ class PlayerActivity : ComponentActivity() {
         override fun onPlaybackStateChanged(state: Int) {
             if (state == Player.STATE_BUFFERING) armWatchdog()
             if (state == Player.STATE_READY) {
+                rejectTries = 0
                 handler.removeCallbacks(watchdog)
                 handler.postDelayed(hideInfo, 2500)
                 // Açıldı: daha önce bozuk işaretlendiyse temizle
