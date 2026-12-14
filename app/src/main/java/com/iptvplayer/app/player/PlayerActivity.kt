@@ -84,7 +84,6 @@ class PlayerActivity : ComponentActivity() {
     @SuppressLint("SetTextI18n")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        com.iptvplayer.app.Tls.install()
         channels = queue
         if (channels.isEmpty()) { finish(); return }
         index = (savedInstanceState?.getInt(KEY_INDEX) ?: startIndex).coerceIn(channels.indices)
