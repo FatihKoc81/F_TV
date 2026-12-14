@@ -140,7 +140,7 @@ fun App(vm: MainViewModel) {
             // TV: büyük film ekranın üst %66'sı (üst bar içinde), altında "En yüksek puanlı" sırası tam görünür
             // 2026-12-02 (sahip: "Açılışta tam ekran büyük filmi göstersin"): TV'de resim tüm ekranı kaplar; yazı ve düğmeler
             // üst %64'te, ilk sıra resmin alt kısmının üstünde durur (heroH = yerleşim yüksekliği, resim maxHeight)
-            val heroH = if (wide) maxHeight * 0.68f else (maxWidth - 24.dp) / 0.82f
+            val heroH = if (wide) maxHeight * 0.68f + 2.dp else (maxWidth - 24.dp) / 0.82f
             screenH = maxHeight
             // Kumanda odağı: tanıtım kartının Oynat düğmesi (üst bardan aşağı basınca da buraya gelir)
             val heroFocus = remember { FocusRequester() }
@@ -203,7 +203,7 @@ private fun TabContent(vm: MainViewModel, wide: Boolean, heroH: Dp, heroFocus: F
     }
 }
 
-private fun navHeight(wide: Boolean) = if (wide) 78.dp else 60.dp
+private fun navHeight(wide: Boolean) = if (wide) 48.dp else 60.dp
 
 /** Kategoriler: film ve dizi türleri kutular hâlinde; basınca o türün tamamı açılır. */
 @Composable
@@ -311,24 +311,24 @@ private fun TopNav(vm: MainViewModel, wide: Boolean, onSettings: () -> Unit, onH
     val navDown = Modifier.focusProperties { this.down = down }
     val pill = RoundedCornerShape(26.dp)
     @Composable
-    fun divider() = Box(Modifier.padding(horizontal = if (wide) 14.dp else 6.dp).width(1.dp).height(if (wide) 34.dp else 26.dp).background(Color.White.copy(alpha = 0.3f)))
+    fun divider() = Box(Modifier.padding(horizontal = if (wide) 14.dp else 6.dp).width(1.dp).height(if (wide) 26.dp else 26.dp).background(Color.White.copy(alpha = 0.3f)))
     Row(
         Modifier.fillMaxWidth()
             .then(if (wide) Modifier else Modifier.background(Background))
             .onFocusChanged { TvFocus.navFocused = it.hasFocus }.then(navDown)
-            .padding(horizontal = if (wide) 36.dp else 8.dp, vertical = if (wide) 12.dp else 8.dp),
+            .padding(start = if (wide) 36.dp else 8.dp, end = if (wide) 36.dp else 8.dp, top = if (wide) 4.dp else 8.dp, bottom = if (wide) 4.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         LogoMenu(vm, wide, onSettings, onHelp)
         divider()
         Row(Modifier.clip(pill).border(1.5.dp, Color.White.copy(alpha = 0.45f), pill).background(Color.Black.copy(alpha = 0.4f)),
             verticalAlignment = Alignment.CenterVertically) {
-            Box(navDown.tvCard(outline = false, shape = pill) { vm.searchOpen = true }.padding(horizontal = if (wide) 14.dp else 9.dp, vertical = if (wide) 9.dp else 7.dp)) {
-                Icon(Icons.Rounded.Search, "Ara", tint = Color.White, modifier = Modifier.size(if (wide) 24.dp else 20.dp))
+            Box(navDown.tvCard(outline = false, shape = pill) { vm.searchOpen = true }.padding(horizontal = if (wide) 14.dp else 9.dp, vertical = if (wide) 5.dp else 7.dp)) {
+                Icon(Icons.Rounded.Search, "Ara", tint = Color.White, modifier = Modifier.size(if (wide) 20.dp else 20.dp))
             }
             Box(Modifier.width(1.dp).height(if (wide) 22.dp else 18.dp).background(Color.White.copy(alpha = 0.35f)))
-            Box(navDown.tvCard(outline = false, shape = pill) { vm.startVoiceSearch() }.padding(horizontal = if (wide) 14.dp else 9.dp, vertical = if (wide) 9.dp else 7.dp)) {
-                Icon(Icons.Rounded.Mic, "Sesli ara", tint = Color.White, modifier = Modifier.size(if (wide) 24.dp else 20.dp))
+            Box(navDown.tvCard(outline = false, shape = pill) { vm.startVoiceSearch() }.padding(horizontal = if (wide) 14.dp else 9.dp, vertical = if (wide) 5.dp else 7.dp)) {
+                Icon(Icons.Rounded.Mic, "Sesli ara", tint = Color.White, modifier = Modifier.size(if (wide) 20.dp else 20.dp))
             }
         }
         divider()
@@ -337,10 +337,10 @@ private fun TopNav(vm: MainViewModel, wide: Boolean, onSettings: () -> Unit, onH
             val sel = vm.tab == t
             Row(
                 navDown.tvCard(outline = false, shape = pill) { vm.selectTab(t) }
-                    .background(if (sel) Accent1 else Color.Transparent).padding(horizontal = if (wide) 14.dp else 10.dp, vertical = if (wide) 7.dp else 6.dp),
+                    .background(if (sel) Accent1 else Color.Transparent).padding(horizontal = if (wide) 14.dp else 10.dp, vertical = if (wide) 4.dp else 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(tabIcon(t), null, tint = Color.White, modifier = Modifier.size(if (wide) 20.dp else 16.dp))
+                Icon(tabIcon(t), null, tint = Color.White, modifier = Modifier.size(if (wide) 18.dp else 16.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(t.label, color = Color.White, fontWeight = if (sel) FontWeight.Bold else FontWeight.SemiBold,
                     style = if (wide) MaterialTheme.typography.titleSmall else MaterialTheme.typography.labelMedium, maxLines = 1)
@@ -348,7 +348,7 @@ private fun TopNav(vm: MainViewModel, wide: Boolean, onSettings: () -> Unit, onH
         }
         val pillMod = Modifier.clip(pill).border(1.dp, Color.White.copy(alpha = 0.28f), pill).background(Color.Black.copy(alpha = 0.4f))
         // TV: sekme kapsülü sağ kenara kadar uzar, sekmeler eşit aralıklı; Listem logo menüsünde (sahibin tasarımı 2026-12-12)
-        if (wide) Row(Modifier.weight(1f).then(pillMod).padding(4.dp), horizontalArrangement = Arrangement.SpaceBetween,
+        if (wide) Row(Modifier.weight(1f).then(pillMod).padding(2.dp), horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically) { NAV_TABS.filter { it != Tab.LISTS }.forEach { tab(it) } }
         else LazyRow(
             Modifier.weight(1f, fill = false).then(pillMod),
@@ -381,7 +381,7 @@ private fun LogoMenu(vm: MainViewModel, wide: Boolean, onSettings: () -> Unit, o
                 .padding(3.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Logo(if (wide) 38 else 32)
+            Logo(if (wide) 30 else 32)
             Icon(Icons.Rounded.ArrowDropDown, "Menü", tint = Color.White)
         }
         androidx.compose.material3.DropdownMenu(
@@ -557,9 +557,9 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
                 firstRowHasFocus.value = it.hasFocus
                 if (it.hasFocus && !userMoved.value && heroReady.value) scope.launch { listState.scrollToItem(0); runCatching { firstFocus.requestFocus() } }
             }) {
-            // TV (sahibin tasarımı 2026-12-12): başlıksız, kartlar doğrudan tanıtım kartının altında
+            // TV (sahibin tasarımı 2026-12-12): başlıksız, kartlar doğrudan tanıtım kartının altında; 2026-12-14: sıra 2dp yukarı, büyük film üste ve alta 5dp eşit
             ExpandRow("En yüksek puanlı 1000 film", vm.topFilms, wide, pad, numbered = true, firstFocus = rowFocus, firstReady = rowReady,
-                showHeader = !(wide && kind == Tab.HOME), topGap = if (wide && kind == Tab.HOME) 18.dp else 0.dp,
+                showHeader = !(wide && kind == Tab.HOME), topGap = if (wide && kind == Tab.HOME) (-9).dp else 0.dp,
                 onAll = { vm.openAll("En yüksek puanlı filmler", vm.topFilms) }, onOpen = open) }
         }
         // Güncelleme kartı ilk sıranın altında: büyük film ve ilk sıra ekrana sığsın
@@ -665,7 +665,7 @@ private fun HeroCard(c: Channel, wide: Boolean, height: Dp, pad: Dp, focus: Focu
     // Sahibin tasarımı (2026-12-12): tanıtım alanı yuvarlak köşeli çerçevede; çerçeve solda kırmızı, sağda mavi ışıltılı
     val shape = RoundedCornerShape(if (wide) 24.dp else 18.dp)
     val neon = Brush.horizontalGradient(listOf(Accent1, Color(0xFF7C3AED), Color(0xFF3B82F6)))
-    Box((if (wide) Modifier.padding(start = 8.dp, end = 8.dp, top = 6.dp) else Modifier.padding(horizontal = pad))
+    Box((if (wide) Modifier.padding(start = 8.dp, end = 8.dp, top = 42.dp) else Modifier.padding(horizontal = pad))
         .fillMaxWidth().height(height)
         .shadow(18.dp, shape, ambientColor = Accent1, spotColor = Color(0xFF3B82F6))
         .clip(shape).border(2.dp, neon, shape)) {
@@ -805,7 +805,12 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
     val ownFirst = remember { FocusRequester() }
     val firstReq = firstFocus ?: ownFirst
     // TV ana sayfa: ilk sıra tanıtım kartından biraz aşağıda (sahip 2026-12-13)
-    Column(Modifier.padding(top = topGap).onGloballyPositioned { rowTop = it.positionInRoot().y; rowH = it.size.height.toFloat() }
+    // Negatif boşluk (sahip 2026-12-14): ilk sıra büyük filme yapışık, araya boşluk girmez
+    Column(Modifier.layout { m, c ->
+            val gapPx = topGap.roundToPx()
+            val p = m.measure(c)
+            layout(p.width, (p.height + gapPx).coerceAtLeast(0)) { p.place(0, gapPx) }
+        }.onGloballyPositioned { rowTop = it.positionInRoot().y; rowH = it.size.height.toFloat() }
         .onFocusChanged { if (it.hasFocus) snapRow(rowTop, rowH) else if (wide && rowState.firstVisibleItemIndex > 0) rowScope.launch { rowState.scrollToItem(0) } }) {
         if (showHeader) Row(Modifier.fillMaxWidth().padding(start = pad, end = if (wide) pad else pad / 2), verticalAlignment = Alignment.CenterVertically) {
             Text(if (numbered) "🔥 $title" else title, style = if (wide) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
