@@ -443,7 +443,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // Açılış hızı (sahip 2026-12-14: "20 saniye süren açılış mı olur"): işlenmiş IPTV kataloğu diske yazılır; sonraki açılışta
     // hemen o gösterilir, hesap arkada yeniden okunur. Hesap listesi değişince (id/güncelleme zamanı) önbellek geçersiz.
     private fun iptvCacheFile() = java.io.File(getApplication<android.app.Application>().filesDir, "iptv_catalog.bin")
-    private fun iptvCacheKey(lists: List<Playlist>) = "v1|" + lists.joinToString(",") { it.id + ":" + it.updatedAt }
+    // Anahtar hesapların kimliği ve adresi: hesap arkada yenilendi diye (updatedAt) önbellek geçersiz olmaz; yeni hâli zaten üzerine yazılır
+    private fun iptvCacheKey(lists: List<Playlist>) = "v2|" + lists.joinToString(",") { it.id + ":" + it.source.hashCode() }
 
     private fun saveIptvCache(lists: List<Playlist>) {
         runCatching {
@@ -667,15 +668,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 // Açılış hızı (sahip 2026-12-12): iki film kaynağı aynı anda yüklenir; ana sayfa diziler beklenmeden açılır
                 val yt: kotlinx.coroutines.Deferred<List<Channel>>? = if (youtubeFilms.isEmpty()) async(Dispatchers.IO) { runCatching { com.iptvplayer.app.data.YoutubeSource.load(getApplication()) }.getOrDefault(emptyList()) } else null
                 val st: kotlinx.coroutines.Deferred<List<Channel>>? = if (streamAll.isEmpty()) async(Dispatchers.IO) { runCatching { com.iptvplayer.app.data.StreamSource.load(getApplication()) }.getOrDefault(emptyList()) } else null
-                yt?.let { youtubeFilms = it.await() }
-                st?.let { streamAll = it.await() }
+                // TV açılışı (sahip 2026-12-14: "XP hemen açılıyor, bizimki Yükleniyor'da"): telefonda saklanan IPTV kataloğu
+                // YouTube/platform listeleri beklenmeden hemen gösterilir; onlar en çok 8 sn beklenir, gelmezse arkadan eklenir
+                if (iptvFilms.isEmpty() && withContext(Dispatchers.IO) { loadIptvCache() }) { composeCatalogNow(); catalogReady = true }
+                yt?.let { d -> kotlinx.coroutines.withTimeoutOrNull(8_000) { d.await() }?.let { youtubeFilms = it }
+                    ?: launch { youtubeFilms = d.await(); composeCatalogNow() } }
+                st?.let { d -> kotlinx.coroutines.withTimeoutOrNull(8_000) { d.await() }?.let { streamAll = it }
+                    ?: launch { streamAll = d.await(); composeCatalogNow() } }
                 freeFilms = emptyList()
                 // Önce hazır katalog gösterilir; IPTV hesabının on binlerce içeriği arkadan eklenir
                 composeCatalogNow()
                 // Ana sayfa doğrudan son hâliyle açılsın (sahip 2026-12-14: önce eksik sıralar, birkaç sn sonra TOP 1000 geliyordu):
                 // IPTV hesabı yüklenene kadar (en çok 20 sn) "Yükleniyor..." kalır
                 // Önbellekteki IPTV kataloğu varsa beklemeden gösterilir; güncel hâli arkada okunur
-                if (iptvFilms.isEmpty() && withContext(Dispatchers.IO) { loadIptvCache() }) { composeCatalogNow(); catalogReady = true }
+                // IPTV filmlerinin IMDb puanları platform listesinden gelir: o gelmeden katalog işlenmez (saklı katalog bu arada görünür)
+                st?.let { if (streamAll.isEmpty()) streamAll = it.await() }
                 val iptv = async { runCatching { withContext(Dispatchers.Default) { loadIptvCatalog() } } }
                 val inTime = kotlinx.coroutines.withTimeoutOrNull(20_000) { iptv.await() } != null
                 if (inTime) composeCatalogNow()
