@@ -443,6 +443,49 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // Yeniden yapılacaksa Room/SQLite ile sayfalı okunmalı; tüm Channel nesneleri birden belleğe alınmamalı.
     private fun iptvCacheFile() = java.io.File(getApplication<android.app.Application>().filesDir, "iptv_catalog.bin")
 
+    /** Kayıtlı ana sayfa ekranda ve IPTV kataloğu henüz işlenmedi. */
+    private var homeSnapshotShown = false
+    private fun homeSnapshotFile() = java.io.File(getApplication<android.app.Application>().filesDir, "home_snapshot.bin")
+    /** Hesap listesi ya da sürüm değişince kayıtlı ana sayfa kullanılmaz. */
+    private fun homeSnapshotKey() = com.iptvplayer.app.BuildConfig.VERSION_CODE.toString() + "|" +
+        playlists.filterNot { it.source.startsWith("archive:") }.map { it.id + ":" + it.updatedAt }.sorted().joinToString(",")
+
+    private class HomeSnapshot(
+        val key: String, val top: List<Channel>, val home: List<Channel>, val genres: List<Pair<String, List<Channel>>>,
+        val steamy: List<Channel>, val series: List<Channel>, val freeSeries: List<Channel>,
+    ) : java.io.Serializable { companion object { private const val serialVersionUID = 1L } }
+
+    private suspend fun saveHomeSnapshot() {
+        if (topFilms.isEmpty()) return
+        val snap = HomeSnapshot(homeSnapshotKey(), ArrayList(topFilms.take(1000)), ArrayList(homeFilms.take(30)),
+            ArrayList(homeGenres.map { (g, l) -> g to ArrayList(l.take(40)) }), ArrayList(steamyFilms.take(40)),
+            ArrayList(homeSeries.take(30)), ArrayList(freeSeries.take(200)))
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val f = homeSnapshotFile(); val tmp = java.io.File(f.path + ".tmp")
+                java.io.ObjectOutputStream(java.io.BufferedOutputStream(java.io.FileOutputStream(tmp))).use { it.writeObject(snap) }
+                if (!tmp.renameTo(f)) tmp.delete()
+            }.onFailure { homeSnapshotFile().delete() }
+        }
+    }
+
+    private suspend fun loadHomeSnapshot(): Boolean {
+        if (topFilms.isNotEmpty()) return false
+        val key = homeSnapshotKey()
+        val snap = withContext(Dispatchers.IO) {
+            runCatching {
+                val f = homeSnapshotFile()
+                if (!f.exists() || f.length() > 12L * 1024 * 1024) { f.delete(); return@runCatching null }
+                (java.io.ObjectInputStream(java.io.BufferedInputStream(java.io.FileInputStream(f))).use { it.readObject() } as HomeSnapshot)
+                    .takeIf { it.key == key && it.top.isNotEmpty() }
+            }.getOrElse { homeSnapshotFile().delete(); null }
+        } ?: return false
+        topFilms = snap.top; homeFilms = snap.home; homeGenres = snap.genres
+        steamyFilms = snap.steamy; homeSeries = snap.series; freeSeries = snap.freeSeries
+        homeSnapshotShown = true
+        return true
+    }
+
     /**
      * IPTV adları ve kategorileri sadeleşir (sahip 2026-12-12): "Backrooms | 2026 | 6.7 | NF" -> "Backrooms" (yıl 2026, puan 6.7);
      * "Film • TR ⇒ Aksiyon Filmleri" -> "Aksiyon Filmleri".
@@ -542,6 +585,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun composeCatalogInner() {
+        // Kayıtlı ana sayfa gösterilirken IPTV gelmeden yarım katalogla üzerine yazılmaz
+        if (homeSnapshotShown) return
         val inApp = builtInCatalog; val redirect = redirectCatalog
         val stream = streamAll; val yt = youtubeFilms; val iF = iptvFilms; val iS = iptvSeries; val arch = archiveSeries
         val b = withContext(Dispatchers.Default) {
@@ -648,6 +693,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 // Saklanan katalog kapalı (sahip 2026-12-14: "güncelleyince açılıyor, çıkınca giremiyorum"): on binlerce filmi
                 // diskten tek seferde okumak TV'nin belleğini aşıyordu. Eski dosya silinir.
                 withContext(Dispatchers.IO) { runCatching { iptvCacheFile().delete(); java.io.File(iptvCacheFile().path + ".tmp").delete() } }
+                // Açılış hızı (sahip 2026-12-14: "açılış hâlâ çok uzun"): son açılışın ana sayfası (yalnız görünen sıralar, birkaç bin
+                // film; tüm katalog değil) hemen gösterilir, IPTV listesi arkada işlenip yerine konur
+                if (loadHomeSnapshot()) catalogReady = true
                 yt?.let { d -> kotlinx.coroutines.withTimeoutOrNull(8_000) { d.await() }?.let { youtubeFilms = it }
                     ?: launch { youtubeFilms = d.await(); composeCatalogNow() } }
                 st?.let { d -> kotlinx.coroutines.withTimeoutOrNull(8_000) { d.await() }?.let { streamAll = it }
@@ -661,7 +709,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 st?.let { if (streamAll.isEmpty()) streamAll = it.await() }
                 val iptv = async { runCatching { withContext(Dispatchers.Default) { loadIptvCatalog() } } }
                 val inTime = kotlinx.coroutines.withTimeoutOrNull(90_000) { iptv.await() } != null
-                if (inTime) composeCatalogNow()
+                if (inTime) { homeSnapshotShown = false; composeCatalogNow(); saveHomeSnapshot() }
+                if (homeSnapshotShown) { iptv.await(); homeSnapshotShown = false; composeCatalogNow(); saveHomeSnapshot() }
                 // 90 sn'de gelmediyse ana sayfa hata + seçenek gösterir (sonsuz "Yükleniyor" yok); yükleme arkada sürer
                 catalogTimedOut = !inTime
                 catalogReady = true
@@ -671,6 +720,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 message = "Katalog yüklenemedi: ${e.message}"
             } finally {
+                if (homeSnapshotShown) { homeSnapshotShown = false; runCatching { composeCatalogNow() } }
                 browseLoading = false
                 catalogReady = true
             }
