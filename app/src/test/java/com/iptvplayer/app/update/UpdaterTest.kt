@@ -15,7 +15,7 @@ class UpdaterTest {
         val json = """{"tag_name":"v1.0.42","body":"Yeni özellikler","assets":[
             {"name":"notes.txt","browser_download_url":"https://x/notes.txt","size":10},
             {"name":"IPTV-Player.apk","browser_download_url":"https://github.com/o/r/releases/download/v1.0.42/IPTV-Player.apk","size":2500000}]}"""
-        val u = Updater.parse(json)!!
+        val u = Updater.parse(json, "F-TV.apk")!!
         assertEquals(42, u.versionCode)
         assertEquals("1.0.42", u.versionName)
         assertEquals(2500000L, u.sizeBytes)
