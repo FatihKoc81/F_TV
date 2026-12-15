@@ -76,13 +76,18 @@ object LiveTv {
 
     private val trRank: Map<String, Int> by lazy { TR_RANK.withIndex().associate { rankKey(it.value) to it.index } }
 
+    /** Sahibin sabit sırası (2026-12-15, F TV ve İBRAHİM): canlı TV her zaman bunlarla başlar. */
+    val OWNER_TOP = listOf("TRT 1", "ATV", "Show TV", "Star TV", "Kanal D", "Beyaz TV", "TRT Belgesel")
+    private val ownerTop: Map<String, Int> by lazy { OWNER_TOP.withIndex().associate { rankKey(it.value) to it.index } }
+    fun ownerRank(c: Channel): Int? = ownerTop[rankKey(c.name)]
+
     /** Kanalın izlenme sırası (bilinmiyorsa null). */
     fun rank(c: Channel): Int? = trRank[rankKey(c.name)]
 
-    /** Türkiye canlı TV: önce Türkçe film kanalları, ardından diğer kanallar izlenme sırası ve ada göre. */
+    /** Türkiye canlı TV: önce sahibin sırası (TRT 1, ATV, Show, Star, Kanal D, Beyaz, TRT Belgesel), sonra Türkçe film kanalları, ardından diğer kanallar izlenme sırası ve ada göre. */
     fun channels(m3u: String): List<Channel> =
         M3uParser.mergeDuplicates(M3uParser.parse(m3u).map { it.copy(group = categoryTr(it.group)) })
-            .sortedWith(compareBy({ it.group != "Film" }, { rank(it) ?: Int.MAX_VALUE }, { it.group == "Diğer" }, { it.name.lowercase() }))
+            .sortedWith(compareBy({ ownerRank(it) ?: Int.MAX_VALUE }, { it.group != "Film" }, { rank(it) ?: Int.MAX_VALUE }, { it.group == "Diğer" }, { it.name.lowercase() }))
 
     /** Tüm ülkeler (iptv-org API); popülerler başta. */
     fun countries(): List<Country> {
