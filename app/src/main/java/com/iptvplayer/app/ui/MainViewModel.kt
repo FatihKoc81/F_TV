@@ -551,7 +551,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         "belaliasiklar", "loveoverboard", "kardashian", "ilizashlesinger")
     private fun foldKey(n: String) = n.lowercase(java.util.Locale("tr")).map { when (it) { 'ş' -> 's'; 'ı' -> 'i'; 'ğ' -> 'g'; 'ü' -> 'u'; 'ö' -> 'o'; 'ç' -> 'c'; 'â' -> 'a'; 'î' -> 'i'; else -> it } }
         .filter { it.isLetterOrDigit() }.joinToString("")
-    private fun blocked(c: Channel) = foldKey(c.name).let { n -> BLOCKED_TITLES.any { it in n } }
+    // Hızlı ön eleme (100 bin adlık katalogda ana iş parçacığını tutmaz): yalnız aday adlar harf harf denetlenir
+    private val RX_BLOCKED_HINT = Regex("kimler|horror|plak|alternative|family ?guy|gilmore|belal|overboard|kardashian|shlesinger", RegexOption.IGNORE_CASE)
+    private fun blocked(c: Channel) = RX_BLOCKED_HINT.containsMatchIn(c.name) && foldKey(c.name).let { n -> BLOCKED_TITLES.any { it in n } }
     /** Sıralardan çıkarılan içerikler: yalnız aramada, adıyla bulunur. */
     @Volatile private var hiddenTitles: List<Channel> = emptyList()
     private fun normTitle(n: String) = com.iptvplayer.app.data.M3uParser.cleanName(n)
@@ -612,8 +614,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // Kayıtlı ana sayfa gösterilirken IPTV gelmeden yarım katalogla üzerine yazılmaz
         if (homeSnapshotShown) return
         val inApp = builtInCatalog; val redirect = redirectCatalog
-        val stream = streamAll.filterNot(::blocked); val yt = youtubeFilms.filterNot(::blocked); val iF = iptvFilms.filterNot(::blocked); val iS = iptvSeries.filterNot(::blocked);
-        hiddenTitles = (iptvSeries + iptvFilms + streamAll + youtubeFilms).filter(::blocked); val arch = archiveSeries
+        // Gizli içerikler arka iş parçacığında ayrılır (2026-12-15: ana iş parçacığında açılışı donduruyordu)
+        val rawStream = streamAll; val rawYt = youtubeFilms; val rawF = iptvFilms; val rawS = iptvSeries
+        val (stream, yt, iF, iS) = withContext(lowPrio) {
+            val parts = listOf(rawStream, rawYt, rawF, rawS).map { l -> l.partition(::blocked) }
+            hiddenTitles = parts.flatMap { it.first }
+            parts.map { it.second }
+        }
+        val arch = archiveSeries
         val b = withContext(lowPrio) {
             // Aynı film birden çok platformda olabilir: bir kez gösterilir (sahip 2026-12-04)
             val shown = if (redirect) stream.distinctBy(::titleKey) else emptyList()
