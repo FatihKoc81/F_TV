@@ -616,7 +616,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val films = com.iptvplayer.app.data.Adult.demoteSteamy(if (iFr.isEmpty()) ready else interleave(iFr, ready))
             val (steamy, clean) = films.partition(com.iptvplayer.app.data.Adult::isSteamy)
             val fS = com.iptvplayer.app.data.Adult.demoteSteamy(sS.filter { recentEnough(it) })
-            Built(sF, sS, films, iS + if (inApp) arch else emptyList(), steamy, topRated(clean), clean.take(30), spreadRows(genreRows(clean)),
+            Built(sF, sS, films, iS /* klasik arşiv dizileri kaldırıldı (sahip 2026-12-15) */, steamy, topRated(clean), clean.take(30), spreadRows(genreRows(clean)),
                 fS, genreRows(fS + iS),
                 (iF.groupBy { it.group } + iS.groupBy { "Dizi • " + it.group }).filterKeys { it.isNotBlank() && it != "Dizi • " }.toList()
                     .sortedBy { (g, _) -> (if (g.startsWith("Dizi • ")) "1" else "0") + g })
@@ -744,7 +744,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 catalogTimedOut = !inTime
                 catalogReady = true
                 if (!inTime) { iptv.await(); composeCatalogNow(); saveHomeSnapshot(); catalogTimedOut = false; keepHomeRows = true }
-                archiveSeries = catalog(ArchiveSource.SOURCE_SERIES, "Diziler").filter { recentEnough(it) }
                 composeCatalogNow()
             } catch (e: Exception) {
                 message = "Katalog yüklenemedi: ${e.message}"

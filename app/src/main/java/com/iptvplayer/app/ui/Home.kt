@@ -307,6 +307,8 @@ val LocalFirstItemFocus = androidx.compose.runtime.staticCompositionLocalOf<Pair
 private val ROW_CARD_TV = 124.dp
 /** TV: bir sırada görünen kart sayısı ve kartlar arası boşluk. */
 private const val ROW_VISIBLE = 10
+/** Eski arşiv dizilerinin on yıl grupları ("1940'lar", "Klasik Diziler"): gösterilmez. */
+private val CLASSIC_GROUP = Regex("""(\d{4}'ler|Klasik Diziler)""")
 /** TV ana sayfa ilk sırası: ekranda en çok 13 film (sahip 2026-12-15). */
 private const val ROW_VISIBLE_HOME = 13
 private val ROW_GAP_TV = 14.dp
@@ -664,14 +666,15 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
                 }
             }
         }
+        // Klasik diziler (1940'lar … 2020'ler, "Klasik Diziler") kaldırıldı (sahip 2026-12-15); IPTV dizileri kendi kategorileriyle
         if (kind == Tab.SERIES && vm.allSeries.size >= 10) item {
-            ExpandRow("Klasik diziler: en çok izlenen 10", vm.allSeries.take(10), wide, pad, numbered = true,
+            ExpandRow("Diziler: en çok izlenen 10", vm.allSeries.take(10), wide, pad, numbered = true,
                 onAll = { vm.openAll("Tüm diziler", vm.allSeries, inTab = Tab.SERIES) }, onOpen = open)
         }
         if (kind == Tab.SERIES) {
-            vm.allSeries.groupBy { it.group }.entries.sortedBy { it.key }.forEach { (decade, list) ->
-                item(key = "s_$decade") { ExpandRow("Klasik · $decade dizileri", list.take(25), wide, pad,
-                    onAll = { vm.openAll("Diziler", vm.allSeries, group = decade, inTab = Tab.SERIES) }, onOpen = open) }
+            vm.allSeries.groupBy { it.group }.entries.filterNot { (g, _) -> g.isBlank() || CLASSIC_GROUP.matches(g) }.sortedBy { it.key }.forEach { (g, list) ->
+                item(key = "s_$g") { ExpandRow("$g dizileri", list.take(25), wide, pad,
+                    onAll = { vm.openAll("Diziler", vm.allSeries, group = g, inTab = Tab.SERIES) }, onOpen = open) }
             }
         }
         if (kind == Tab.HOME && vm.homeMovieChannels.isNotEmpty()) item {
