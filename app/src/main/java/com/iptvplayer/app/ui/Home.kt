@@ -709,7 +709,7 @@ private fun HeroCard(c: Channel, wide: Boolean, height: Dp, pad: Dp, focus: Focu
     // 2026-12-15 (sahibin F TV tasarımı): üst bar çerçevenin içinde, çerçeve baştan sona kırmızı neon ışıltılı
     val neon = SolidColor(Color(0xFFFF2A35))
     Box((if (wide) Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp) else Modifier.padding(horizontal = pad))
-        .fillMaxWidth().height(if (wide) height + 34.dp else height)
+        .fillMaxWidth().height(if (wide) height + 41.dp else height) // 2026-12-15: alt çizgi ve altındaki sıra ~1 cm aşağı
         .shadow(24.dp, shape, ambientColor = Accent1, spotColor = Accent1)
         .clip(shape).border(if (wide) 2.5.dp else 2.dp, neon, shape)) {
         androidx.compose.animation.Crossfade(targetState = if (wide) c.backdrop ?: c.logo else c.logo ?: c.backdrop, label = "hero") { img ->
