@@ -653,7 +653,15 @@ class PlayerActivity : ComponentActivity() {
         private var queue: List<Channel> = emptyList()
         private var startIndex = 0
 
-        fun start(context: Context, list: List<Channel>, index: Int, dub: Boolean = false) {
+        /** Aynı filmin bizim IPTV'deki kaydı (MainViewModel kurar). */
+        @Volatile var iptvMatch: ((Channel) -> Channel?)? = null
+
+        fun start(context: Context, list0: List<Channel>, index: Int, dub: Boolean = false) {
+            // Sahip 2026-12-15: film bizim IPTV'de varsa YouTube'a/platforma gitmeden IPTV'den açılır; yalnız bizde olmayan YouTube'dan
+            var list = list0
+            list.getOrNull(index)?.takeIf { YoutubeSource.isYoutube(it.url) || com.iptvplayer.app.data.StreamSource.isStream(it.url) || FreeSource.isFree(it.url) }
+                ?.let { c -> runCatching { iptvMatch?.invoke(c) }.getOrNull() }
+                ?.let { own -> list = list.toMutableList().also { it[index] = own } }
             // YouTube filmleri YouTube'un kendi oynatıcısında açılır
             list.getOrNull(index)?.takeIf { YoutubeSource.isYoutube(it.url) }?.let {
                 PlaylistStore(context).addRecentChannel(it)
@@ -663,7 +671,7 @@ class PlayerActivity : ComponentActivity() {
             list.getOrNull(index)?.takeIf { com.iptvplayer.app.data.StreamSource.isStream(it.url) }?.let {
                 // Ayarlarda "Başka siteye yönlendiren filmler" kapalıysa asla yönlendirme yok (sahip 2026-12-14)
                 if (!PlaylistStore(context).redirectCatalog()) {
-                    android.widget.Toast.makeText(context, "Bu içerik başka siteye yönlendiriyor. Ayarlar'da \"Başka siteye yönlendiren filmler\" kapalı.", android.widget.Toast.LENGTH_LONG).show()
+                    android.widget.Toast.makeText(context, "Bu film IPTV hesabında yok, uygulama içinde oynatılamıyor.", android.widget.Toast.LENGTH_LONG).show()
                     return
                 }
                 PlaylistStore(context).addRecentChannel(it)

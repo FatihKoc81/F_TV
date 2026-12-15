@@ -69,6 +69,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     init {
+        com.iptvplayer.app.player.PlayerActivity.iptvMatch = { c -> iptvVersionOf(c) }
         Updater.onError = { msg -> viewModelScope.launch { updateMessage = msg } }
         Updater.customRepo = updateSource
         checkUpdate(silent = true)
@@ -556,6 +557,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun blocked(c: Channel) = RX_BLOCKED_HINT.containsMatchIn(c.name) && foldKey(c.name).let { n -> BLOCKED_TITLES.any { it in n } }
     /** Sıralardan çıkarılan içerikler: yalnız aramada, adıyla bulunur. */
     @Volatile private var hiddenTitles: List<Channel> = emptyList()
+    /** Bizim IPTV filmleri ada göre (YouTube/platform kaydı yerine bunlar oynatılır). */
+    @Volatile private var iptvFilmIndex: Map<String, Channel> = emptyMap()
+    fun iptvVersionOf(c: Channel): Channel? = if (c.kind == "show") null
+        else iptvFilmIndex[normTitle(c.name)] ?: c.originalName?.let { iptvFilmIndex[normTitle(it)] }
     private fun normTitle(n: String) = com.iptvplayer.app.data.M3uParser.cleanName(n)
         .replace(RX_YEAR_ANY, "").replace(RX_TAGS, "")
         .lowercase(java.util.Locale("tr")).filter { it.isLetterOrDigit() }
@@ -630,7 +635,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             // Sevişme ağırlıklı filmler tür sıralarında ve en yüksek puanlılarda en sona (sahip 2026-12-12)
             val ready = interleave(if (inApp) yt.filter { !isBroken(it) && filmRecentEnough(it) } else emptyList(), sF.filter { recentEnough(it) && filmRecentEnough(it) })
             val iFr = iF.filter(::filmRecentEnough)
-            val films = com.iptvplayer.app.data.Adult.demoteSteamy(if (iFr.isEmpty()) ready else interleave(iFr, ready))
+            // Sahip 2026-12-15: bizim IPTV'de olan film YouTube/platform kaydıyla gösterilmez, IPTV'den açılır
+            val idx = HashMap<String, Channel>()
+            for (c in iF) for (n in listOfNotNull(normTitle(c.name), c.originalName?.let(::normTitle))) if (n.length >= 2) idx.putIfAbsent(n, c)
+            iptvFilmIndex = idx
+            val readyOwn = if (idx.isEmpty()) ready else ready.filterNot { c -> normTitle(c.name) in idx || c.originalName?.let { normTitle(it) in idx } == true }
+            val films = com.iptvplayer.app.data.Adult.demoteSteamy(if (iFr.isEmpty()) readyOwn else interleave(iFr, readyOwn))
             val (steamy, clean) = films.partition(com.iptvplayer.app.data.Adult::isSteamy)
             val fS = com.iptvplayer.app.data.Adult.demoteSteamy(sS.filter { recentEnough(it) })
             Built(sF, sS, films, iS /* klasik arşiv dizileri kaldırıldı (sahip 2026-12-15) */, steamy, topRated(clean), clean.take(30), spreadRows(genreRows(clean)),
