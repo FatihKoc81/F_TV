@@ -344,7 +344,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var homeGenresState by mutableStateOf<List<Pair<String, List<Channel>>>>(emptyList())
     var homeGenres: List<Pair<String, List<Channel>>>
         get() = homeGenresState
-        private set(v) { homeGenresState = com.iptvplayer.app.Brand.pinRows(animationOnly(v.map { (g, l) -> g to l.filter(::filmRecentEnough) }.filter { it.second.isNotEmpty() }), allSeries + allFilms + streamAll) }
+        private set(v) { homeGenresState = com.iptvplayer.app.Brand.pinRows(animationOnly(v.map { (g, l) -> g to l.filter { filmRecentEnough(it) && !blocked(it) } }.filter { it.second.isNotEmpty() }), allSeries + allFilms + streamAll) }
     /** Sevişme ağırlıklı filmler: yalnız kendi sıralarında (ana sayfada üstten 20. kategori, sahip 2026-12-12). */
     var steamyFilms by mutableStateOf<List<Channel>>(emptyList()); private set
     private var steamyBase: List<Channel> = emptyList()
@@ -496,8 +496,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     .takeIf { it.key == key && it.top.isNotEmpty() }
             }.getOrElse { homeSnapshotFile().delete(); null }
         } ?: return false
-        topFilms = snap.top.filter(::filmRecentEnough); homeFilms = snap.home.filter(::filmRecentEnough); homeGenres = snap.genres
-        steamyFilms = snap.steamy.filter(::filmRecentEnough); homeSeries = snap.series; freeSeries = snap.freeSeries
+        topFilms = snap.top.filter { filmRecentEnough(it) && !blocked(it) }; homeFilms = snap.home.filter { filmRecentEnough(it) && !blocked(it) }; homeGenres = snap.genres
+        steamyFilms = snap.steamy.filter(::filmRecentEnough); homeSeries = snap.series.filterNot(::blocked); freeSeries = snap.freeSeries.filterNot(::blocked)
         homeSnapshotShown = true; keepHomeRows = true
         return true
     }
@@ -546,6 +546,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** IPTV filmine hazır katalogdaki aynı filmin puanı, türleri, afişi ve özeti eklenir (kategoriler ve 1000 film listesi için). */
+    /** Sahip 2026-12-15: bu içerikler hiçbir sırada gösterilmez; yalnız adı aramaya yazılınca çıkar. */
+    private val BLOCKED_TITLES = listOf("kimlergeldi", "americanhorror", "ciplak", "alternativetherapy", "familyguy", "gilmoregirls",
+        "belaliasiklar", "loveoverboard", "kardashian", "ilizashlesinger")
+    private fun foldKey(n: String) = n.lowercase(java.util.Locale("tr")).map { when (it) { 'ş' -> 's'; 'ı' -> 'i'; 'ğ' -> 'g'; 'ü' -> 'u'; 'ö' -> 'o'; 'ç' -> 'c'; 'â' -> 'a'; 'î' -> 'i'; else -> it } }
+        .filter { it.isLetterOrDigit() }.joinToString("")
+    // Hızlı ön eleme (100 bin adlık katalogda ana iş parçacığını tutmaz): yalnız aday adlar harf harf denetlenir
+    private val RX_BLOCKED_HINT = Regex("kimler|horror|plak|alternative|family ?guy|gilmore|belal|overboard|kardashian|shlesinger", RegexOption.IGNORE_CASE)
+    private fun blocked(c: Channel) = RX_BLOCKED_HINT.containsMatchIn(c.name) && foldKey(c.name).let { n -> BLOCKED_TITLES.any { it in n } }
+    /** Sıralardan çıkarılan içerikler: yalnız aramada, adıyla bulunur. */
+    @Volatile private var hiddenTitles: List<Channel> = emptyList()
     private fun normTitle(n: String) = com.iptvplayer.app.data.M3uParser.cleanName(n)
         .replace(RX_YEAR_ANY, "").replace(RX_TAGS, "")
         .lowercase(java.util.Locale("tr")).filter { it.isLetterOrDigit() }
@@ -604,7 +614,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // Kayıtlı ana sayfa gösterilirken IPTV gelmeden yarım katalogla üzerine yazılmaz
         if (homeSnapshotShown) return
         val inApp = builtInCatalog; val redirect = redirectCatalog
-        val stream = streamAll; val yt = youtubeFilms; val iF = iptvFilms; val iS = iptvSeries; val arch = archiveSeries
+        // Gizli içerikler arka iş parçacığında ayrılır (2026-12-15: ana iş parçacığında açılışı donduruyordu)
+        val rawStream = streamAll; val rawYt = youtubeFilms; val rawF = iptvFilms; val rawS = iptvSeries
+        val (stream, yt, iF, iS) = withContext(lowPrio) {
+            val parts = listOf(rawStream, rawYt, rawF, rawS).map { l -> l.partition(::blocked) }
+            hiddenTitles = parts.flatMap { it.first }
+            parts.map { it.second }
+        }
+        val arch = archiveSeries
         val b = withContext(lowPrio) {
             // Aynı film birden çok platformda olabilir: bir kez gösterilir (sahip 2026-12-04)
             val shown = if (redirect) stream.distinctBy(::titleKey) else emptyList()
@@ -674,6 +691,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         val tv = ArrayList<Channel>(); val nf = ArrayList<Channel>(); val pr = ArrayList<Channel>(); val hb = ArrayList<Channel>()
         val dn = ArrayList<Channel>(); val tp = ArrayList<Channel>(); val ak = ArrayList<Channel>(); val cz = ArrayList<Channel>()
+        val extra = HashMap<String, ArrayList<Channel>>()
         for (c in series) {
             val g = c.group.lowercase(tr)
             val keys = HashSet<String>()
@@ -694,18 +712,37 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val gen = c.genres.joinToString(" ").lowercase(tr) + " " + g
             if ("animasyon" in gen || "çizgi" in gen || "anime" in gen || "animation" in gen) cz += c
             else if ("aksiyon" in gen || "action" in gen) ak += c
-            val digital = keys.any { it in setOf("netflix", "prime", "hbomax", "disney", "appletv", "exxen", "gain", "tod", "tabii") }
-            if (!digital && (RX_TV_GROUP.containsMatchIn(g) || c.language == "tr")) tv += c
+            val jw = "justwatch" in g || "just watch" in g || "jwtv" in keys
+            for ((name, words) in EXTRA_ROWS) if (words.any { it in gen }) extra.getOrPut(name) { ArrayList() } += c
+            if (jw) extra.getOrPut("JustWatch dizileri") { ArrayList() } += c
+            if ("crime video" in g || "crimevideo" in g || "crime+" in g) extra.getOrPut("Crime Video dizileri") { ArrayList() } += c
+            // Yalnız Türkiye'de televizyonda yayınlanan Türk dizileri (sahip 2026-12-15): Türkçe/yerli olmalı, dijital platform dizisi olmamalı
+            val digital = keys.any { it in setOf("netflix", "prime", "hbomax", "disney", "appletv", "exxen", "gain", "tod", "tabii", "tvplus",
+                "puhutv", "blutv", "dsmart", "tivibu", "mubi", "paramount", "viki", "shahid", "crunchyroll", "youtube") } ||
+                Regex("exxen|\\bgain\\b|blu ?tv|puhu|tabii|\\btod\\b|dijital|netflix|amazon|prime|disney|hbo|tv\\+|yabanc|foreign").containsMatchIn(g)
+            val turkish = c.language == "tr" || Regex("yerli|türk|turk").containsMatchIn(g)
+            if (!digital && turkish && (RX_TV_GROUP.containsMatchIn(g) || c.language == "tr")) tv += c
         }
-        return listOf("En çok izlenen 100 dizi" to series.take(100), "Televizyon dizileri" to tv, "Netflix dizileri" to nf,
-            "Amazon Prime dizileri" to pr, "HBO Max dizileri" to hb, "Disney+ dizileri" to dn, "Turkcell TV+ dizileri" to tp,
-            "Aksiyon dizileri" to ak, "Çizgi film dizileri" to cz,
+        return (listOf("En çok izlenen 100 dizi" to series.take(100), "Televizyon dizileri" to tv, "Aksiyon dizileri" to ak,
+            "Netflix dizileri" to nf, "HBO Max dizileri" to hb, "Amazon Prime dizileri" to pr, "Disney+ dizileri" to dn, "Turkcell TV+ dizileri" to tp,
+            "Çizgi film dizileri" to cz,
             // geri kalan bütün diziler tek karışık sırada (sahip 2026-12-15); sıra her gün değişir
             "Karışık diziler" to run {
                 val used = HashSet<String>(); listOf(tv, nf, pr, hb, dn, tp, ak, cz).forEach { l -> l.forEach { used += it.url } }
                 series.filterNot { it.url in used }.shuffled(java.util.Random(System.currentTimeMillis() / 86_400_000L))
-            }).filter { it.second.isNotEmpty() }
+            },
+            // Karışık dizilerin altında (sahip 2026-12-15)
+            "Yeni diziler" to series.filter { (it.year ?: 0) > 0 }.sortedByDescending { it.year ?: 0 }.take(200)) +
+            EXTRA_ORDER.map { it to extra[it].orEmpty() }).filter { it.second.isNotEmpty() }
     }
+    private val EXTRA_ROWS = listOf(
+        "Dram dizileri" to listOf("dram", "drama"), "Suç dizileri" to listOf("suç", "crime"),
+        "Animasyon dizileri" to listOf("animasyon", "animation", "anime"), "Belgesel dizileri" to listOf("belgesel", "documentary"),
+        "Gerçeklik dizileri" to listOf("gerçeklik", "reality", "realite"), "Romantik diziler" to listOf("romantik", "romance", "romans"),
+        "Aile dizileri" to listOf("aile", "family"), "Korku dizileri" to listOf("korku", "horror"),
+        "Fantastik diziler" to listOf("fantastik", "fantazi", "fantasy"), "Bilim kurgu dizileri" to listOf("bilim kurgu", "bilim-kurgu", "sci-fi", "science fiction"))
+    private val EXTRA_ORDER = listOf("Dram dizileri", "Suç dizileri", "Animasyon dizileri", "Belgesel dizileri", "Gerçeklik dizileri",
+        "Romantik diziler", "Aile dizileri", "JustWatch dizileri", "Korku dizileri", "Crime Video dizileri", "Fantastik diziler", "Bilim kurgu dizileri")
     var myList by mutableStateOf(store.myList().filterNot { com.iptvplayer.app.data.FreeSource.isFree(it.url) || hiddenStream(it) }); private set
     var details by mutableStateOf<Channel?>(null)
     var episodes by mutableStateOf<List<Channel>?>(null); private set
@@ -940,7 +977,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val q = searchQuery.trim()
         if (q.length < 2) return emptyList()
         return (streamFilms + streamSeries + freeSeries + youtubeFilms + freeFilms + allFilms + allSeries + homeLive + homeMovieChannels)
-            .filter { it.name.contains(q, true) || it.group.contains(q, true) }.distinctBy { it.url }.take(60)
+            .filter { it.name.contains(q, true) || it.group.contains(q, true) }
+            .plus(foldKey(q).let { k -> if (k.length < 3) emptyList() else hiddenTitles.filter { foldKey(it.name).contains(k) } })
+            .distinctBy { it.url }.take(60)
     }
 
     // ---- Ayarlar ve Özel Kanallar (şifreli)
@@ -1014,7 +1053,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (builtInCatalog) playlists.firstOrNull { it.source == ArchiveSource.SOURCE_SERIES }?.let { p ->
                 runCatching {
                     // Her diziden bir bölüm (en çok izlenen), en popüler diziler önde
-                    homeSeries = store.channels(p).groupBy { it.group }.values
+                    homeSeries = store.channels(p).filterNot(::blocked).groupBy { it.group }.values
                         .map { eps -> eps.maxBy { it.views ?: 0 } }.sortedByDescending { it.views ?: 0 }.take(24)
                 }
             }
