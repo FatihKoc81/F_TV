@@ -699,7 +699,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         return listOf("En çok izlenen 100 dizi" to series.take(100), "Televizyon dizileri" to tv, "Netflix dizileri" to nf,
             "Amazon Prime dizileri" to pr, "HBO Max dizileri" to hb, "Disney+ dizileri" to dn, "Turkcell TV+ dizileri" to tp,
-            "Aksiyon dizileri" to ak, "Çizgi film dizileri" to cz).filter { it.second.isNotEmpty() }
+            "Aksiyon dizileri" to ak, "Çizgi film dizileri" to cz,
+            // geri kalan bütün diziler tek karışık sırada (sahip 2026-12-15); sıra her gün değişir
+            "Karışık diziler" to run {
+                val used = HashSet<String>(); listOf(tv, nf, pr, hb, dn, tp, ak, cz).forEach { l -> l.forEach { used += it.url } }
+                series.filterNot { it.url in used }.shuffled(java.util.Random(System.currentTimeMillis() / 86_400_000L))
+            }).filter { it.second.isNotEmpty() }
     }
     var myList by mutableStateOf(store.myList().filterNot { com.iptvplayer.app.data.FreeSource.isFree(it.url) || hiddenStream(it) }); private set
     var details by mutableStateOf<Channel?>(null)

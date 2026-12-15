@@ -307,8 +307,6 @@ val LocalFirstItemFocus = androidx.compose.runtime.staticCompositionLocalOf<Pair
 private val ROW_CARD_TV = 124.dp
 /** TV: bir sırada görünen kart sayısı ve kartlar arası boşluk. */
 private const val ROW_VISIBLE = 10
-/** Eski arşiv dizilerinin on yıl grupları ("1940'lar", "Klasik Diziler"): gösterilmez. */
-private val CLASSIC_GROUP = Regex("""(\d{4}'ler|Klasik Diziler)""")
 /** TV ana sayfa ilk sırası: ekranda en çok 13 film (sahip 2026-12-15). */
 private const val ROW_VISIBLE_HOME = 13
 private val ROW_GAP_TV = 14.dp
@@ -672,12 +670,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
             item(key = "ss_$title") { ExpandRow(title, list.take(if (si == 0) 100 else 40), wide, pad, numbered = si == 0,
                 onAll = { vm.openAll(title, list, inTab = Tab.SERIES) }, onOpen = open) }
         }
-        if (kind == Tab.SERIES) {
-            vm.allSeries.groupBy { it.group }.entries.filterNot { (g, _) -> g.isBlank() || CLASSIC_GROUP.matches(g) }.sortedBy { it.key }.forEach { (g, list) ->
-                item(key = "s_$g") { ExpandRow("$g dizileri", list.take(25), wide, pad,
-                    onAll = { vm.openAll("Diziler", vm.allSeries, group = g, inTab = Tab.SERIES) }, onOpen = open) }
-            }
-        }
+        // Sağlayıcının kategori sıraları kaldırıldı: geri kalan diziler "Karışık diziler" sırasında (sahip 2026-12-15)
         if (kind == Tab.HOME && vm.homeMovieChannels.isNotEmpty()) item {
             LiveRow("7/24 film kanalları", vm.homeMovieChannels, wide, pad) { i -> playLive(vm.homeMovieChannels, i) }
         }
