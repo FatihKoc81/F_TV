@@ -99,6 +99,11 @@ class MainActivity : ComponentActivity() {
             crashPrefs.edit().remove("boot").commit()
             showCrash("Son açılış ilk ekrana ulaşamadı (donma ya da sistem kapattı).\n$stuck", crashPrefs); return
         }
+        // İBRAHİM (sahip 2026-12-15): giriş 6 haneli şifreyle (F TV'de AppLock hemen geçer)
+        AppLock.show(this) { launchApp(crashPrefs) }
+    }
+
+    private fun launchApp(crashPrefs: android.content.SharedPreferences) {
         bootStep(crashPrefs, "onCreate")
         startApp()
         window.decorView.viewTreeObserver.addOnDrawListener(object : android.view.ViewTreeObserver.OnDrawListener {
