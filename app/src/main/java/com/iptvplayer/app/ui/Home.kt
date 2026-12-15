@@ -725,18 +725,7 @@ private fun HeroCard(c: Channel, wide: Boolean, height: Dp, pad: Dp, focus: Focu
         Box(Modifier.fillMaxWidth().fillMaxHeight()) {
         Column(Modifier.align(Alignment.BottomStart).then(if (wide) Modifier.fillMaxWidth(0.5f) else Modifier.fillMaxWidth())
             .padding(start = if (wide) 48.dp else 16.dp, end = 16.dp, bottom = if (wide) 40.dp else 16.dp)) {
-            // Tür etiketi: kırmızı F + FİLM / DİZİ (sahibin tasarımı 2026-12-15)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("F", color = Color(0xFFFF2A35), fontWeight = FontWeight.Black, style = if (wide) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge)
-                Spacer(Modifier.width(6.dp))
-                Text(if (c.isSeries) "DİZİ" else "FİLM", color = Color.White, fontWeight = FontWeight.SemiBold,
-                    style = if (wide) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelLarge, letterSpacing = 3.sp)
-                (c.genres.firstOrNull() ?: c.group).takeIf { it.isNotBlank() }?.let { g ->
-                    Text("  ·  " + genreLabel(g).uppercase(java.util.Locale.forLanguageTag("tr")), color = Color.White.copy(alpha = 0.75f),
-                        style = if (wide) MaterialTheme.typography.titleSmall else MaterialTheme.typography.labelMedium, letterSpacing = 2.sp, maxLines = 1)
-                }
-            }
-            Spacer(Modifier.height(4.dp))
+            // "F FİLM · TÜR" etiketi kaldırıldı (sahip 2026-12-15: logonun yanındaki yazılara gerek yok)
             Text(displayTitle(c).uppercase(java.util.Locale.forLanguageTag("tr")),
                 style = (if (wide) MaterialTheme.typography.displayMedium else MaterialTheme.typography.headlineMedium).copy(
                     fontWeight = FontWeight.Black, fontFamily = androidx.compose.ui.text.font.FontFamily.Serif, letterSpacing = 1.sp,
