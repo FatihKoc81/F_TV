@@ -339,7 +339,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var freeFilms by mutableStateOf<List<Channel>>(emptyList()); private set
     /** Türkiye'de ücretsiz izlenebilen diziler (puhutv, JustWatch TV, Crunchyroll, Shahid…). */
     var freeSeries by mutableStateOf<List<Channel>>(emptyList()); private set
-    var homeGenres by mutableStateOf<List<Pair<String, List<Channel>>>>(emptyList()); private set
+    /** Ana sayfa tür sıraları. Her atamada sahibin kalıcı kuralları uygulanır (sahip 2026-12-15: "ne olursa olsun değişmesin"):
+     *  animasyon yalnız Animasyon sırasında; İBRAHİM'de Aksiyon sırasının ilk kartı Eşref Rüya (kayıtlı ana sayfa dahil). */
+    private var homeGenresState by mutableStateOf<List<Pair<String, List<Channel>>>>(emptyList())
+    var homeGenres: List<Pair<String, List<Channel>>>
+        get() = homeGenresState
+        private set(v) { homeGenresState = com.iptvplayer.app.Brand.pinRows(animationOnly(v), allSeries + allFilms + streamAll) }
     /** Sevişme ağırlıklı filmler: yalnız kendi sıralarında (ana sayfada üstten 20. kategori, sahip 2026-12-12). */
     var steamyFilms by mutableStateOf<List<Channel>>(emptyList()); private set
     private var steamyBase: List<Channel> = emptyList()
@@ -617,7 +622,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         streamFilms = b.streamFilms; streamSeries = b.streamSeries
         allFilms = b.allFilms; allSeries = b.allSeries; if (!keepHomeRows) homeSeries = b.allSeries.take(30)
-        val genres = com.iptvplayer.app.Brand.pinRows(b.genres, b.allSeries + b.allFilms + stream)
+        val genres = com.iptvplayer.app.Brand.pinRows(animationOnly(b.genres), b.allSeries + b.allFilms + stream)
         freshHome = HomeSnapshot("", b.top, b.home, genres, b.steamy + adultVod, b.allSeries.take(30), b.freeSeries)
         steamyBase = b.steamy; seriesGenres = b.seriesGenres
         if (keepHomeRows) {
@@ -839,6 +844,48 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return buckets.keys.sortedWith(compareBy<String>({ GENRE_ORDER.indexOf(it).let { i -> if (i < 0) Int.MAX_VALUE else i } }, { -(buckets[it]?.size ?: 0) }))
             .filter { it.isNotBlank() && it != "Diğer" }
             .map { g -> g to buckets.getValue(g).sortedBy { if (primaryGenre(it) == g) 0 else 1 } }
+            .let(::animationOnly)
+    }
+
+    /** Animasyon mu: türü, IPTV kategorisi, adı/özgün adı, açıklaması ya da aynı adlı katalog kaydının türü. */
+    private val RX_CARTOON = Regex("(?iu)animasyon|çizgi ?film|animation|animated|cartoon|\\banime\\b|pixar|dreamworks anim|illumination")
+    private fun isAnimation(c: Channel, animTitles: Set<String>): Boolean =
+        c.genres.any { RX_CARTOON.containsMatchIn(it) } || RX_CARTOON.containsMatchIn(c.group) ||
+            RX_CARTOON.containsMatchIn(c.description.orEmpty()) ||
+            normTitle(c.name) in animTitles || (c.originalName?.let { normTitle(it) in animTitles } ?: false)
+
+    /**
+     * KALICI KURAL (sahip 2026-12-14/15, F TV ve İBRAHİM): animasyon filmi YALNIZ Animasyon sırasında ve kategorisinde.
+     * Diğer tüm sıralardan çıkarılır, Animasyon sırasına eklenir. Tüm sıra atamalarında (kayıtlı ana sayfa dahil) çalışır.
+     */
+    private val animCache = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+    @Volatile private var metaAnimFor: Any? = null
+    @Volatile private var metaAnim: Set<String> = emptySet()
+    private fun metaAnimTitles(): Set<String> {
+        val idx = metaIndex
+        if (metaAnimFor !== idx) {
+            metaAnim = HashSet<String>().also { t -> for (l in idx.values) for (m in l) if (m.genres.any { it == "Animasyon" }) {
+                t += normTitle(m.name); m.originalName?.let { t += normTitle(it) } } }
+            metaAnimFor = idx; animCache.clear()
+        }
+        return metaAnim
+    }
+
+    internal fun animationOnly(rows: List<Pair<String, List<Channel>>>): List<Pair<String, List<Channel>>> {
+        if (rows.isEmpty()) return rows
+        val animTitles = HashSet<String>(metaAnimTitles())
+        rows.firstOrNull { it.first == "Animasyon" }?.second?.forEach { animTitles += normTitle(it.name); it.originalName?.let { o -> animTitles += normTitle(o) } }
+        val moved = ArrayList<Channel>()
+        val out = rows.map { (g, l) ->
+            if (g == "Animasyon") g to l
+            else { val (a, keep) = l.partition { c -> animCache.getOrPut(c.url) { isAnimation(c, animTitles) } }; moved += a; g to keep }
+        }.toMutableList()
+        if (moved.isNotEmpty()) {
+            val i = out.indexOfFirst { it.first == "Animasyon" }
+            if (i >= 0) out[i] = "Animasyon" to (out[i].second + moved).distinctBy { it.url }
+            else out += "Animasyon" to moved.distinctBy { it.url }
+        }
+        return out.filter { it.second.isNotEmpty() }
     }
 
     fun searchResults(): List<Channel> {
