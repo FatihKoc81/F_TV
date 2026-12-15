@@ -667,9 +667,10 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
             }
         }
         // Klasik diziler (1940'lar … 2020'ler, "Klasik Diziler") kaldırıldı (sahip 2026-12-15); IPTV dizileri kendi kategorileriyle
-        if (kind == Tab.SERIES && vm.allSeries.size >= 10) item {
-            ExpandRow("Diziler: en çok izlenen 10", vm.allSeries.take(10), wide, pad, numbered = true,
-                onAll = { vm.openAll("Tüm diziler", vm.allSeries, inTab = Tab.SERIES) }, onOpen = open)
+        // Sahip 2026-12-15: en çok izlenen 100 dizi, altında Türk TV dizileri, Netflix, Amazon Prime, HBO Max
+        if (kind == Tab.SERIES) vm.seriesSections.forEachIndexed { si, (title, list) ->
+            item(key = "ss_$title") { ExpandRow(title, list.take(if (si == 0) 100 else 40), wide, pad, numbered = si == 0,
+                onAll = { vm.openAll(title, list, inTab = Tab.SERIES) }, onOpen = open) }
         }
         if (kind == Tab.SERIES) {
             vm.allSeries.groupBy { it.group }.entries.filterNot { (g, _) -> g.isBlank() || CLASSIC_GROUP.matches(g) }.sortedBy { it.key }.forEach { (g, list) ->

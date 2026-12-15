@@ -637,6 +637,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             steamyFilms = steamyBase + adultVod; topFilms = b.top; homeFilms = b.home; homeGenres = genres; freeSeries = b.freeSeries
         }
         iptvCategories = b.iptvCats
+        seriesSections = withContext(lowPrio) { buildSeriesSections(b.allSeries, stream) }
     }
 
     /** İki listeyi sırayla karıştırır (a1, b1, a2, b2…), kalanlar sona. */
@@ -658,6 +659,39 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** En yüksek puanlı 1000 film (TMDB puanı, oy sayısıyla ağırlıklı: az oylu 10/10'lar öne geçmez). */
     var topFilms by mutableStateOf<List<Channel>>(emptyList()); private set
     var allSeries by mutableStateOf<List<Channel>>(emptyList()); private set
+    /** Diziler sayfası (sahip 2026-12-15): en çok izlenen 100, Türk TV dizileri, Netflix, Amazon Prime, HBO Max. */
+    var seriesSections by mutableStateOf<List<Pair<String, List<Channel>>>>(emptyList()); private set
+
+    private val RX_TV_GROUP = Regex("yerli|türk|turk|tv dizi|kanal ?d|star ?tv|show ?tv|\\batv\\b|trt|now ?tv|fox|tv ?8|ulusal")
+    /** IPTV dizileri platformlara ayrılır: önce sağlayıcının kategori adı, sonra platform kataloğunda aynı adlı dizi. */
+    private fun buildSeriesSections(series: List<Channel>, stream: List<Channel>): List<Pair<String, List<Channel>>> {
+        val tr = java.util.Locale("tr")
+        val onPlatform = HashMap<String, MutableSet<String>>()
+        for (c in stream) {
+            if (c.kind != "show") continue
+            val key = com.iptvplayer.app.data.StreamSource.platformOf(c.url)?.key ?: continue
+            for (n in setOfNotNull(normTitle(c.name), c.originalName?.let(::normTitle))) if (n.isNotEmpty()) onPlatform.getOrPut(n) { HashSet() } += key
+        }
+        val tv = ArrayList<Channel>(); val nf = ArrayList<Channel>(); val pr = ArrayList<Channel>(); val hb = ArrayList<Channel>()
+        for (c in series) {
+            val g = c.group.lowercase(tr)
+            val keys = HashSet<String>()
+            if ("netflix" in g) keys += "netflix"
+            if ("amazon" in g || "prime" in g) keys += "prime"
+            if ("hbo" in g || "blutv" in g || "blu tv" in g || Regex("\\bmax\\b").containsMatchIn(g)) keys += "hbomax"
+            if (keys.isEmpty()) {
+                normTitle(c.name).let { n -> onPlatform[n]?.let(keys::addAll) }
+                c.originalName?.let { o -> onPlatform[normTitle(o)]?.let(keys::addAll) }
+            }
+            if ("netflix" in keys) nf += c
+            if ("prime" in keys) pr += c
+            if ("hbomax" in keys) hb += c
+            val digital = keys.any { it in setOf("netflix", "prime", "hbomax", "disney", "appletv", "exxen", "gain", "tod", "tabii") }
+            if (!digital && (RX_TV_GROUP.containsMatchIn(g) || c.language == "tr")) tv += c
+        }
+        return listOf("En çok izlenen 100 dizi" to series.take(100), "Televizyon dizileri" to tv, "Netflix dizileri" to nf,
+            "Amazon Prime dizileri" to pr, "HBO Max dizileri" to hb).filter { it.second.isNotEmpty() }
+    }
     var myList by mutableStateOf(store.myList().filterNot { com.iptvplayer.app.data.FreeSource.isFree(it.url) || hiddenStream(it) }); private set
     var details by mutableStateOf<Channel?>(null)
     var episodes by mutableStateOf<List<Channel>?>(null); private set
