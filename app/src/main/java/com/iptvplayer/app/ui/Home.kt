@@ -325,7 +325,7 @@ private fun TopNav(vm: MainViewModel, wide: Boolean, onSettings: () -> Unit, onH
         Modifier.fillMaxWidth()
             .then(if (wide) Modifier else Modifier.background(Background))
             .onFocusChanged { TvFocus.navFocused = it.hasFocus }.then(navDown)
-            .padding(start = if (wide) 40.dp else 8.dp, end = if (wide) 40.dp else 8.dp, top = if (wide) 18.dp else 8.dp, bottom = if (wide) 4.dp else 8.dp),
+            .padding(start = if (wide) 40.dp else 8.dp, end = if (wide) 40.dp else 8.dp, top = if (wide) 10.dp else 8.dp, bottom = if (wide) 4.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         LogoMenu(vm, wide, onSettings, onHelp)
@@ -700,7 +700,7 @@ private fun HeroCard(c: Channel, wide: Boolean, height: Dp, pad: Dp, focus: Focu
     val shape = RoundedCornerShape(if (wide) 24.dp else 18.dp)
     // 2026-12-15 (sahibin F TV tasarımı): üst bar çerçevenin içinde, çerçeve baştan sona kırmızı neon ışıltılı
     val neon = SolidColor(Color(0xFFFF2A35))
-    Box((if (wide) Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp) else Modifier.padding(horizontal = pad))
+    Box((if (wide) Modifier.padding(start = 12.dp, end = 12.dp, top = 0.dp) else Modifier.padding(horizontal = pad))
         .fillMaxWidth().height(if (wide) height + 34.dp else height)
         .shadow(24.dp, shape, ambientColor = Accent1, spotColor = Accent1)
         .clip(shape).border(if (wide) 2.5.dp else 2.dp, neon, shape)) {
@@ -731,7 +731,7 @@ private fun HeroCard(c: Channel, wide: Boolean, height: Dp, pad: Dp, focus: Focu
             }
             Spacer(Modifier.height(4.dp))
             Text(displayTitle(c).uppercase(java.util.Locale.forLanguageTag("tr")),
-                style = (if (wide) MaterialTheme.typography.displayMedium else MaterialTheme.typography.headlineMedium).copy(
+                style = (if (wide) (if (displayTitle(c).length > 11) MaterialTheme.typography.displaySmall else MaterialTheme.typography.displayMedium) else MaterialTheme.typography.headlineMedium).copy(
                     fontWeight = FontWeight.Black, fontFamily = androidx.compose.ui.text.font.FontFamily.Serif, letterSpacing = 1.sp,
                     shadow = androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha = 0.8f), androidx.compose.ui.geometry.Offset(0f, 4f), 12f)),
                 color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -759,7 +759,7 @@ private fun HeroCard(c: Channel, wide: Boolean, height: Dp, pad: Dp, focus: Focu
             if (wide) cleanDescription(c.description)?.let { d ->
                 Spacer(Modifier.height(12.dp))
                 Text(d.replace('\n', ' '), color = Color.White.copy(alpha = 0.92f), style = MaterialTheme.typography.bodyLarge,
-                    maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    maxLines = if (displayTitle(c).length > 11) 2 else 3, overflow = TextOverflow.Ellipsis)
             }
             Spacer(Modifier.height(if (wide) 20.dp else 10.dp))
             Row(Modifier.focusProperties { this.down = down }.onFocusChanged { onFocused(it.hasFocus) }
