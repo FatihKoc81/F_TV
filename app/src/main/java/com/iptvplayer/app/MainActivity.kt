@@ -99,8 +99,9 @@ class MainActivity : ComponentActivity() {
             crashPrefs.edit().remove("boot").commit()
             showCrash("Son açılış ilk ekrana ulaşamadı (donma ya da sistem kapattı).\n$stuck", crashPrefs); return
         }
-        // İBRAHİM (sahip 2026-12-15): giriş 4 haneli şifreyle (F TV'de AppLock hemen geçer)
-        AppLock.show(this) { launchApp(crashPrefs) }
+        // İBRAHİM (sahip 2026-12-15): her girişte 4 haneli şifre (F TV'de AppLock yok)
+        AppLock.install(application)
+        launchApp(crashPrefs)
     }
 
     private fun launchApp(crashPrefs: android.content.SharedPreferences) {
