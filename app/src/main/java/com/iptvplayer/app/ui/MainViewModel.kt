@@ -613,7 +613,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (homeSnapshotShown) return
         val inApp = builtInCatalog; val redirect = redirectCatalog
         val stream = streamAll.filterNot(::blocked); val yt = youtubeFilms.filterNot(::blocked); val iF = iptvFilms.filterNot(::blocked); val iS = iptvSeries.filterNot(::blocked);
-        hiddenTitles = (iptvSeries + iptvFilms + streamAll + youtubeFilms).filter(::blocked) val arch = archiveSeries
+        hiddenTitles = (iptvSeries + iptvFilms + streamAll + youtubeFilms).filter(::blocked); val arch = archiveSeries
         val b = withContext(lowPrio) {
             // Aynı film birden çok platformda olabilir: bir kez gösterilir (sahip 2026-12-04)
             val shown = if (redirect) stream.distinctBy(::titleKey) else emptyList()
