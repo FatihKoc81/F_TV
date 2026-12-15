@@ -307,6 +307,8 @@ val LocalFirstItemFocus = androidx.compose.runtime.staticCompositionLocalOf<Pair
 private val ROW_CARD_TV = 124.dp
 /** TV: bir sırada görünen kart sayısı ve kartlar arası boşluk. */
 private const val ROW_VISIBLE = 10
+/** TV ana sayfa ilk sırası: ekranda en çok 13 film (sahip 2026-12-15). */
+private const val ROW_VISIBLE_HOME = 13
 private val ROW_GAP_TV = 14.dp
 
 /** Bir sıraya odak gelince o sırayı üst barın hemen altına kaydırır (y: sıranın ekrandaki üst kenarı, piksel). */
@@ -602,9 +604,10 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
             }) {
             // TV (sahibin tasarımı 2026-12-12): başlıksız, kartlar doğrudan tanıtım kartının altında; 2026-12-14: sıra 2dp yukarı, büyük film üste ve alta 5dp eşit
             ExpandRow("En yüksek puanlı 1000 film", vm.topFilms, wide, pad, numbered = !(wide && kind == Tab.HOME), firstFocus = rowFocus, firstReady = rowReady,
-                showHeader = !(wide && kind == Tab.HOME), topGap = 0.dp,
-                // büyük kart (üst boşluk 8dp + 2.06:1) ve sıra arası 8dp, sıranın kendi dikey payı 12dp, altta 4dp
-                rowHeight = if (wide && kind == Tab.HOME) (screenH - 8.dp - (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp - 24.dp) / HERO_RATIO_TV - 8.dp - 12.dp - 4.dp).coerceAtLeast(48.dp) else null,
+                // Sahip 2026-12-15: üstte 1.5 cm, altta yarım cm boşluk vardı; afişler büyür, ekranda en çok 13 film.
+                // Büyük karta dokunulmaz: sıra-kart arası 2dp (8dp aralık - 6dp), sıranın dikey payı 3+3dp, altta 2dp
+                showHeader = !(wide && kind == Tab.HOME), topGap = if (wide && kind == Tab.HOME) (-6).dp else 0.dp,
+                rowHeight = if (wide && kind == Tab.HOME) (screenH - 8.dp - (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp - 24.dp) / HERO_RATIO_TV - 2.dp - 6.dp - 2.dp).coerceAtLeast(48.dp) else null,
                 onAll = { vm.openAll("En yüksek puanlı filmler", vm.topFilms) }, onOpen = open) }
         }
         // Güncelleme kartı ilk sıranın altında: büyük film ve ilk sıra ekrana sığsın
@@ -661,16 +664,13 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
                 }
             }
         }
-        if (kind == Tab.SERIES && vm.allSeries.size >= 10) item {
-            ExpandRow("Klasik diziler: en çok izlenen 10", vm.allSeries.take(10), wide, pad, numbered = true,
-                onAll = { vm.openAll("Tüm diziler", vm.allSeries, inTab = Tab.SERIES) }, onOpen = open)
+        // Klasik diziler (1940'lar … 2020'ler, "Klasik Diziler") kaldırıldı (sahip 2026-12-15); IPTV dizileri kendi kategorileriyle
+        // Sahip 2026-12-15: en çok izlenen 100 dizi, altında Türk TV dizileri, Netflix, Amazon Prime, HBO Max
+        if (kind == Tab.SERIES) vm.seriesSections.forEachIndexed { si, (title, list) ->
+            item(key = "ss_$title") { ExpandRow(title, list.take(if (si == 0) 100 else 40), wide, pad, numbered = si == 0,
+                onAll = { vm.openAll(title, list, inTab = Tab.SERIES) }, onOpen = open) }
         }
-        if (kind == Tab.SERIES) {
-            vm.allSeries.groupBy { it.group }.entries.sortedBy { it.key }.forEach { (decade, list) ->
-                item(key = "s_$decade") { ExpandRow("Klasik · $decade dizileri", list.take(25), wide, pad,
-                    onAll = { vm.openAll("Diziler", vm.allSeries, group = decade, inTab = Tab.SERIES) }, onOpen = open) }
-            }
-        }
+        // Sağlayıcının kategori sıraları kaldırıldı: geri kalan diziler "Karışık diziler" sırasında (sahip 2026-12-15)
         if (kind == Tab.HOME && vm.homeMovieChannels.isNotEmpty()) item {
             LiveRow("7/24 film kanalları", vm.homeMovieChannels, wide, pad) { i -> playLive(vm.homeMovieChannels, i) }
         }
@@ -877,7 +877,8 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
     val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
     val gap = if (wide) ROW_GAP_TV else 8.dp
     // rowHeight: TV ana sayfanın ilk sırası 2.06:1 büyük kartın altına sığacak kadar küçük afişler (sahip 2026-12-15)
-    val tvPoster = rowHeight?.takeIf { wide }?.let { it * 0.8f } ?: ((screenW - pad * 2 - gap * (ROW_VISIBLE - 1)) / ROW_VISIBLE)
+    val tvPoster = if (wide && rowHeight != null) (screenW - pad * 2 - gap * (ROW_VISIBLE_HOME - 1)) / ROW_VISIBLE_HOME
+        else (screenW - pad * 2 - gap * (ROW_VISIBLE - 1)) / ROW_VISIBLE
     val h = if (wide) rowHeight ?: (tvPoster / 0.8f) else 160.dp
     val density = androidx.compose.ui.platform.LocalDensity.current
     val rowState = androidx.compose.foundation.lazy.rememberLazyListState()
@@ -931,7 +932,7 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
         androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides rowSpec) {
         LazyRow(state = rowState, modifier = (if (wide) Modifier.padding(horizontal = pad - 6.dp) else Modifier)
                 .focusProperties { if (wide) enter = { if (rowState.firstVisibleItemIndex == 0) firstReq else FocusRequester.Default } },
-            contentPadding = PaddingValues(horizontal = if (wide) 6.dp else pad, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(gap),
+            contentPadding = PaddingValues(horizontal = if (wide) 6.dp else pad, vertical = if (wide && rowHeight != null) 3.dp else 6.dp), horizontalArrangement = Arrangement.spacedBy(gap),
             verticalAlignment = Alignment.Bottom) {
             itemsIndexed(shown) { i, c ->
                 if (i == 0 && firstReady != null) androidx.compose.runtime.DisposableEffect(Unit) { firstReady.value = true; onDispose { firstReady.value = false } }
