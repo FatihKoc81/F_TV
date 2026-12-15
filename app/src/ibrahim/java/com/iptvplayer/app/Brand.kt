@@ -20,7 +20,10 @@ object Brand {
             "İdealist bir müzisyen olan Nisan, Eşref’in işlettiği otelde gerçekleşen bir düğünde sahne almasıyla kendini büyük bir tehlikenin içinde bulur.",
     )
 
-    private fun key(n: String) = n.lowercase(java.util.Locale("tr")).filter { it.isLetterOrDigit() }
+    // Türkçe harfler sadeleşir: "Esref Ruya" / "EŞREF RÜYA" de eşleşir
+    private fun key(n: String) = n.lowercase(java.util.Locale("tr"))
+        .map { when (it) { 'ş' -> 's'; 'ü' -> 'u'; 'ğ' -> 'g'; 'ı' -> 'i'; 'ö' -> 'o'; 'ç' -> 'c'; 'â' -> 'a'; 'î' -> 'i'; else -> it } }
+        .filter { it.isLetterOrDigit() }.joinToString("")
 
     /** Uygulama içinde açılan Eşref Rüya (IPTV dizisi, arşiv, YouTube) önce; yoksa platform kaydı (yönlendirme açıksa açılır). */
     fun pick(all: List<Channel>): Channel {
@@ -30,13 +33,23 @@ object Brand {
             ?: same.firstOrNull { it.url.startsWith("primevideo://") } ?: same.firstOrNull() ?: fallback
     }
 
-    /** Aksiyon sırasında yalnız ilk film Eşref Rüya ile yer değiştirir. */
+    /**
+     * KİLİT (sahip 2026-12-15: "nereye yazarsan yaz bir kilit koy; her ne olursa olsun açılan versiyonu hep Aksiyon'da ilk sırada"):
+     * adında "aksiyon" geçen her sırada ilk kart Eşref Rüya'dır (uygulamada açılan IPTV kaydı öncelikli). Zaten ilkse dokunulmaz.
+     */
     fun pinRows(rows: List<Pair<String, List<Channel>>>, all: List<Channel>): List<Pair<String, List<Channel>>> {
-        val i = rows.indexOfFirst { it.first == PIN_GENRE }
-        if (i < 0) return rows
-        val show = pick(all)
-        val rest = rows[i].second.filterNot { key(it.name).contains(key(PIN_TITLE)) }
-        val list = listOf(show) + rest.drop(1)
-        return rows.toMutableList().also { it[i] = PIN_GENRE to list }
+        if (rows.none { isPinRow(it.first) }) return rows
+        val show = pick(all + rows.flatMap { it.second })
+        val pinKey = key(PIN_TITLE)
+        return rows.map { (g, l) ->
+            if (!isPinRow(g)) g to l
+            else if (l.firstOrNull()?.url == show.url) g to l
+            else {
+                val rest = l.filterNot { key(it.name).contains(pinKey) }
+                g to (listOf(show) + rest.drop(1))
+            }
+        }
     }
+
+    fun isPinRow(g: String) = key(g).contains(key(PIN_GENRE))
 }

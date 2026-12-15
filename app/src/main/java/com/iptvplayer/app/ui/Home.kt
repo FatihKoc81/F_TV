@@ -622,7 +622,9 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
         if (kind != Tab.SERIES) {
             // Film türleri: Aksiyon, Dram, Komedi, Aile, Animasyon, Gerilim, Bilim Kurgu, Tarih, Belgesel, Savaş, sonra diğerleri
             // Sevişme ağırlıklı filmler diğer sıralarda yok; hepsi üstten 20. kategoride bir arada (sahip 2026-12-12)
-            val genreRowsShown = vm.homeGenres.filter { it.second.size >= 4 }
+            // İBRAHİM kilidi (sahip 2026-12-15): ekrana çizilen sıralarda da Aksiyon'un ilk kartı Eşref Rüya
+            val genreRowsShown = remember(vm.homeGenres, vm.allSeries, vm.allFilms) {
+                com.iptvplayer.app.Brand.pinRows(vm.homeGenres, vm.allSeries + vm.allFilms + vm.streamAll) }.filter { it.second.size >= 4 }
             val before = (if (vm.topFilms.size >= 10) 1 else 0) + (if (kind == Tab.HOME && recentFilms.isNotEmpty()) 1 else 0)
             val steamyAt = if (vm.steamyFilms.size >= 4) (STEAMY_ROW - 1 - before).coerceIn(0, genreRowsShown.size) else -1
             genreRowsShown.forEachIndexed { gi, (genre, list) ->
@@ -666,7 +668,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
         }
         // Klasik diziler (1940'lar … 2020'ler, "Klasik Diziler") kaldırıldı (sahip 2026-12-15); IPTV dizileri kendi kategorileriyle
         // Sahip 2026-12-15: en çok izlenen 100 dizi, altında Türk TV dizileri, Netflix, Amazon Prime, HBO Max
-        if (kind == Tab.SERIES) vm.seriesSections.forEachIndexed { si, (title, list) ->
+        if (kind == Tab.SERIES) com.iptvplayer.app.Brand.pinRows(vm.seriesSections, vm.allSeries + vm.streamAll).forEachIndexed { si, (title, list) ->
             item(key = "ss_$title") { ExpandRow(title, list.take(if (si == 0) 100 else 40), wide, pad, numbered = si == 0,
                 onAll = { vm.openAll(title, list, inTab = Tab.SERIES) }, onOpen = open) }
         }
