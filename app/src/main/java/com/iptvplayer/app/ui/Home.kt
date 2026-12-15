@@ -331,7 +331,7 @@ private fun TopNav(vm: MainViewModel, wide: Boolean, onSettings: () -> Unit, onH
         LogoMenu(vm, wide, onSettings, onHelp)
         if (wide) Spacer(Modifier.width(20.dp)) else divider()
         // Sahibin tasarımı (2026-12-15): "Ara" yazılı arama + mikrofon tek koyu kapsülde
-        Row(Modifier.clip(pill).border(1.dp, Color.White.copy(alpha = if (wide) 0.18f else 0.45f), pill).background(Color(0xFF141414).copy(alpha = 0.85f)),
+        Row(Modifier.clip(pill).border(1.dp, Color.White.copy(alpha = if (wide) 0.4f else 0.45f), pill).then(if (wide) Modifier else Modifier.background(Color(0xFF141414).copy(alpha = 0.85f))),
             verticalAlignment = Alignment.CenterVertically) {
             Row(navDown.tvCard(outline = false, shape = pill) { vm.searchOpen = true }.padding(horizontal = if (wide) 16.dp else 9.dp, vertical = if (wide) 6.dp else 7.dp),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -352,7 +352,7 @@ private fun TopNav(vm: MainViewModel, wide: Boolean, onSettings: () -> Unit, onH
                 (if (wide && sel) Modifier.shadow(14.dp, pill, ambientColor = Accent1, spotColor = Accent1) else Modifier)
                     .then(navDown.tvCard(outline = false, shape = pill) { vm.selectTab(t) })
                     // TV: her sekme ayrı koyu kapsül, seçili olan parlak kırmızı (sahibin tasarımı 2026-12-15)
-                    .then(if (wide && !sel) Modifier.border(1.dp, Color.White.copy(alpha = 0.14f), pill).background(Color(0xFF141414).copy(alpha = 0.85f)) else Modifier)
+                    .then(if (wide && !sel) Modifier.border(1.dp, Color.White.copy(alpha = 0.4f), pill) else Modifier) // içi şeffaf, yalnız çizgi (sahip 2026-12-15)
                     .background(if (sel) Brush.verticalGradient(listOf(Color(0xFFFF2A35), Accent1)) else Brush.linearGradient(listOf(Color.Transparent, Color.Transparent)))
                     .padding(horizontal = if (wide) 18.dp else 10.dp, vertical = if (wide) 7.dp else 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1427,22 +1427,31 @@ private fun ApexUpdateCard(vm: MainViewModel) {
                 Box(Modifier.fillMaxWidth(p.coerceIn(0f, 1f)).fillMaxHeight().clip(CircleShape)
                     .background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color(0xFF2F7BE5), Color(0xFF4EA0FF)))))
             }
+            // Kart açılınca seçici doğrudan İNDİR VE KUR'da (sahip 2026-12-15: önce aşağı basmak gerekiyordu)
+            val first = remember { FocusRequester() }
             @Composable
-            fun button(label: String, stroke: Color, text: Color, top: Int, onClick: () -> Unit) = Box(
-                Modifier.padding(top = top.dp).fillMaxWidth().height(54.dp).clip(RoundedCornerShape(18.dp))
-                    .border(2.dp, stroke, RoundedCornerShape(18.dp)).clickable(onClick = onClick),
-                contentAlignment = Alignment.Center,
-            ) { Text(label, color = text, fontSize = 16.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp) }
+            fun button(label: String, stroke: Color, text: Color, top: Int, focus: FocusRequester? = null, onClick: () -> Unit) {
+                var f by remember { mutableStateOf(false) }
+                Box(
+                    Modifier.padding(top = top.dp).fillMaxWidth().height(54.dp).clip(RoundedCornerShape(18.dp))
+                        .background(if (f) stroke.copy(alpha = 0.35f) else Color.Transparent)
+                        .border(if (f) 3.dp else 2.dp, if (f) Color.White else stroke, RoundedCornerShape(18.dp))
+                        .then(if (focus != null) Modifier.focusRequester(focus) else Modifier)
+                        .onFocusChanged { f = it.isFocused }.clickable(onClick = onClick),
+                    contentAlignment = Alignment.Center,
+                ) { Text(label, color = if (f) Color.White else text, fontSize = 16.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp) }
+            }
+            LaunchedEffect(u != null, vm.updateChecking) { delay(150); runCatching { first.requestFocus() } }
             if (u != null && !vm.updateChecking) {
                 val label = when {
                     p == null -> "İNDİR VE KUR"
                     p >= 1f -> "KUR"
                     else -> "İNDİRİLİYOR %${(p * 100).toInt()}"
                 }
-                button(label, Color(0xFF2F7BE5), Color(0xFF4EA0FF), 22) { if (p == null || p >= 1f) vm.downloadAndInstall() }
-                button("ŞİMDİ DEĞİL", Color(0xFF4D5A70), Color(0xFFC9D3E6), 12, close)
+                button(label, Color(0xFF2F7BE5), Color(0xFF4EA0FF), 22, first) { if (p == null || p >= 1f) vm.downloadAndInstall() }
+                button("ŞİMDİ DEĞİL", Color(0xFF4D5A70), Color(0xFFC9D3E6), 12, onClick = close)
             } else if (!vm.updateChecking) {
-                button("TAMAM", Color(0xFF2F7BE5), Color(0xFF4EA0FF), 22, close)
+                button("TAMAM", Color(0xFF2F7BE5), Color(0xFF4EA0FF), 22, first, close)
             }
         }
     }
