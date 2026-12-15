@@ -69,6 +69,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.unit.isSpecified
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -732,11 +733,27 @@ private fun HeroCard(c: Channel, wide: Boolean, height: Dp, pad: Dp, focus: Focu
         Column(Modifier.align(Alignment.BottomStart).then(if (wide) Modifier.fillMaxWidth(0.5f) else Modifier.fillMaxWidth())
             .padding(start = if (wide) 48.dp else 16.dp, end = 16.dp, bottom = if (wide) 40.dp else 16.dp)) {
             // "F FİLM · TÜR" etiketi kaldırıldı (sahip 2026-12-15: logonun yanındaki yazılara gerek yok)
-            Text(displayTitle(c).uppercase(java.util.Locale.forLanguageTag("tr")),
-                style = (if (wide) MaterialTheme.typography.displayMedium else MaterialTheme.typography.headlineMedium).copy(
-                    fontWeight = FontWeight.Black, fontFamily = androidx.compose.ui.text.font.FontFamily.Serif, letterSpacing = 1.sp,
-                    shadow = androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha = 0.8f), androidx.compose.ui.geometry.Offset(0f, 4f), 12f)),
-                color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            // Sahip 2026-12-15 ("adın bir harfi alt satıra geçmiş"): kelime bölünmez; sığmazsa yazı küçülür (en çok 2 satır)
+            val title = displayTitle(c).uppercase(java.util.Locale.forLanguageTag("tr"))
+            val baseStyle = (if (wide) MaterialTheme.typography.displayMedium else MaterialTheme.typography.headlineMedium).copy(
+                fontWeight = FontWeight.Black, fontFamily = androidx.compose.ui.text.font.FontFamily.Serif, letterSpacing = 1.sp,
+                shadow = androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha = 0.8f), androidx.compose.ui.geometry.Offset(0f, 4f), 12f))
+            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+                val maxW = constraints.maxWidth
+                val style = remember(title, maxW, baseStyle) {
+                    var st = baseStyle
+                    val words = title.split(' ').filter { it.isNotBlank() }
+                    for (k in 0 until 14) {
+                        val wordOk = words.all { w -> measurer.measure(w, st, maxLines = 1, softWrap = false).size.width <= maxW }
+                        val lines = measurer.measure(title, st, constraints = androidx.compose.ui.unit.Constraints(maxWidth = maxW)).lineCount
+                        if (wordOk && lines <= 2) break
+                        st = st.copy(fontSize = st.fontSize * 0.9f, lineHeight = if (st.lineHeight.isSpecified) st.lineHeight * 0.9f else st.lineHeight)
+                    }
+                    st
+                }
+                Text(title, style = style, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
             Spacer(Modifier.height(if (wide) 10.dp else 6.dp))
             val dur = c.runtime?.let { m -> if (m >= 60) "${m / 60} sa ${m % 60} dk" else "$m dk" }
             // Bilgi satırı: sarı puan rozeti, yıl • süre, yaş sınırı kapsülü
