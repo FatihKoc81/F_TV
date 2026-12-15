@@ -1125,10 +1125,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 const val MIN_YEAR = 1980
 
 /** Yılı (yoksa "1960'lar" gibi on yıl grubunu) 1980 ve sonrası mı; yılı bilinmeyenler kalır. */
-/** Filmlerde en eski yapım yılı (sahip 2026-12-15: "1995'ten önceki filmleri gösterme"); diziler MIN_YEAR ile kalır. */
-const val MIN_FILM_YEAR = 1995
+/** Filmlerde en eski yapım yılı (sahip 2026-12-15: önce 1995, sonra "1980 olsun yine sınır"). */
+const val MIN_FILM_YEAR = 1980
+/** Büyük ekrandaki ön gösterimde (tanıtım kartı) en eski film yılı (sahip 2026-12-15). */
+const val HERO_MIN_YEAR = 2000
 
-/** Film 1995 ve sonrası mı (dizi her zaman geçer; yılı bilinmeyen film kalır). */
+/** Film 1980 ve sonrası mı (dizi her zaman geçer; yılı bilinmeyen film kalır). */
 fun filmRecentEnough(c: Channel): Boolean {
     if (c.isSeries || c.kind == "show") return true
     val y = c.year ?: RX_GROUP_YEAR.find(c.group)?.groupValues?.get(1)?.toIntOrNull() ?: return true
