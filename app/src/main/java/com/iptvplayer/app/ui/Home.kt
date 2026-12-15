@@ -601,7 +601,9 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
             }) {
             // TV (sahibin tasarımı 2026-12-12): başlıksız, kartlar doğrudan tanıtım kartının altında; 2026-12-14: sıra 2dp yukarı, büyük film üste ve alta 5dp eşit
             ExpandRow("En yüksek puanlı 1000 film", vm.topFilms, wide, pad, numbered = !(wide && kind == Tab.HOME), firstFocus = rowFocus, firstReady = rowReady,
-                showHeader = !(wide && kind == Tab.HOME), topGap = if (wide && kind == Tab.HOME) 6.dp else 0.dp,
+                showHeader = !(wide && kind == Tab.HOME), topGap = 0.dp,
+                // büyük kart (üst boşluk 8dp + 2.06:1) ve sıra arası 8dp, sıranın kendi dikey payı 12dp, altta 4dp
+                rowHeight = if (wide && kind == Tab.HOME) (screenH - 8.dp - (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp - 24.dp) / HERO_RATIO_TV - 8.dp - 12.dp - 4.dp).coerceAtLeast(48.dp) else null,
                 onAll = { vm.openAll("En yüksek puanlı filmler", vm.topFilms) }, onOpen = open) }
         }
         // Güncelleme kartı ilk sıranın altında: büyük film ve ilk sıra ekrana sığsın
@@ -698,6 +700,9 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
 private var screenH = 0.dp
 
 /** Büyük, yuvarlak köşeli tanıtım kartı. */
+/** TV büyük film kartı oranı (sahip 2026-12-15: "2.06:1 gibi"). */
+private const val HERO_RATIO_TV = 2.06f
+
 @Composable
 private fun HeroCard(c: Channel, wide: Boolean, height: Dp, pad: Dp, focus: FocusRequester, onFocused: (Boolean) -> Unit, down: FocusRequester, onReady: (Boolean) -> Unit,
                      dots: Pair<Int, Int>, inList: Boolean = false, onList: () -> Unit = {}, onPlay: () -> Unit, onInfo: () -> Unit) {
@@ -709,7 +714,7 @@ private fun HeroCard(c: Channel, wide: Boolean, height: Dp, pad: Dp, focus: Focu
     // 2026-12-15 (sahibin F TV tasarımı): üst bar çerçevenin içinde, çerçeve baştan sona kırmızı neon ışıltılı
     val neon = SolidColor(Color(0xFFFF2A35))
     Box((if (wide) Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp) else Modifier.padding(horizontal = pad))
-        .fillMaxWidth().height(if (wide) height + 41.dp else height) // 2026-12-15: alt çizgi ve altındaki sıra ~1 cm aşağı
+        .fillMaxWidth().then(if (wide) Modifier.aspectRatio(HERO_RATIO_TV) else Modifier.height(height)) // 2026-12-15 (sahip): TV'de kart 2.06:1
         .shadow(24.dp, shape, ambientColor = Accent1, spotColor = Accent1)
         .clip(shape).border(if (wide) 2.5.dp else 2.dp, neon, shape)) {
         androidx.compose.animation.Crossfade(targetState = if (wide) c.backdrop ?: c.logo else c.logo ?: c.backdrop, label = "hero") { img ->
@@ -849,13 +854,14 @@ private fun SteamyRow(vm: MainViewModel, wide: Boolean, pad: Dp, open: (Channel)
 @Composable
 private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp, numbered: Boolean = false,
                       firstFocus: FocusRequester? = null, firstReady: androidx.compose.runtime.MutableState<Boolean>? = null,
-                      onAll: (() -> Unit)? = null, showHeader: Boolean = true, topGap: Dp = 0.dp, onOpen: (Channel) -> Unit) {
+                      onAll: (() -> Unit)? = null, showHeader: Boolean = true, topGap: Dp = 0.dp, rowHeight: Dp? = null, onOpen: (Channel) -> Unit) {
     var focused by remember(list) { mutableIntStateOf(-1) }
     // TV: ekranda tam 8 kart; sağda ve solda eşit boşluk, kartlar arası eşit aralık (sahip isteği 2026-11-30)
     val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
     val gap = if (wide) ROW_GAP_TV else 8.dp
-    val tvPoster = (screenW - pad * 2 - gap * (ROW_VISIBLE - 1)) / ROW_VISIBLE
-    val h = if (wide) tvPoster / 0.8f else 160.dp
+    // rowHeight: TV ana sayfanın ilk sırası 2.06:1 büyük kartın altına sığacak kadar küçük afişler (sahip 2026-12-15)
+    val tvPoster = rowHeight?.takeIf { wide }?.let { it * 0.8f } ?: ((screenW - pad * 2 - gap * (ROW_VISIBLE - 1)) / ROW_VISIBLE)
+    val h = if (wide) rowHeight ?: (tvPoster / 0.8f) else 160.dp
     val density = androidx.compose.ui.platform.LocalDensity.current
     val rowState = androidx.compose.foundation.lazy.rememberLazyListState()
     val rowScope = androidx.compose.runtime.rememberCoroutineScope()
