@@ -23,6 +23,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Chat
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.AspectRatio
+import androidx.compose.material.icons.outlined.Forward10
+import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.LockOpen
+import androidx.compose.material.icons.outlined.Replay10
+import androidx.compose.material.icons.outlined.SkipNext
+import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.ThumbDown
+import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -169,90 +181,101 @@ fun PlayerControls(st: ControlsState, act: ControlsActions) {
         if (st.buffering) CircularProgressIndicator(Modifier.align(Alignment.Center).size(56.dp), color = Color.White, strokeWidth = 4.dp)
 
         AnimatedVisibility(st.visible && !st.locked, enter = fadeIn(), exit = fadeOut()) {
-            // Netflix oynatıcısı gibi (sahip 2026-12-13): üstte geri + ad, puan düğmeleri, kilit; solda parlaklık;
-            // ortada 10 sn geri / oynat / 10 sn ileri; altta kırmızı çubuk ve kalan süre; en altta Hız, Seslendirme ve Alt Yazı, Sonraki
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f))) {
-                val hp = if (tv) 48.dp else 22.dp
-                Row(Modifier.fillMaxWidth().padding(horizontal = hp, vertical = if (tv) 28.dp else 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.tvCard(outline = false, shape = CircleShape) { act.back() }.padding(6.dp)) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Geri", tint = Color.White, modifier = Modifier.size(30.dp))
+            // Sahibin örneği (2026-12-15, Netflix oynatıcısı birebir): yerleşim ekran yüksekliğine oranlı (örnek 2000×900 px);
+            // üstte geri + ad, ortada üç puan düğmesi, sağda kilit; solda parlaklık simgesi %30, çubuk %38-66;
+            // ortada 10 sn geri (%28) / duraklat / 10 sn ileri (%72); ilerleme çubuğu %79, en altta seçenekler %90
+            BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f))) {
+                val u = maxHeight / 900f
+                val w = maxWidth
+                val H = maxHeight
+                val density = androidx.compose.ui.platform.LocalDensity.current
+                fun px(v: Float) = u * v
+                fun fs(v: Float) = with(density) { (u * v).toSp() }
+                // Üst satır
+                Box(Modifier.fillMaxWidth().height(px(170f))) {
+                    Box(Modifier.align(Alignment.CenterStart).offset(x = px(30f)).tvCard(outline = false, shape = CircleShape) { act.back() }.padding(px(14f))) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Geri", tint = Color.White, modifier = Modifier.size(px(52f)))
                     }
-                    Spacer(Modifier.width(18.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(st.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = if (tv) 26.sp else 19.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (st.subtitle.isNotBlank() && tv) Text(st.subtitle, color = Color.White.copy(alpha = 0.7f), fontSize = 14.sp, maxLines = 1)
-                    }
-                    if (!st.live) Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        listOf(Icons.Rounded.ThumbDown to "Bana göre değil", Icons.Rounded.ThumbUp to "Beğendim", Icons.Rounded.Recommend to "Çok beğendim")
-                            .forEachIndexed { i, (ic, d) ->
-                                val on = st.rating == i + 1
-                                Box(Modifier.size(if (tv) 56.dp else 48.dp).tvCard(outline = false, shape = CircleShape) { act.rate(if (on) 0 else i + 1); st.touch() }
-                                    .background(if (on) Color.White else Color.White.copy(alpha = 0.2f)), contentAlignment = Alignment.Center) {
-                                    Icon(ic, d, tint = if (on) Color.Black else Color.White, modifier = Modifier.size(24.dp))
+                    Text(st.title, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = fs(40f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.align(Alignment.CenterStart).offset(x = px(152f)).width(if (st.live) w * 0.6f else w * 0.5f - px(380f)))
+                    if (!st.live) Row(Modifier.align(Alignment.Center), horizontalArrangement = Arrangement.spacedBy(px(38f))) {
+                        listOf(0 to "Bana göre değil", 1 to "Beğendim", 2 to "Çok beğendim").forEach { (i, d) ->
+                            val on = st.rating == i + 1
+                            Box(Modifier.size(px(112f)).tvCard(outline = false, shape = CircleShape) { act.rate(if (on) 0 else i + 1); st.touch() }
+                                .background(if (on) Color.White else Color(0xFF333333)), contentAlignment = Alignment.Center) {
+                                val tint = if (on) Color.Black else Color.White
+                                when (i) {
+                                    0 -> Icon(Icons.Outlined.ThumbDown, d, tint = tint, modifier = Modifier.size(px(54f)))
+                                    1 -> Icon(Icons.Outlined.ThumbUp, d, tint = tint, modifier = Modifier.size(px(54f)))
+                                    else -> Box(Modifier.size(px(64f))) {
+                                        Icon(Icons.Outlined.ThumbUp, d, tint = tint, modifier = Modifier.size(px(44f)).align(Alignment.BottomStart))
+                                        Icon(Icons.Outlined.ThumbUp, null, tint = tint, modifier = Modifier.size(px(44f)).align(Alignment.TopEnd))
+                                    }
                                 }
                             }
+                        }
                     }
-                    Spacer(Modifier.weight(1f))
-                    Box(Modifier.tvCard(outline = false, shape = CircleShape) { st.locked = true; st.touch() }.padding(6.dp)) {
-                        Icon(Icons.Rounded.LockOpen, "Ekranı kilitle", tint = Color.White, modifier = Modifier.size(30.dp))
+                    Box(Modifier.align(Alignment.CenterEnd).offset(x = -px(30f)).tvCard(outline = false, shape = CircleShape) { st.locked = true; st.touch() }.padding(px(14f))) {
+                        Icon(Icons.Outlined.LockOpen, "Ekranı kilitle", tint = Color.White, modifier = Modifier.size(px(56f)))
                     }
                 }
                 // Sol: parlaklık
-                Column(Modifier.align(Alignment.CenterStart).padding(start = hp - 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Rounded.LightMode, "Parlaklık", tint = Color.White, modifier = Modifier.size(28.dp))
-                    Spacer(Modifier.height(12.dp))
-                    BoxWithConstraints(Modifier.width(28.dp).height(if (tv) 200.dp else 150.dp)
-                        .pointerInput(Unit) {
-                            detectVerticalDragGestures { ch, _ -> act.setBrightness(1f - (ch.position.y / size.height).coerceIn(0f, 1f)); st.touch() }
+                Icon(Icons.Outlined.LightMode, "Parlaklık", tint = Color.White,
+                    modifier = Modifier.offset(x = px(82f) - px(30f), y = px(276f) - px(30f)).size(px(60f)))
+                Box(Modifier.offset(x = px(82f) - px(24f), y = px(340f)).width(px(48f)).height(px(260f))
+                    .pointerInput(Unit) {
+                        detectVerticalDragGestures { ch, _ -> act.setBrightness(1f - (ch.position.y / size.height).coerceIn(0f, 1f)); st.touch() }
+                    }
+                    .pointerInput(Unit) { detectTapGestures { o -> act.setBrightness(1f - (o.y / size.height).coerceIn(0f, 1f)); st.touch() } },
+                    contentAlignment = Alignment.BottomCenter) {
+                    Box(Modifier.width(px(12f)).fillMaxHeight().clip(CircleShape).background(Color.White.copy(alpha = 0.3f)))
+                    Box(Modifier.width(px(12f)).fillMaxHeight(st.brightness.coerceIn(0.02f, 1f)).clip(CircleShape).background(Color.White))
+                }
+                // Orta: 10 sn geri / duraklat / 10 sn ileri
+                if (!st.live) Box(Modifier.offset(x = w * 0.282f - px(60f), y = H * 0.5f - px(60f)).size(px(120f))
+                    .tvCard(outline = false, shape = CircleShape) { act.seekBy(-10_000); st.touch() }, contentAlignment = Alignment.Center) {
+                    Icon(Icons.Outlined.Replay10, "10 saniye geri", tint = Color.White, modifier = Modifier.size(px(104f)))
+                }
+                Box(Modifier.offset(x = w * 0.5f - px(75f), y = H * 0.5f - px(75f)).size(px(150f)).focusRequester(playFocus)
+                    // Kumanda: oynat seçiliyken sağ / sol filmi 10 sn ileri / geri alır (Netflix gibi)
+                    .onKeyEvent {
+                        if (it.type != KeyEventType.KeyDown || st.live) return@onKeyEvent false
+                        when (it.key) {
+                            Key.DirectionLeft -> { act.seekBy(-10_000); st.touch(); true }
+                            Key.DirectionRight -> { act.seekBy(10_000); st.touch(); true }
+                            else -> false
                         }
-                        .pointerInput(Unit) { detectTapGestures { o -> act.setBrightness(1f - (o.y / size.height).coerceIn(0f, 1f)); st.touch() } },
-                        contentAlignment = Alignment.BottomCenter) {
-                        Box(Modifier.width(6.dp).fillMaxHeight().clip(CircleShape).background(Color.White.copy(alpha = 0.3f)))
-                        Box(Modifier.width(6.dp).fillMaxHeight(st.brightness.coerceIn(0.02f, 1f)).clip(CircleShape).background(Color.White))
+                    }
+                    .tvCard(outline = false, shape = CircleShape) { act.playPause(); st.touch() }, contentAlignment = Alignment.Center) {
+                    if (st.playing) Row(horizontalArrangement = Arrangement.spacedBy(px(18f))) {
+                        repeat(2) { Box(Modifier.width(px(33f)).height(px(98f)).clip(RoundedCornerShape(px(4f))).background(Color.White)) }
+                    } else Icon(Icons.Filled.PlayArrow, "Oynat", tint = Color.White, modifier = Modifier.size(px(140f)))
+                }
+                if (!st.live) Box(Modifier.offset(x = w * 0.718f - px(60f), y = H * 0.5f - px(60f)).size(px(120f))
+                    .tvCard(outline = false, shape = CircleShape) { act.seekBy(10_000); st.touch() }, contentAlignment = Alignment.Center) {
+                    Icon(Icons.Outlined.Forward10, "10 saniye ileri", tint = Color.White, modifier = Modifier.size(px(104f)))
+                }
+                // İlerleme çubuğu ve kalan süre
+                Row(Modifier.fillMaxWidth().offset(y = H * 0.788f - px(30f)).height(px(60f)).padding(start = px(34f), end = px(56f)),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    if (st.live) {
+                        Spacer(Modifier.width(px(26f)))
+                        Box(Modifier.size(px(20f)).clip(CircleShape).background(Color(0xFFE50914)))
+                        Spacer(Modifier.width(px(12f)))
+                        Text("CANLI", color = Color.White, fontWeight = FontWeight.Bold, fontSize = fs(32f))
+                    } else {
+                        Box(Modifier.weight(1f)) { SeekBar(st, act, u) }
+                        Spacer(Modifier.width(px(40f)))
+                        Text(fmt((st.duration - st.position).coerceAtLeast(0)), color = Color.White, fontSize = fs(38f), maxLines = 1)
                     }
                 }
-                // Orta: 10 sn geri / oynat / 10 sn ileri
-                Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(if (tv) 140.dp else 90.dp)) {
-                    if (!st.live) Box(Modifier.tvCard(outline = false, shape = CircleShape) { act.seekBy(-10_000); st.touch() }.padding(6.dp)) {
-                        Icon(Icons.Rounded.Replay10, "10 saniye geri", tint = Color.White, modifier = Modifier.size(if (tv) 64.dp else 54.dp))
-                    }
-                    Box(Modifier.focusRequester(playFocus)
-                        // Kumanda: oynat seçiliyken sağ / sol filmi 10 sn ileri / geri alır (Netflix gibi)
-                        .onKeyEvent {
-                            if (it.type != KeyEventType.KeyDown || st.live) return@onKeyEvent false
-                            when (it.key) {
-                                Key.DirectionLeft -> { act.seekBy(-10_000); st.touch(); true }
-                                Key.DirectionRight -> { act.seekBy(10_000); st.touch(); true }
-                                else -> false
-                            }
-                        }
-                        .tvCard(outline = false, shape = CircleShape) { act.playPause(); st.touch() }.padding(8.dp)) {
-                        Icon(if (st.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Oynat/Duraklat", tint = Color.White,
-                            modifier = Modifier.size(if (tv) 96.dp else 80.dp))
-                    }
-                    if (!st.live) Box(Modifier.tvCard(outline = false, shape = CircleShape) { act.seekBy(10_000); st.touch() }.padding(6.dp)) {
-                        Icon(Icons.Rounded.Forward10, "10 saniye ileri", tint = Color.White, modifier = Modifier.size(if (tv) 64.dp else 54.dp))
-                    }
-                }
-                // Alt: çubuk + kalan süre, en altta seçenekler
-                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = hp, vertical = if (tv) 22.dp else 10.dp)) {
-                    if (st.live) Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(9.dp).clip(CircleShape).background(Color(0xFFE50914)))
-                        Spacer(Modifier.width(6.dp))
-                        Text("CANLI", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                    } else Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.weight(1f)) { SeekBar(st, act) }
-                        Spacer(Modifier.width(16.dp))
-                        Text(fmt((st.duration - st.position).coerceAtLeast(0)), color = Color.White, fontSize = if (tv) 20.sp else 16.sp)
-                    }
-                    Spacer(Modifier.height(if (tv) 16.dp else 8.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                        if (!st.live) BottomOption(Icons.Rounded.Speed, "Hız (${if (st.speed % 1f == 0f) st.speed.toInt().toString() else st.speed.toString()}x)", tv) { act.cycleSpeed(); st.touch() }
-                        BottomOption(Icons.Rounded.Subtitles, "Seslendirme ve Alt Yazı", tv) { act.tracks(); st.touch() }
-                        BottomOption(Icons.Rounded.AspectRatio, if (st.zoom) "Doldur" else "Sığdır", tv) { act.toggleZoom(); st.touch() }
-                        if (st.hasNext) BottomOption(Icons.Rounded.SkipNext, if (st.live) "Sonraki kanal" else "Sonraki", tv) { act.next(); st.touch() }
-                    }
+                // En alt: seçenekler
+                Row(Modifier.fillMaxWidth().offset(y = H * 0.906f - px(40f)).height(px(80f)).padding(horizontal = w * 0.1f),
+                    horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    if (!st.live) BottomOption(Icons.Outlined.Speed, "Hız (${if (st.speed % 1f == 0f) st.speed.toInt().toString() else st.speed.toString()}x)", u) { act.cycleSpeed(); st.touch() }
+                    BottomOption(Icons.AutoMirrored.Outlined.Chat, "Seslendirme ve Alt Yazı", u) { act.tracks(); st.touch() }
+                    BottomOption(Icons.Outlined.AspectRatio, if (st.zoom) "Doldur" else "Sığdır", u) { act.toggleZoom(); st.touch() }
+                    if (st.hasNext) BottomOption(Icons.Outlined.SkipNext, if (st.live) "Sonraki kanal" else "Sonraki", u) { act.next(); st.touch() }
                 }
             }
         }
@@ -267,12 +290,13 @@ fun PlayerControls(st: ControlsState, act: ControlsActions) {
 }
 
 @Composable
-private fun BottomOption(icon: ImageVector, label: String, tv: Boolean, onClick: () -> Unit) {
-    Row(Modifier.tvCard(outline = false, shape = RoundedCornerShape(10.dp), onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp),
+private fun BottomOption(icon: ImageVector, label: String, u: androidx.compose.ui.unit.Dp, onClick: () -> Unit) {
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    Row(Modifier.tvCard(outline = false, shape = RoundedCornerShape(u * 16f), onClick = onClick).padding(horizontal = u * 16f, vertical = u * 10f),
         verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, label, tint = Color.White, modifier = Modifier.size(if (tv) 28.dp else 24.dp))
-        Spacer(Modifier.width(8.dp))
-        Text(label, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = if (tv) 20.sp else 16.sp, maxLines = 1)
+        Icon(icon, label, tint = Color.White, modifier = Modifier.size(u * 44f))
+        Spacer(Modifier.width(u * 16f))
+        Text(label, color = Color.White, fontWeight = FontWeight.Medium, fontSize = with(density) { (u * 36f).toSp() }, maxLines = 1)
     }
 }
 
@@ -299,12 +323,12 @@ private fun PillIcon(icon: ImageVector, label: String, onClick: () -> Unit) {
 
 /** YouTube tarzı ilerleme çubuğu: kırmızı ilerleme, yuvarlak tutamak; dokun/sürükle veya kumandayla 15 sn. */
 @Composable
-private fun SeekBar(st: ControlsState, act: ControlsActions) {
+private fun SeekBar(st: ControlsState, act: ControlsActions, u: androidx.compose.ui.unit.Dp) {
     var focused by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableStateOf<Float?>(null) }
     val frac = dragFraction ?: if (st.duration > 0) (st.position.toFloat() / st.duration).coerceIn(0f, 1f) else 0f
     BoxWithConstraints(
-        Modifier.fillMaxWidth().height(28.dp)
+        Modifier.fillMaxWidth().height(u * 60f)
             .onFocusChanged { focused = it.isFocused }
             .onKeyEvent {
                 if (it.type != KeyEventType.KeyDown) return@onKeyEvent false
@@ -328,10 +352,12 @@ private fun SeekBar(st: ControlsState, act: ControlsActions) {
             },
         contentAlignment = Alignment.CenterStart,
     ) {
-        val h = if (focused || dragFraction != null) 6.dp else 4.dp
-        Box(Modifier.fillMaxWidth().height(h).clip(CircleShape).background(Color.White.copy(alpha = 0.3f)))
-        Box(Modifier.fillMaxWidth(frac).height(h).clip(CircleShape).background(Color(0xFFFF0033)))
-        val thumb = if (focused || dragFraction != null) 16.dp else 12.dp
-        Box(Modifier.offset(x = maxWidth * frac - thumb / 2).size(thumb).clip(CircleShape).background(Color(0xFFFF0033)))
+        // Örnekteki gibi: ince gri çizgi, büyük kırmızı yuvarlak tutamak (çizgi tutamağın ortasından başlar)
+        val thumb = u * (if (focused || dragFraction != null) 64f else 52f)
+        val track = maxWidth - thumb
+        val h = u * (if (focused || dragFraction != null) 10f else 7f)
+        Box(Modifier.offset(x = thumb / 2).width(track).height(h).background(Color(0xFF6E6E6E)))
+        Box(Modifier.offset(x = thumb / 2).width(track * frac).height(h).background(Color(0xFFE50914)))
+        Box(Modifier.offset(x = track * frac).size(thumb).clip(CircleShape).background(Color(0xFFE50914)))
     }
 }
