@@ -450,13 +450,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var keepHomeRows = false
     /** Son hesaplanan (birleştirilmemiş) ana sayfa: bir sonraki açılış için kaydedilir. */
     private var freshHome: HomeSnapshot? = null
-    /** IPTV kataloğu tek, düşük öncelikli iş parçacığında işlenir: ekran ve kumanda donmaz. */
+    /** IPTV kataloğu tek iş parçacığında, ekrandan biraz düşük öncelikle işlenir: ekran ve kumanda donmaz.
+     *  THREAD_PRIORITY_BACKGROUND (10) kullanılmaz: Android onu arka plan grubuna alıp CPU'yu kısıyor, liste hiç bitmiyordu. */
     private val lowPrio = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
-        Thread({ android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND); r.run() }, "ftv-katalog").apply { isDaemon = true }
+        Thread({ android.os.Process.setThreadPriority(3); r.run() }, "ftv-katalog").apply { isDaemon = true }
     }.asCoroutineDispatcher()
     private fun homeSnapshotFile() = java.io.File(getApplication<android.app.Application>().filesDir, "home_snapshot.bin")
-    /** Hesap listesi ya da sürüm değişince kayıtlı ana sayfa kullanılmaz. */
-    private fun homeSnapshotKey() = com.iptvplayer.app.BuildConfig.VERSION_CODE.toString() + "|" +
+    /** Hesap listesi değişince kayıtlı ana sayfa kullanılmaz (güncelleme sonrası da kullanılır; okunamazsa silinir). */
+    private fun homeSnapshotKey() = "1|" +
         playlists.filterNot { it.source.startsWith("archive:") }.map { it.id + ":" + it.updatedAt }.sorted().joinToString(",")
 
     private class HomeSnapshot(
