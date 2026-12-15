@@ -659,7 +659,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** En yüksek puanlı 1000 film (TMDB puanı, oy sayısıyla ağırlıklı: az oylu 10/10'lar öne geçmez). */
     var topFilms by mutableStateOf<List<Channel>>(emptyList()); private set
     var allSeries by mutableStateOf<List<Channel>>(emptyList()); private set
-    /** Diziler sayfası (sahip 2026-12-15): en çok izlenen 100, Türk TV dizileri, Netflix, Amazon Prime, HBO Max. */
+    /** Diziler sayfası (sahip 2026-12-15): en çok izlenen 100, Türk TV dizileri, Netflix, Amazon Prime, HBO Max, Disney+, TV+, aksiyon, çizgi film. */
     var seriesSections by mutableStateOf<List<Pair<String, List<Channel>>>>(emptyList()); private set
 
     private val RX_TV_GROUP = Regex("yerli|türk|turk|tv dizi|kanal ?d|star ?tv|show ?tv|\\batv\\b|trt|now ?tv|fox|tv ?8|ulusal")
@@ -673,11 +673,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             for (n in setOfNotNull(normTitle(c.name), c.originalName?.let(::normTitle))) if (n.isNotEmpty()) onPlatform.getOrPut(n) { HashSet() } += key
         }
         val tv = ArrayList<Channel>(); val nf = ArrayList<Channel>(); val pr = ArrayList<Channel>(); val hb = ArrayList<Channel>()
+        val dn = ArrayList<Channel>(); val tp = ArrayList<Channel>(); val ak = ArrayList<Channel>(); val cz = ArrayList<Channel>()
         for (c in series) {
             val g = c.group.lowercase(tr)
             val keys = HashSet<String>()
             if ("netflix" in g) keys += "netflix"
             if ("amazon" in g || "prime" in g) keys += "prime"
+            if ("disney" in g) keys += "disney"
+            if ("tv+" in g || "tvplus" in g || "tv plus" in g || "turkcell" in g) keys += "tvplus"
             if ("hbo" in g || "blutv" in g || "blu tv" in g || Regex("\\bmax\\b").containsMatchIn(g)) keys += "hbomax"
             if (keys.isEmpty()) {
                 normTitle(c.name).let { n -> onPlatform[n]?.let(keys::addAll) }
@@ -686,11 +689,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if ("netflix" in keys) nf += c
             if ("prime" in keys) pr += c
             if ("hbomax" in keys) hb += c
+            if ("disney" in keys) dn += c
+            if ("tvplus" in keys) tp += c
+            val gen = c.genres.joinToString(" ").lowercase(tr) + " " + g
+            if ("animasyon" in gen || "çizgi" in gen || "anime" in gen || "animation" in gen) cz += c
+            else if ("aksiyon" in gen || "action" in gen) ak += c
             val digital = keys.any { it in setOf("netflix", "prime", "hbomax", "disney", "appletv", "exxen", "gain", "tod", "tabii") }
             if (!digital && (RX_TV_GROUP.containsMatchIn(g) || c.language == "tr")) tv += c
         }
         return listOf("En çok izlenen 100 dizi" to series.take(100), "Televizyon dizileri" to tv, "Netflix dizileri" to nf,
-            "Amazon Prime dizileri" to pr, "HBO Max dizileri" to hb).filter { it.second.isNotEmpty() }
+            "Amazon Prime dizileri" to pr, "HBO Max dizileri" to hb, "Disney+ dizileri" to dn, "Turkcell TV+ dizileri" to tp,
+            "Aksiyon dizileri" to ak, "Çizgi film dizileri" to cz).filter { it.second.isNotEmpty() }
     }
     var myList by mutableStateOf(store.myList().filterNot { com.iptvplayer.app.data.FreeSource.isFree(it.url) || hiddenStream(it) }); private set
     var details by mutableStateOf<Channel?>(null)
