@@ -183,7 +183,7 @@ fun PlayerControls(st: ControlsState, act: ControlsActions) {
         AnimatedVisibility(st.visible && !st.locked, enter = fadeIn(), exit = fadeOut()) {
             // Sahibin örneği (2026-12-15, Netflix oynatıcısı birebir): yerleşim ekran yüksekliğine oranlı (örnek 2000×900 px);
             // üstte geri + ad, ortada üç puan düğmesi, sağda kilit; solda parlaklık simgesi %30, çubuk %38-66;
-            // ortada 10 sn geri (%28) / duraklat / 10 sn ileri (%72); ilerleme çubuğu %79, en altta seçenekler %90
+            // ortada 10 sn geri (%28) / duraklat / 10 sn ileri (%72); ilerleme çubuğu %85, en altta seçenekler %93,5 (sahip 2026-12-15: "biraz aşağı")
             BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f))) {
                 val u = maxHeight / 900f
                 val w = maxWidth
@@ -256,7 +256,7 @@ fun PlayerControls(st: ControlsState, act: ControlsActions) {
                     Icon(Icons.Outlined.Forward10, "10 saniye ileri", tint = Color.White, modifier = Modifier.size(px(104f)))
                 }
                 // İlerleme çubuğu ve kalan süre
-                Row(Modifier.fillMaxWidth().offset(y = H * 0.788f - px(30f)).height(px(60f)).padding(start = px(34f), end = px(56f)),
+                Row(Modifier.fillMaxWidth().offset(y = H * 0.85f - px(30f)).height(px(60f)).padding(start = px(34f), end = px(56f)),
                     verticalAlignment = Alignment.CenterVertically) {
                     if (st.live) {
                         Spacer(Modifier.width(px(26f)))
@@ -270,7 +270,7 @@ fun PlayerControls(st: ControlsState, act: ControlsActions) {
                     }
                 }
                 // En alt: seçenekler
-                Row(Modifier.fillMaxWidth().offset(y = H * 0.906f - px(40f)).height(px(80f)).padding(horizontal = w * 0.1f),
+                Row(Modifier.fillMaxWidth().offset(y = H * 0.935f - px(40f)).height(px(80f)).padding(horizontal = w * 0.1f),
                     horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     if (!st.live) BottomOption(Icons.Outlined.Speed, "Hız (${if (st.speed % 1f == 0f) st.speed.toInt().toString() else st.speed.toString()}x)", u) { act.cycleSpeed(); st.touch() }
                     BottomOption(Icons.AutoMirrored.Outlined.Chat, "Seslendirme ve Alt Yazı", u) { act.tracks(); st.touch() }
