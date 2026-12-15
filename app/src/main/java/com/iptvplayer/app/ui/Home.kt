@@ -82,6 +82,7 @@ import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import kotlinx.coroutines.launch
 import androidx.compose.ui.input.key.type
@@ -859,7 +860,7 @@ private fun GenreTile(name: String, wide: Boolean, count: Int? = null, onClick: 
     }
 }
 
-private const val ROW_ANIM_MS = 320
+
 private const val STEAMY_ROW = 20
 private const val STEAMY_TITLE = "Tutkulu filmler"
 
@@ -941,7 +942,7 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
                 // TV: kartlar yuvarlak köşeli, ince çerçeveli; seçilen kart genişler (sahibin tasarımı 2026-11-30)
                 val poster = if (wide) tvPoster else h * 2 / 3
                 // Geçiş (sahip videosu 2026-12-12): genişleme ve kaydırma aynı süre ve eğriyle, birlikte akar
-                val w by animateDpAsState(if (expanded) h * 16 / 9 else poster, animationSpec = androidx.compose.animation.core.tween(ROW_ANIM_MS, easing = androidx.compose.animation.core.FastOutSlowInEasing), label = "w")
+                val w by animateDpAsState(if (expanded) h * 16 / 9 else poster, animationSpec = androidx.compose.animation.core.snap(), label = "w") // sahip 2026-12-15: sağdaki filmi bir kerede yutar, yavaş yavaş değil
                 val cardShape = RoundedCornerShape(if (wide) 12.dp else 6.dp)
                 Row(verticalAlignment = Alignment.Bottom) {
                     Box(
@@ -961,8 +962,8 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
                                     val shrink = info.visibleItemsInfo.filter { v -> v.index < i }.sumOf { v -> (v.size - posterPx).coerceAtLeast(0f).toDouble() }.toInt()
                                     val over = item.offset - shrink + full - end
                                     when {
-                                        item.offset - shrink < start -> rowState.animateScrollBy((item.offset - shrink - start).toFloat(), androidx.compose.animation.core.tween(ROW_ANIM_MS, easing = androidx.compose.animation.core.FastOutSlowInEasing))
-                                        over > 0f -> rowState.animateScrollBy(over, androidx.compose.animation.core.tween(ROW_ANIM_MS, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+                                        item.offset - shrink < start -> rowState.scrollBy((item.offset - shrink - start).toFloat())
+                                        over > 0f -> rowState.scrollBy(over)
                                     }
                                 } }
                                 else if (focused == i) focused = -1
@@ -982,7 +983,7 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
                             error = { Box(Modifier.fillMaxSize().padding(8.dp), contentAlignment = Alignment.Center) {
                                 Text(displayTitle(c), color = Color.White, fontWeight = FontWeight.Black, textAlign = TextAlign.Center, maxLines = 4) } })
                         if (expanded && c.backdrop != null) coil.compose.AsyncImage(
-                            model = coil.request.ImageRequest.Builder(LocalContext.current).data(c.backdrop).crossfade(ROW_ANIM_MS).build(),
+                            model = coil.request.ImageRequest.Builder(LocalContext.current).data(c.backdrop).crossfade(false).build(),
                             contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                         if (expanded || !wide) {
                             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.9f))))
