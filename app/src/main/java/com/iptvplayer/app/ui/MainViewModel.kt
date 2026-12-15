@@ -21,6 +21,7 @@ import com.iptvplayer.app.data.Playlist
 import com.iptvplayer.app.data.PlaylistStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -422,7 +423,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             m.values.forEach { l -> l.sortByDescending { it.votes ?: 0 } }
         }
         val lists = playlists.filterNot { it.source.startsWith("archive:") || it.source.startsWith(LiveTv.PREFIX) }
-        val all = lists.flatMap { p -> runCatching { store.channels(p) }.getOrDefault(emptyList()) }
+        val all = lists.flatMap { p -> runCatching { store.channelsNow(p) }.getOrDefault(emptyList()) }
         // M3U ile eklenen hesaplarda "kind" yoktur: adresten anlaşılır (/movie/, /series/, .mp4/.mkv…)
         val vod = all.filter { !it.isSeries && (it.kind == "movie" || (it.kind == null && looksVod(it.url))) }.distinctBy { it.url }
             .map { enrichIptv(tidyIptv(it)) }
@@ -445,9 +446,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Kayıtlı ana sayfa ekranda ve IPTV kataloğu henüz işlenmedi. */
     private var homeSnapshotShown = false
+    /** Bu oturumda kayıtlı ana sayfa gösterildi: görünen sıralar yerinde kalır. */
+    private var keepHomeRows = false
+    /** Son hesaplanan (birleştirilmemiş) ana sayfa: bir sonraki açılış için kaydedilir. */
+    private var freshHome: HomeSnapshot? = null
+    /** IPTV kataloğu tek iş parçacığında, ekrandan biraz düşük öncelikle işlenir: ekran ve kumanda donmaz.
+     *  THREAD_PRIORITY_BACKGROUND (10) kullanılmaz: Android onu arka plan grubuna alıp CPU'yu kısıyor, liste hiç bitmiyordu. */
+    private val lowPrio = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread({ android.os.Process.setThreadPriority(3); r.run() }, "ftv-katalog").apply { isDaemon = true }
+    }.asCoroutineDispatcher()
     private fun homeSnapshotFile() = java.io.File(getApplication<android.app.Application>().filesDir, "home_snapshot.bin")
-    /** Hesap listesi ya da sürüm değişince kayıtlı ana sayfa kullanılmaz. */
-    private fun homeSnapshotKey() = com.iptvplayer.app.BuildConfig.VERSION_CODE.toString() + "|" +
+    /** Hesap listesi değişince kayıtlı ana sayfa kullanılmaz (güncelleme sonrası da kullanılır; okunamazsa silinir). */
+    private fun homeSnapshotKey() = "1|" +
         playlists.filterNot { it.source.startsWith("archive:") }.map { it.id + ":" + it.updatedAt }.sorted().joinToString(",")
 
     private class HomeSnapshot(
@@ -456,10 +466,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     ) : java.io.Serializable { companion object { private const val serialVersionUID = 1L } }
 
     private suspend fun saveHomeSnapshot() {
-        if (topFilms.isEmpty()) return
-        val snap = HomeSnapshot(homeSnapshotKey(), ArrayList(topFilms.take(1000)), ArrayList(homeFilms.take(30)),
-            ArrayList(homeGenres.map { (g, l) -> g to ArrayList(l.take(40)) }), ArrayList(steamyFilms.take(40)),
-            ArrayList(homeSeries.take(30)), ArrayList(freeSeries.take(200)))
+        val h = freshHome ?: return
+        if (h.top.isEmpty()) return
+        val snap = HomeSnapshot(homeSnapshotKey(), ArrayList(h.top.take(1000)), ArrayList(h.home.take(30)),
+            ArrayList(h.genres.map { (g, l) -> g to ArrayList(l.take(40)) }), ArrayList(h.steamy.take(40)),
+            ArrayList(h.series.take(30)), ArrayList(h.freeSeries.take(200)))
         withContext(Dispatchers.IO) {
             runCatching {
                 val f = homeSnapshotFile(); val tmp = java.io.File(f.path + ".tmp")
@@ -482,7 +493,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         } ?: return false
         topFilms = snap.top; homeFilms = snap.home; homeGenres = snap.genres
         steamyFilms = snap.steamy; homeSeries = snap.series; freeSeries = snap.freeSeries
-        homeSnapshotShown = true
+        homeSnapshotShown = true; keepHomeRows = true
         return true
     }
 
@@ -589,7 +600,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (homeSnapshotShown) return
         val inApp = builtInCatalog; val redirect = redirectCatalog
         val stream = streamAll; val yt = youtubeFilms; val iF = iptvFilms; val iS = iptvSeries; val arch = archiveSeries
-        val b = withContext(Dispatchers.Default) {
+        val b = withContext(lowPrio) {
             // Aynı film birden çok platformda olabilir: bir kez gösterilir (sahip 2026-12-04)
             val shown = if (redirect) stream.distinctBy(::titleKey) else emptyList()
             val sF = shown.filter { it.kind != "show" }
@@ -605,8 +616,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     .sortedBy { (g, _) -> (if (g.startsWith("Dizi • ")) "1" else "0") + g })
         }
         streamFilms = b.streamFilms; streamSeries = b.streamSeries
-        allFilms = b.allFilms; allSeries = b.allSeries; homeSeries = b.allSeries.take(30)
-        steamyBase = b.steamy; steamyFilms = steamyBase + adultVod; topFilms = b.top; homeFilms = b.home; homeGenres = com.iptvplayer.app.Brand.pinRows(b.genres, b.allSeries + b.allFilms + stream); freeSeries = b.freeSeries; seriesGenres = b.seriesGenres
+        allFilms = b.allFilms; allSeries = b.allSeries; if (!keepHomeRows) homeSeries = b.allSeries.take(30)
+        val genres = com.iptvplayer.app.Brand.pinRows(b.genres, b.allSeries + b.allFilms + stream)
+        freshHome = HomeSnapshot("", b.top, b.home, genres, b.steamy + adultVod, b.allSeries.take(30), b.freeSeries)
+        steamyBase = b.steamy; seriesGenres = b.seriesGenres
+        if (keepHomeRows) {
+            // Kayıtlı ana sayfa açıkken (sahip 2026-12-14: "donuyor", sıralar yenilenince en başa atlıyordu) görünen kartlar
+            // değişmez: her sıranın kayıtlı kartları önde kalır, yeni gelenler arkaya eklenir ("Tümü" tam listeyi açar)
+            fun keep(old: List<Channel>, new: List<Channel>) = (old + new).distinctBy { it.url }
+            val byName = genres.toMap()
+            homeGenres = homeGenres.map { (g, l) -> g to keep(l, byName[g].orEmpty()) } + genres.filter { (g, _) -> homeGenres.none { it.first == g } }
+            steamyFilms = keep(steamyFilms, steamyBase + adultVod); freeSeries = keep(freeSeries, b.freeSeries)
+        } else {
+            steamyFilms = steamyBase + adultVod; topFilms = b.top; homeFilms = b.home; homeGenres = genres; freeSeries = b.freeSeries
+        }
         iptvCategories = b.iptvCats
     }
 
@@ -707,14 +730,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 // IPTV hesabı yüklenene kadar (en çok 90 sn; sahip 2026-12-14: yarım ana sayfa hiç görünmesin) "Yükleniyor..." kalır
                 // IPTV filmlerinin IMDb puanları platform listesinden gelir: o gelmeden katalog işlenmez 
                 st?.let { if (streamAll.isEmpty()) streamAll = it.await() }
-                val iptv = async { runCatching { withContext(Dispatchers.Default) { loadIptvCatalog() } } }
+                val iptv = async { runCatching { withContext(lowPrio) { loadIptvCatalog() } } }
                 val inTime = kotlinx.coroutines.withTimeoutOrNull(90_000) { iptv.await() } != null
-                if (inTime) { homeSnapshotShown = false; composeCatalogNow(); saveHomeSnapshot() }
+                if (inTime) { homeSnapshotShown = false; composeCatalogNow(); saveHomeSnapshot(); keepHomeRows = true }
                 if (homeSnapshotShown) { iptv.await(); homeSnapshotShown = false; composeCatalogNow(); saveHomeSnapshot() }
                 // 90 sn'de gelmediyse ana sayfa hata + seçenek gösterir (sonsuz "Yükleniyor" yok); yükleme arkada sürer
                 catalogTimedOut = !inTime
                 catalogReady = true
-                if (!inTime) { iptv.await(); composeCatalogNow(); catalogTimedOut = false }
+                if (!inTime) { iptv.await(); composeCatalogNow(); saveHomeSnapshot(); catalogTimedOut = false; keepHomeRows = true }
                 archiveSeries = catalog(ArchiveSource.SOURCE_SERIES, "Diziler").filter { recentEnough(it) }
                 composeCatalogNow()
             } catch (e: Exception) {

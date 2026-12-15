@@ -12,6 +12,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -442,31 +443,35 @@ internal fun ChannelsScreen(vm: MainViewModel, playlist: Playlist) {
                             Text("  ▾", color = Muted)
                         }
                     }
-                    Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                    val inline = wide && (vm.isArchive || playlist.source.startsWith("youtube:"))
+                    Column((if (inline) Modifier.widthIn(max = 260.dp) else Modifier.weight(1f)).padding(start = 8.dp)) {
                         if (country == null) Text(playlist.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text("${visible.size} " + (when { playlist.source == ArchiveSource.SOURCE -> "film"; playlist.source == ArchiveSource.SOURCE_SERIES -> "dizi"
                             playlist.source.startsWith("youtube:") -> if (vm.tab == Tab.SERIES) "dizi" else "film"; else -> "kanal" }) + " · ${vm.selectedGroup}", style = MaterialTheme.typography.bodySmall, color = Muted, maxLines = 1)
+                    }
+                    // TV (sahip 2026-12-14): türler ve sıralama başlığın yanında tek satırda, altta 3 sıra film sığar
+                    if (inline) LazyRow(Modifier.weight(1f).padding(start = 12.dp), contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        items(groups) { g -> GroupItem(g, g == vm.selectedGroup) { vm.selectedGroup = g } }
+                        if (vm.isArchive) {
+                            item { Text("Sırala:", color = Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 8.dp)) }
+                            items(SortMode.entries) { m -> SortChip(m, vm) }
+                        }
                     }
                     IconButton(onClick = { searching = true }) { Icon(Icons.Default.Search, "Ara") }
                     if (!playlist.source.startsWith("youtube:")) IconButton(onClick = { vm.refresh(playlist) }) { Icon(Icons.Default.Refresh, "Güncelle") }
                 }
             }
             if (vm.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-            if (vm.isArchive) {
+            val inline = wide && !searching && vm.liveCountry == null && (vm.isArchive || playlist.source.startsWith("youtube:"))
+            if (vm.isArchive && !inline) {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     item { Text("Sırala:", color = Muted, style = MaterialTheme.typography.bodySmall) }
-                    items(SortMode.entries) { m ->
-                        val sel = m == vm.sortMode
-                        Box(
-                            Modifier.tvCard(selected = sel, outline = false, shape = CircleShape) { vm.sortMode = m }
-                                .background(if (sel) Accent1.copy(alpha = 0.25f) else SurfaceColor)
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
-                        ) { Text(m.label, style = MaterialTheme.typography.labelLarge, color = if (sel) Accent1 else MaterialTheme.colorScheme.onSurface) }
-                    }
+                    items(SortMode.entries) { m -> SortChip(m, vm) }
                 }
             }
 
@@ -483,7 +488,7 @@ internal fun ChannelsScreen(vm: MainViewModel, playlist: Playlist) {
                     ChannelGrid(visible, vm, play, { menuFor = it }, Modifier.weight(1f))
                 }
             } else {
-                LazyRow(
+                if (!inline) LazyRow(
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -493,6 +498,16 @@ internal fun ChannelsScreen(vm: MainViewModel, playlist: Playlist) {
             }
         }
     }
+}
+
+@Composable
+private fun SortChip(m: SortMode, vm: MainViewModel) {
+    val sel = m == vm.sortMode
+    Box(
+        Modifier.tvCard(selected = sel, outline = false, shape = CircleShape) { vm.sortMode = m }
+            .background(if (sel) Accent1.copy(alpha = 0.25f) else SurfaceColor)
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+    ) { Text(m.label, style = MaterialTheme.typography.labelLarge, color = if (sel) Accent1 else MaterialTheme.colorScheme.onSurface) }
 }
 
 @Composable
@@ -522,9 +537,17 @@ private fun ChannelGrid(list: List<Channel>, vm: MainViewModel, play: (Int) -> U
         }
         return
     }
+    BoxWithConstraints(modifier.fillMaxSize()) {
+    val vod = list.firstOrNull()?.isVod == true
+    // TV (sahip 2026-12-14): ekrana 3 sıra film sığar; sütun sayısı kart yüksekliğinden
+    val cols = if (vod && maxWidth >= 720.dp) {
+        val cardH = (maxHeight - 24.dp - 20.dp) / 3
+        val cardW = cardH * 2 / 3
+        GridCells.Fixed(kotlin.math.ceil(((maxWidth - 24.dp + 10.dp) / (cardW + 10.dp)).toDouble()).toInt().coerceAtLeast(1))
+    } else GridCells.Adaptive(if (vod) 104.dp else 112.dp)
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(if (list.firstOrNull()?.isVod == true) 104.dp else 112.dp),
-        modifier = modifier.fillMaxSize(),
+        columns = cols,
+        modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(12.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -537,6 +560,7 @@ private fun ChannelGrid(list: List<Channel>, vm: MainViewModel, play: (Int) -> U
                 ChannelCard(c, c.url in vm.favorites, onClick = { play(i) }, onLongClick = { menu(i) }, modifier = Modifier.focusRequester(first.first))
             } else ChannelCard(c, c.url in vm.favorites, onClick = { play(i) }, onLongClick = { menu(i) })
         }
+    }
     }
 }
 

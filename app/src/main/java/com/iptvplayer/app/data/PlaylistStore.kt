@@ -70,6 +70,9 @@ class PlaylistStore(private val context: Context) {
         M3uParser.parse(rawText(p)).filterNot { Adult.isAdult(it) }
     }
 
+    /** Çağıranın iş parçacığında okur (katalog düşük öncelikli iş parçacığında işlenir). */
+    fun channelsNow(p: Playlist): List<Channel> = M3uParser.parse(rawText(p)).filterNot { Adult.isAdult(it) }
+
     private fun rawText(p: Playlist): String {
         val f = file(p.id)
         return if (f.exists()) f.readText() else fetch(p.source).also { f.writeText(it) }

@@ -100,6 +100,8 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.outlined.ThumbUp
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.ui.text.TextStyle
@@ -323,39 +325,47 @@ private fun TopNav(vm: MainViewModel, wide: Boolean, onSettings: () -> Unit, onH
         Modifier.fillMaxWidth()
             .then(if (wide) Modifier else Modifier.background(Background))
             .onFocusChanged { TvFocus.navFocused = it.hasFocus }.then(navDown)
-            .padding(start = if (wide) 36.dp else 8.dp, end = if (wide) 36.dp else 8.dp, top = if (wide) 4.dp else 8.dp, bottom = if (wide) 4.dp else 8.dp),
+            .padding(start = if (wide) 40.dp else 8.dp, end = if (wide) 40.dp else 8.dp, top = if (wide) 18.dp else 8.dp, bottom = if (wide) 4.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         LogoMenu(vm, wide, onSettings, onHelp)
-        divider()
-        Row(Modifier.clip(pill).border(1.5.dp, Color.White.copy(alpha = 0.45f), pill).background(Color.Black.copy(alpha = 0.4f)),
+        if (wide) Spacer(Modifier.width(20.dp)) else divider()
+        // Sahibin tasarımı (2026-12-15): "Ara" yazılı arama + mikrofon tek koyu kapsülde
+        Row(Modifier.clip(pill).border(1.dp, Color.White.copy(alpha = if (wide) 0.18f else 0.45f), pill).background(Color(0xFF141414).copy(alpha = 0.85f)),
             verticalAlignment = Alignment.CenterVertically) {
-            Box(navDown.tvCard(outline = false, shape = pill) { vm.searchOpen = true }.padding(horizontal = if (wide) 14.dp else 9.dp, vertical = if (wide) 5.dp else 7.dp)) {
-                Icon(Icons.Rounded.Search, "Ara", tint = Color.White, modifier = Modifier.size(if (wide) 20.dp else 20.dp))
+            Row(navDown.tvCard(outline = false, shape = pill) { vm.searchOpen = true }.padding(horizontal = if (wide) 16.dp else 9.dp, vertical = if (wide) 6.dp else 7.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Search, "Ara", tint = Color.White, modifier = Modifier.size(20.dp))
+                if (wide) { Spacer(Modifier.width(8.dp)); Text("Ara", color = Color.White, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleSmall)
+                    Spacer(Modifier.width(36.dp)) }
             }
-            Box(Modifier.width(1.dp).height(if (wide) 22.dp else 18.dp).background(Color.White.copy(alpha = 0.35f)))
+            if (!wide) Box(Modifier.width(1.dp).height(18.dp).background(Color.White.copy(alpha = 0.35f)))
             Box(navDown.tvCard(outline = false, shape = pill) { vm.startVoiceSearch() }.padding(horizontal = if (wide) 14.dp else 9.dp, vertical = if (wide) 5.dp else 7.dp)) {
                 Icon(Icons.Rounded.Mic, "Sesli ara", tint = Color.White, modifier = Modifier.size(if (wide) 20.dp else 20.dp))
             }
         }
-        divider()
+        if (wide) Spacer(Modifier.width(20.dp)) else divider()
         @Composable
         fun tab(t: Tab) {
             val sel = vm.tab == t
             Row(
-                navDown.tvCard(outline = false, shape = pill) { vm.selectTab(t) }
-                    .background(if (sel) Accent1 else Color.Transparent).padding(horizontal = if (wide) 14.dp else 10.dp, vertical = if (wide) 4.dp else 6.dp),
+                (if (wide && sel) Modifier.shadow(14.dp, pill, ambientColor = Accent1, spotColor = Accent1) else Modifier)
+                    .then(navDown.tvCard(outline = false, shape = pill) { vm.selectTab(t) })
+                    // TV: her sekme ayrı koyu kapsül, seçili olan parlak kırmızı (sahibin tasarımı 2026-12-15)
+                    .then(if (wide && !sel) Modifier.border(1.dp, Color.White.copy(alpha = 0.14f), pill).background(Color(0xFF141414).copy(alpha = 0.85f)) else Modifier)
+                    .background(if (sel) Brush.verticalGradient(listOf(Color(0xFFFF2A35), Accent1)) else Brush.linearGradient(listOf(Color.Transparent, Color.Transparent)))
+                    .padding(horizontal = if (wide) 18.dp else 10.dp, vertical = if (wide) 7.dp else 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(tabIcon(t), null, tint = Color.White, modifier = Modifier.size(if (wide) 18.dp else 16.dp))
-                Spacer(Modifier.width(6.dp))
+                Icon(tabIcon(t), null, tint = Color.White, modifier = Modifier.size(if (wide) 20.dp else 16.dp))
+                Spacer(Modifier.width(if (wide) 8.dp else 6.dp))
                 Text(t.label, color = Color.White, fontWeight = if (sel) FontWeight.Bold else FontWeight.SemiBold,
                     style = if (wide) MaterialTheme.typography.titleSmall else MaterialTheme.typography.labelMedium, maxLines = 1)
             }
         }
         val pillMod = Modifier.clip(pill).border(1.dp, Color.White.copy(alpha = 0.28f), pill).background(Color.Black.copy(alpha = 0.4f))
         // TV: sekme kapsülü sağ kenara kadar uzar, sekmeler eşit aralıklı; Listem logo menüsünde (sahibin tasarımı 2026-12-12)
-        if (wide) Row(Modifier.weight(1f).then(pillMod).padding(2.dp), horizontalArrangement = Arrangement.SpaceBetween,
+        if (wide) Row(Modifier.weight(1f), horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically) { NAV_TABS.filter { it != Tab.LISTS }.forEach { tab(it) } }
         else LazyRow(
             Modifier.weight(1f, fill = false).then(pillMod),
@@ -384,11 +394,10 @@ private fun LogoMenu(vm: MainViewModel, wide: Boolean, onSettings: () -> Unit, o
     Box {
         Row(
             Modifier.tvCard(outline = false, shape = RoundedCornerShape(14.dp)) { open = true }
-                .then(if (wide) Modifier.border(1.5.dp, Accent1.copy(alpha = 0.8f), RoundedCornerShape(14.dp)).background(Color.Black.copy(alpha = 0.4f)) else Modifier)
                 .padding(3.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Logo(if (wide) 30 else 32)
+            Logo(if (wide) 40 else 32)
             Icon(Icons.Rounded.ArrowDropDown, "Menü", tint = Color.White)
         }
         androidx.compose.material3.DropdownMenu(
@@ -583,8 +592,8 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
                 if (it.hasFocus && !userMoved.value && heroReady.value) scope.launch { listState.scrollToItem(0); runCatching { firstFocus.requestFocus() } }
             }) {
             // TV (sahibin tasarımı 2026-12-12): başlıksız, kartlar doğrudan tanıtım kartının altında; 2026-12-14: sıra 2dp yukarı, büyük film üste ve alta 5dp eşit
-            ExpandRow("En yüksek puanlı 1000 film", vm.topFilms, wide, pad, numbered = true, firstFocus = rowFocus, firstReady = rowReady,
-                showHeader = !(wide && kind == Tab.HOME), topGap = if (wide && kind == Tab.HOME) (-9).dp else 0.dp,
+            ExpandRow("En yüksek puanlı 1000 film", vm.topFilms, wide, pad, numbered = !(wide && kind == Tab.HOME), firstFocus = rowFocus, firstReady = rowReady,
+                showHeader = !(wide && kind == Tab.HOME), topGap = if (wide && kind == Tab.HOME) (-2).dp else 0.dp,
                 onAll = { vm.openAll("En yüksek puanlı filmler", vm.topFilms) }, onOpen = open) }
         }
         // Güncelleme kartı ilk sıranın altında: büyük film ve ilk sıra ekrana sığsın
@@ -689,11 +698,12 @@ private fun HeroCard(c: Channel, wide: Boolean, height: Dp, pad: Dp, focus: Focu
     // kırmızı Oynat + Detaylar + Listeme Ekle; altta sayfa noktaları. Telefonda yuvarlak köşeli kart.
     // Sahibin tasarımı (2026-12-12): tanıtım alanı yuvarlak köşeli çerçevede; çerçeve solda kırmızı, sağda mavi ışıltılı
     val shape = RoundedCornerShape(if (wide) 24.dp else 18.dp)
-    val neon = Brush.horizontalGradient(listOf(Accent1, Color(0xFF7C3AED), Color(0xFF3B82F6)))
-    Box((if (wide) Modifier.padding(start = 8.dp, end = 8.dp, top = 42.dp) else Modifier.padding(horizontal = pad))
-        .fillMaxWidth().height(height)
-        .shadow(18.dp, shape, ambientColor = Accent1, spotColor = Color(0xFF3B82F6))
-        .clip(shape).border(2.dp, neon, shape)) {
+    // 2026-12-15 (sahibin F TV tasarımı): üst bar çerçevenin içinde, çerçeve baştan sona kırmızı neon ışıltılı
+    val neon = SolidColor(Color(0xFFFF2A35))
+    Box((if (wide) Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp) else Modifier.padding(horizontal = pad))
+        .fillMaxWidth().height(if (wide) height + 34.dp else height)
+        .shadow(24.dp, shape, ambientColor = Accent1, spotColor = Accent1)
+        .clip(shape).border(if (wide) 2.5.dp else 2.dp, neon, shape)) {
         androidx.compose.animation.Crossfade(targetState = if (wide) c.backdrop ?: c.logo else c.logo ?: c.backdrop, label = "hero") { img ->
             SubcomposeAsyncImage(model = img, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
                 alignment = androidx.compose.ui.BiasAlignment(0.3f, -0.4f),
@@ -705,46 +715,85 @@ private fun HeroCard(c: Channel, wide: Boolean, height: Dp, pad: Dp, focus: Focu
             Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Accent1.copy(alpha = 0.28f), 0.12f to Color.Transparent)))
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.55f), 0.16f to Color.Transparent, 0.5f to Color.Transparent, 0.78f to Background.copy(alpha = 0.7f), 1f to Background)))
         } else Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.45f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.85f))))
-        Box(Modifier.fillMaxWidth().height(height)) {
-        Column(Modifier.align(Alignment.BottomStart).then(if (wide) Modifier.fillMaxWidth(0.62f) else Modifier.fillMaxWidth())
-            .padding(start = if (wide) 56.dp else 16.dp, end = 16.dp, bottom = if (wide) 24.dp else 16.dp)) {
-            Text("👑  ÖNE ÇIKAN", color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge, letterSpacing = 1.sp)
-            Spacer(Modifier.height(4.dp))
-            Text(displayTitle(c), style = (if (wide) MaterialTheme.typography.displaySmall else MaterialTheme.typography.headlineMedium)
-                .copy(fontWeight = FontWeight.Black), color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Spacer(Modifier.height(6.dp))
-            val dur = c.runtime?.let { m -> if (m >= 60) "${m / 60} sa ${m % 60} dk" else "$m dk" }
+        Box(Modifier.fillMaxWidth().fillMaxHeight()) {
+        Column(Modifier.align(Alignment.BottomStart).then(if (wide) Modifier.fillMaxWidth(0.5f) else Modifier.fillMaxWidth())
+            .padding(start = if (wide) 48.dp else 16.dp, end = 16.dp, bottom = if (wide) 40.dp else 16.dp)) {
+            // Tür etiketi: kırmızı F + FİLM / DİZİ (sahibin tasarımı 2026-12-15)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(listOfNotNull((c.genres.firstOrNull() ?: c.group).takeIf { it.isNotBlank() }?.let(::genreLabel), c.year?.toString(),
-                        c.seasons?.let { "$it sezon" + (c.episodes?.let { e -> " · $e bölüm" } ?: "") } ?: dur, c.age, c.score?.let { "★ %.1f".format(it) }).joinToString("  •  "),
-                    style = MaterialTheme.typography.bodyMedium, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text("F", color = Color(0xFFFF2A35), fontWeight = FontWeight.Black, style = if (wide) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge)
+                Spacer(Modifier.width(6.dp))
+                Text(if (c.isSeries) "DİZİ" else "FİLM", color = Color.White, fontWeight = FontWeight.SemiBold,
+                    style = if (wide) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelLarge, letterSpacing = 3.sp)
+                (c.genres.firstOrNull() ?: c.group).takeIf { it.isNotBlank() }?.let { g ->
+                    Text("  ·  " + genreLabel(g).uppercase(java.util.Locale.forLanguageTag("tr")), color = Color.White.copy(alpha = 0.75f),
+                        style = if (wide) MaterialTheme.typography.titleSmall else MaterialTheme.typography.labelMedium, letterSpacing = 2.sp, maxLines = 1)
+                }
             }
-            Spacer(Modifier.height(if (wide) 16.dp else 10.dp))
+            Spacer(Modifier.height(4.dp))
+            Text(displayTitle(c).uppercase(java.util.Locale.forLanguageTag("tr")),
+                style = (if (wide) MaterialTheme.typography.displayMedium else MaterialTheme.typography.headlineMedium).copy(
+                    fontWeight = FontWeight.Black, fontFamily = androidx.compose.ui.text.font.FontFamily.Serif, letterSpacing = 1.sp,
+                    shadow = androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha = 0.8f), androidx.compose.ui.geometry.Offset(0f, 4f), 12f)),
+                color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(if (wide) 10.dp else 6.dp))
+            val dur = c.runtime?.let { m -> if (m >= 60) "${m / 60} sa ${m % 60} dk" else "$m dk" }
+            // Bilgi satırı: sarı puan rozeti, yıl • süre, yaş sınırı kapsülü
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (wide) 14.dp else 10.dp)) {
+                val gold = Color(0xFFF5C518)
+                c.score?.let { sc ->
+                    Row(Modifier.clip(CircleShape).border(1.5.dp, gold, CircleShape), verticalAlignment = Alignment.CenterVertically) {
+                        Text("PUAN", color = Color.Black, fontWeight = FontWeight.Black, style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.background(gold).padding(horizontal = 8.dp, vertical = 3.dp))
+                        Text("%.1f".format(sc), color = gold, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+                    }
+                }
+                listOfNotNull(c.year?.toString(), c.seasons?.let { "$it sezon" + (c.episodes?.let { e -> " · $e bölüm" } ?: "") } ?: dur)
+                    .takeIf { it.isNotEmpty() }?.let { Text(it.joinToString("  •  "), color = Color.White, fontWeight = FontWeight.SemiBold,
+                        style = if (wide) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium, maxLines = 1) }
+                c.age?.takeIf { it.isNotBlank() }?.let { a ->
+                    Text(a, color = Color.White, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.border(1.5.dp, Color.White.copy(alpha = 0.85f), CircleShape).padding(horizontal = 10.dp, vertical = 2.dp))
+                }
+            }
+            if (wide) cleanDescription(c.description)?.let { d ->
+                Spacer(Modifier.height(12.dp))
+                Text(d.replace('\n', ' '), color = Color.White.copy(alpha = 0.92f), style = MaterialTheme.typography.bodyLarge,
+                    maxLines = 3, overflow = TextOverflow.Ellipsis)
+            }
+            Spacer(Modifier.height(if (wide) 20.dp else 10.dp))
             Row(Modifier.focusProperties { this.down = down }.onFocusChanged { onFocused(it.hasFocus) }
                 .then(if (wide) Modifier else Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState())),
                 horizontalArrangement = Arrangement.spacedBy(if (wide) 12.dp else 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                Button(onClick = onPlay, modifier = Modifier.focusRequester(focus), shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(containerColor = Accent1, contentColor = Color.White)) {
-                    Icon(Icons.Rounded.PlayArrow, null); Spacer(Modifier.width(6.dp)); Text("Oynat", fontWeight = FontWeight.Bold)
+                Button(onClick = onPlay, modifier = Modifier.focusRequester(focus)
+                    .then(if (wide) Modifier.shadow(16.dp, CircleShape, ambientColor = Accent1, spotColor = Accent1) else Modifier), shape = CircleShape,
+                    contentPadding = if (wide) PaddingValues(horizontal = 30.dp, vertical = 12.dp) else ButtonDefaults.ContentPadding,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF01622), contentColor = Color.White)) {
+                    Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(if (wide) 28.dp else 24.dp)); Spacer(Modifier.width(6.dp))
+                    Text("Oynat", fontWeight = FontWeight.Bold, style = if (wide) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelLarge)
                 }
                 // Detaylar ve Listeye Ekle ayrı, yarı saydam yuvarlak düğmeler (sahibin tasarımı 2026-12-12)
-                Button(onClick = onInfo, shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.18f), contentColor = Color.White)) {
-                    Icon(Icons.Rounded.Info, null, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(6.dp)); Text("Detaylar", fontWeight = FontWeight.SemiBold)
+                val dark = Color(0xFF1A1A1A).copy(alpha = 0.85f)
+                Button(onClick = onInfo, shape = CircleShape, border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.15f)),
+                    contentPadding = if (wide) PaddingValues(horizontal = 24.dp, vertical = 12.dp) else ButtonDefaults.ContentPadding,
+                    colors = ButtonDefaults.buttonColors(containerColor = dark, contentColor = Color.White)) {
+                    Icon(Icons.Outlined.Info, null, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(6.dp)); Text("Detaylar", fontWeight = FontWeight.SemiBold)
                 }
-                Button(onClick = onList, shape = CircleShape, contentPadding = PaddingValues(horizontal = 14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.18f), contentColor = Color.White)) {
+                Button(onClick = onList, shape = CircleShape, border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.15f)),
+                    contentPadding = PaddingValues(horizontal = if (wide) 24.dp else 14.dp, vertical = if (wide) 12.dp else 8.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = dark, contentColor = Color.White)) {
                     Icon(if (inList) Icons.Rounded.Check else Icons.Rounded.Add, null, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(4.dp))
-                    Text(if (inList) "Listemde" else "Listeye Ekle", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                    Text(if (inList) "Listemde" else "Listeme Ekle", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                 }
             }
         }
-        if (dots.first > 1) Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
+        // Sayfa noktaları: yuvarlak, seçili olan kırmızı (sahibin tasarımı 2026-12-15)
+        if (dots.first > 1) Row(Modifier.align(Alignment.BottomCenter).padding(bottom = if (wide) 14.dp else 4.dp), horizontalArrangement = Arrangement.spacedBy(if (wide) 14.dp else 6.dp),
             verticalAlignment = Alignment.CenterVertically) {
             repeat(dots.first) { k ->
-                Box(Modifier.width(if (k == dots.second) 22.dp else 8.dp).height(8.dp).clip(CircleShape)
-                    .background(if (k == dots.second) Accent1 else Color.White.copy(alpha = 0.6f)))
+                Box(Modifier.size(if (wide) 12.dp else 8.dp).clip(CircleShape)
+                    .background(if (k == dots.second) Color(0xFFFF2A35) else Color.White.copy(alpha = 0.85f)))
             }
         }
         }
