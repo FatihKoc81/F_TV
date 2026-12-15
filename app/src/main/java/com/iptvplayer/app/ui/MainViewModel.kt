@@ -344,7 +344,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var homeGenresState by mutableStateOf<List<Pair<String, List<Channel>>>>(emptyList())
     var homeGenres: List<Pair<String, List<Channel>>>
         get() = homeGenresState
-        private set(v) { homeGenresState = com.iptvplayer.app.Brand.pinRows(animationOnly(v), allSeries + allFilms + streamAll) }
+        private set(v) { homeGenresState = com.iptvplayer.app.Brand.pinRows(animationOnly(v.map { (g, l) -> g to l.filter(::filmRecentEnough) }.filter { it.second.isNotEmpty() }), allSeries + allFilms + streamAll) }
     /** Sevişme ağırlıklı filmler: yalnız kendi sıralarında (ana sayfada üstten 20. kategori, sahip 2026-12-12). */
     var steamyFilms by mutableStateOf<List<Channel>>(emptyList()); private set
     private var steamyBase: List<Channel> = emptyList()
@@ -496,8 +496,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     .takeIf { it.key == key && it.top.isNotEmpty() }
             }.getOrElse { homeSnapshotFile().delete(); null }
         } ?: return false
-        topFilms = snap.top; homeFilms = snap.home; homeGenres = snap.genres
-        steamyFilms = snap.steamy; homeSeries = snap.series; freeSeries = snap.freeSeries
+        topFilms = snap.top.filter(::filmRecentEnough); homeFilms = snap.home.filter(::filmRecentEnough); homeGenres = snap.genres
+        steamyFilms = snap.steamy.filter(::filmRecentEnough); homeSeries = snap.series; freeSeries = snap.freeSeries
         homeSnapshotShown = true; keepHomeRows = true
         return true
     }
@@ -611,8 +611,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val sF = shown.filter { it.kind != "show" }
             val sS = shown.filter { it.kind == "show" }
             // Sevişme ağırlıklı filmler tür sıralarında ve en yüksek puanlılarda en sona (sahip 2026-12-12)
-            val ready = interleave(if (inApp) yt.filterNot { isBroken(it) } else emptyList(), sF.filter { recentEnough(it) })
-            val films = com.iptvplayer.app.data.Adult.demoteSteamy(if (iF.isEmpty()) ready else interleave(iF, ready))
+            val ready = interleave(if (inApp) yt.filter { !isBroken(it) && filmRecentEnough(it) } else emptyList(), sF.filter { recentEnough(it) && filmRecentEnough(it) })
+            val iFr = iF.filter(::filmRecentEnough)
+            val films = com.iptvplayer.app.data.Adult.demoteSteamy(if (iFr.isEmpty()) ready else interleave(iFr, ready))
             val (steamy, clean) = films.partition(com.iptvplayer.app.data.Adult::isSteamy)
             val fS = com.iptvplayer.app.data.Adult.demoteSteamy(sS.filter { recentEnough(it) })
             Built(sF, sS, films, iS + if (inApp) arch else emptyList(), steamy, topRated(clean), clean.take(30), spreadRows(genreRows(clean)),
@@ -1124,6 +1125,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 const val MIN_YEAR = 1980
 
 /** Yılı (yoksa "1960'lar" gibi on yıl grubunu) 1980 ve sonrası mı; yılı bilinmeyenler kalır. */
+/** Filmlerde en eski yapım yılı (sahip 2026-12-15: "1995'ten önceki filmleri gösterme"); diziler MIN_YEAR ile kalır. */
+const val MIN_FILM_YEAR = 1995
+
+/** Film 1995 ve sonrası mı (dizi her zaman geçer; yılı bilinmeyen film kalır). */
+fun filmRecentEnough(c: Channel): Boolean {
+    if (c.isSeries || c.kind == "show") return true
+    val y = c.year ?: RX_GROUP_YEAR.find(c.group)?.groupValues?.get(1)?.toIntOrNull() ?: return true
+    return y >= MIN_FILM_YEAR
+}
+
 fun recentEnough(c: Channel): Boolean {
     val y = c.year ?: RX_GROUP_YEAR.find(c.group)?.groupValues?.get(1)?.toIntOrNull() ?: return true
     return y >= MIN_YEAR
