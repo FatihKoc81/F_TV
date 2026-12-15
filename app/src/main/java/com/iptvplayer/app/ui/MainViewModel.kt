@@ -715,9 +715,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val turkish = c.language == "tr" || Regex("yerli|türk|turk").containsMatchIn(g)
             if (!digital && turkish && (RX_TV_GROUP.containsMatchIn(g) || c.language == "tr")) tv += c
         }
-        return (listOf("En çok izlenen 100 dizi" to series.take(100), "Televizyon dizileri" to tv, "Netflix dizileri" to nf,
-            "Amazon Prime dizileri" to pr, "HBO Max dizileri" to hb, "Disney+ dizileri" to dn, "Turkcell TV+ dizileri" to tp,
-            "Aksiyon dizileri" to ak, "Çizgi film dizileri" to cz,
+        return (listOf("En çok izlenen 100 dizi" to series.take(100), "Televizyon dizileri" to tv, "Aksiyon dizileri" to ak,
+            "Netflix dizileri" to nf, "HBO Max dizileri" to hb, "Amazon Prime dizileri" to pr, "Disney+ dizileri" to dn, "Turkcell TV+ dizileri" to tp,
+            "Çizgi film dizileri" to cz,
             // geri kalan bütün diziler tek karışık sırada (sahip 2026-12-15); sıra her gün değişir
             "Karışık diziler" to run {
                 val used = HashSet<String>(); listOf(tv, nf, pr, hb, dn, tp, ak, cz).forEach { l -> l.forEach { used += it.url } }
