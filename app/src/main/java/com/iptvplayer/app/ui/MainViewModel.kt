@@ -546,9 +546,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** IPTV filmine hazır katalogdaki aynı filmin puanı, türleri, afişi ve özeti eklenir (kategoriler ve 1000 film listesi için). */
-    /** Sahip 2026-12-15: bu içerikler uygulamanın hiçbir sırasında gösterilmez. */
-    private val BLOCKED_TITLES = setOf("kimlergeldi")
-    private fun blocked(c: Channel) = c.name.lowercase(java.util.Locale("tr")).filter { it.isLetterOrDigit() }.let { n -> BLOCKED_TITLES.any { it in n } }
+    /** Sahip 2026-12-15: bu içerikler hiçbir sırada gösterilmez; yalnız adı aramaya yazılınca çıkar. */
+    private val BLOCKED_TITLES = listOf("kimlergeldi", "americanhorror", "ciplak", "alternativetherapy", "familyguy", "gilmoregirls",
+        "belaliasiklar", "loveoverboard", "kardashian", "ilizashlesinger")
+    private fun foldKey(n: String) = n.lowercase(java.util.Locale("tr")).map { when (it) { 'ş' -> 's'; 'ı' -> 'i'; 'ğ' -> 'g'; 'ü' -> 'u'; 'ö' -> 'o'; 'ç' -> 'c'; 'â' -> 'a'; 'î' -> 'i'; else -> it } }
+        .filter { it.isLetterOrDigit() }.joinToString("")
+    private fun blocked(c: Channel) = foldKey(c.name).let { n -> BLOCKED_TITLES.any { it in n } }
+    /** Sıralardan çıkarılan içerikler: yalnız aramada, adıyla bulunur. */
+    @Volatile private var hiddenTitles: List<Channel> = emptyList()
     private fun normTitle(n: String) = com.iptvplayer.app.data.M3uParser.cleanName(n)
         .replace(RX_YEAR_ANY, "").replace(RX_TAGS, "")
         .lowercase(java.util.Locale("tr")).filter { it.isLetterOrDigit() }
@@ -607,7 +612,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // Kayıtlı ana sayfa gösterilirken IPTV gelmeden yarım katalogla üzerine yazılmaz
         if (homeSnapshotShown) return
         val inApp = builtInCatalog; val redirect = redirectCatalog
-        val stream = streamAll.filterNot(::blocked); val yt = youtubeFilms.filterNot(::blocked); val iF = iptvFilms.filterNot(::blocked); val iS = iptvSeries.filterNot(::blocked); val arch = archiveSeries
+        val stream = streamAll.filterNot(::blocked); val yt = youtubeFilms.filterNot(::blocked); val iF = iptvFilms.filterNot(::blocked); val iS = iptvSeries.filterNot(::blocked);
+        hiddenTitles = (iptvSeries + iptvFilms + streamAll + youtubeFilms).filter(::blocked) val arch = archiveSeries
         val b = withContext(lowPrio) {
             // Aynı film birden çok platformda olabilir: bir kez gösterilir (sahip 2026-12-04)
             val shown = if (redirect) stream.distinctBy(::titleKey) else emptyList()
@@ -959,7 +965,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val q = searchQuery.trim()
         if (q.length < 2) return emptyList()
         return (streamFilms + streamSeries + freeSeries + youtubeFilms + freeFilms + allFilms + allSeries + homeLive + homeMovieChannels)
-            .filter { it.name.contains(q, true) || it.group.contains(q, true) }.distinctBy { it.url }.take(60)
+            .filter { it.name.contains(q, true) || it.group.contains(q, true) }
+            .plus(foldKey(q).let { k -> if (k.length < 3) emptyList() else hiddenTitles.filter { foldKey(it.name).contains(k) } })
+            .distinctBy { it.url }.take(60)
     }
 
     // ---- Ayarlar ve Özel Kanallar (şifreli)
