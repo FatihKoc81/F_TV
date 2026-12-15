@@ -548,7 +548,8 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
         val bottom = listState.layoutInfo.viewportEndOffset.toFloat()
         if (wide && userMoved.value && !heroHasFocus.value && (y < navPx - 1f || y + h > bottom + 1f)) {
             scrollJob?.cancel()
-            scrollJob = scope.launch { listState.animateScrollBy(y - navPx) }
+            // Tek, kısa ve sönümsüz kaydırma (sahip 2026-12-15: "yukarı aşağı basınca takılıyor")
+            scrollJob = scope.launch { listState.animateScrollBy(y - navPx, androidx.compose.animation.core.tween(240, easing = androidx.compose.animation.core.FastOutSlowInEasing)) }
         }
     }
     // 2026-12-06 (sahip videosu: açılışta sayfa yine bir sıra aşağı kayıp geri sıçradı): kumandaya basılana kadar odak
@@ -557,8 +558,14 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
     val pinnedSpec = remember(defaultSpec) {
         object : androidx.compose.foundation.gestures.BringIntoViewSpec {
             override val scrollAnimationSpec get() = defaultSpec.scrollAnimationSpec
-            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float =
-                if (!wide || userMoved.value) defaultSpec.calculateScrollDistance(offset, size, containerSize) else 0f
+            // TV: sıralar odak gelince kendini tek kaydırmayla üst barın altına alır (snap); TV'nin kendi "görünür yap" kaydırması
+            // onunla yarışıp sayfayı takılır gibi iki kez oynatıyordu (sahip 2026-12-15). Yalnız tamamen ekran dışındaki öğede devreye girer.
+            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = when {
+                !wide -> defaultSpec.calculateScrollDistance(offset, size, containerSize)
+                !userMoved.value -> 0f
+                offset + size <= 0f || offset >= containerSize -> defaultSpec.calculateScrollDistance(offset, size, containerSize)
+                else -> 0f
+            }
         }
     }
     androidx.compose.runtime.CompositionLocalProvider(LocalRowSnap provides snap, androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides pinnedSpec) {
@@ -993,7 +1000,11 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
 
 @Composable
 private fun LiveRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp, onPlay: (Int) -> Unit) {
-    Column {
+    val snapRow = LocalRowSnap.current
+    var rowTop by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    var rowH by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    Column(Modifier.onGloballyPositioned { rowTop = it.positionInRoot().y; rowH = it.size.height.toFloat() }
+        .onFocusChanged { if (it.hasFocus) snapRow(rowTop, rowH) }) {
         Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White,
             modifier = Modifier.padding(horizontal = pad, vertical = 4.dp))
         LazyRow(contentPadding = PaddingValues(horizontal = pad, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
