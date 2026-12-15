@@ -512,6 +512,9 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
     // tek kaydırma işi var, yenisi eskisini iptal eder; büyük film seçiliyken sayfa hep en başta durur
     var scrollJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val heroHasFocus = remember { mutableStateOf(false) }
+    // İBRAHİM kilidi (sahip 2026-12-15): ekrana çizilen sıralarda da Aksiyon'un ilk kartı Eşref Rüya (F TV'de değişiklik yok)
+    val pinnedGenres = remember(vm.homeGenres, vm.allSeries, vm.allFilms) { com.iptvplayer.app.Brand.pinRows(vm.homeGenres, vm.allSeries + vm.allFilms + vm.streamAll) }
+    val pinnedSeries = remember(vm.seriesSections, vm.allSeries) { com.iptvplayer.app.Brand.pinRows(vm.seriesSections, vm.allSeries + vm.streamAll) }
     val firstRowHasFocus = remember { mutableStateOf(false) }
     // 2026-12-03 (sahip videosu: açılışta sayfa aşağı kayıp sonra başa sıçrıyordu): kumandaya basılmadan önce gelen
     // ilk odak (TV bazen ilk sırayı seçiyor) sayfayı kaydırmaz; büyük filme anında (animasyonsuz) dönülür
@@ -623,8 +626,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
             // Film türleri: Aksiyon, Dram, Komedi, Aile, Animasyon, Gerilim, Bilim Kurgu, Tarih, Belgesel, Savaş, sonra diğerleri
             // Sevişme ağırlıklı filmler diğer sıralarda yok; hepsi üstten 20. kategoride bir arada (sahip 2026-12-12)
             // İBRAHİM kilidi (sahip 2026-12-15): ekrana çizilen sıralarda da Aksiyon'un ilk kartı Eşref Rüya
-            val genreRowsShown = remember(vm.homeGenres, vm.allSeries, vm.allFilms) {
-                com.iptvplayer.app.Brand.pinRows(vm.homeGenres, vm.allSeries + vm.allFilms + vm.streamAll) }.filter { it.second.size >= 4 }
+            val genreRowsShown = pinnedGenres.filter { it.second.size >= 4 }
             val before = (if (vm.topFilms.size >= 10) 1 else 0) + (if (kind == Tab.HOME && recentFilms.isNotEmpty()) 1 else 0)
             val steamyAt = if (vm.steamyFilms.size >= 4) (STEAMY_ROW - 1 - before).coerceIn(0, genreRowsShown.size) else -1
             genreRowsShown.forEachIndexed { gi, (genre, list) ->
@@ -668,7 +670,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
         }
         // Klasik diziler (1940'lar … 2020'ler, "Klasik Diziler") kaldırıldı (sahip 2026-12-15); IPTV dizileri kendi kategorileriyle
         // Sahip 2026-12-15: en çok izlenen 100 dizi, altında Türk TV dizileri, Netflix, Amazon Prime, HBO Max
-        if (kind == Tab.SERIES) com.iptvplayer.app.Brand.pinRows(vm.seriesSections, vm.allSeries + vm.streamAll).forEachIndexed { si, (title, list) ->
+        if (kind == Tab.SERIES) pinnedSeries.forEachIndexed { si, (title, list) ->
             item(key = "ss_$title") { ExpandRow(title, list.take(if (si == 0) 100 else 40), wide, pad, numbered = si == 0,
                 onAll = { vm.openAll(title, list, inTab = Tab.SERIES) }, onOpen = open) }
         }
