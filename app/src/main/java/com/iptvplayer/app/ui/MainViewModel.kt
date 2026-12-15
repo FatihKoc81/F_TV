@@ -340,7 +340,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Türkiye'de ücretsiz izlenebilen diziler (puhutv, JustWatch TV, Crunchyroll, Shahid…). */
     var freeSeries by mutableStateOf<List<Channel>>(emptyList()); private set
     /** Ana sayfa tür sıraları. Her atamada sahibin kalıcı kuralları uygulanır (sahip 2026-12-15: "ne olursa olsun değişmesin"):
-     *  animasyon yalnız Animasyon sırasında; İBRAHİM'de Aksiyon sırasının ilk kartı Eşref Rüya (kayıtlı ana sayfa dahil). */
+     *  animasyon yalnız Animasyon sırasında; İBRAHİM'de Aksiyon sırasının ilk kartı Eşref Tek (kayıtlı ana sayfa dahil). */
     private var homeGenresState by mutableStateOf<List<Pair<String, List<Channel>>>>(emptyList())
     var homeGenres: List<Pair<String, List<Channel>>>
         get() = homeGenresState

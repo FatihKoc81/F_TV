@@ -2,30 +2,30 @@ package com.iptvplayer.app
 
 import com.iptvplayer.app.data.Channel
 
-/** İBRAHİM (sahip 2026-12-14): Aksiyon sırasının ilk filmi yerine Eşref Rüya dizisi. Geri kalan her şey F TV ile aynı. */
+/** İBRAHİM (sahip 2026-12-14): Aksiyon sırasının ilk filmi yerine Eşref Tek dizisi (sahip 2026-12-15, önce Eşref Rüya idi). Geri kalan her şey F TV ile aynı. */
 object Brand {
     const val PIN_GENRE = "Aksiyon"
-    const val PIN_TITLE = "Eşref Rüya"
+    const val PIN_TITLE = "Eşref Tek"
 
-    /** Platform paketi yüklenemezse de görünsün diye paketteki kaydın kopyası (Prime Video). */
+    /** Platform paketi yüklenemezse de görünsün diye Prime Video kaydı (TMDB 337372). */
     val fallback = Channel(
-        name = PIN_TITLE, originalName = "Esref Rüya", kind = "show", year = 2025,
-        url = "primevideo://ts463519|https://app.primevideo.com/detail?gti=amzn1.dv.gti.f288ef70-1f7e-4345-825d-e034abc0e37a",
-        logo = "https://images.justwatch.com/poster/329362036/s332/esref-ruya.jpg",
-        backdrop = "https://images.justwatch.com/backdrop/327752482/s1440/esref-ruya.jpg",
-        group = "Aksiyon", genres = listOf("Aksiyon", "Suç", "Dram", "Gerilim"), runtime = 142, age = "16+",
-        score = 6.7, votes = 9571, cast = listOf("Çağatay Ulusoy", "Demet Özdemir", "Büşra Develi"), directors = listOf("Uluç Bayraktar"),
-        seasons = 2, episodes = 47,
-        description = "Eşref, çocukken uzaktan aşık olduğu ve \"Rüya\" adını verdiği kızı yıllarca ararken güçlü bir mafya üyesine dönüşür. " +
-            "İdealist bir müzisyen olan Nisan, Eşref’in işlettiği otelde gerçekleşen bir düğünde sahne almasıyla kendini büyük bir tehlikenin içinde bulur.",
+        name = PIN_TITLE, originalName = "Esref Tek", kind = "show", year = 2026,
+        url = "primevideo://tmdb337372|https://www.primevideo.com/search?phrase=E%C5%9Fref%20Tek",
+        logo = "https://image.tmdb.org/t/p/w342/e1hj14Ry0CnYeZfcheKbpt2LXXz.jpg",
+        backdrop = "https://image.tmdb.org/t/p/w1280/5cVCYkEhGyRCO7VuBttPY1q8BVl.jpg",
+        group = "Aksiyon", genres = listOf("Aksiyon", "Suç"), runtime = 120, age = "16+",
+        score = 8.3, votes = 6, cast = listOf("Çağatay Ulusoy", "Aybüke Pusat", "Görkem Sevindik"), directors = listOf("Ethem Özışık"),
+        seasons = 1, episodes = 8,
+        description = "Eşref Rüya evreninde geçen Eşref Tek, Eşref’in suç dünyasına adım attığı ilk yıllara ve Kadir’le kurduğu ittifaka odaklanır. " +
+            "Dizi, Eşref’i gelecekteki hâline dönüştüren geçmişini, seçimlerini ve ilişkilerini anlatır.",
     )
 
-    // Türkçe harfler sadeleşir: "Esref Ruya" / "EŞREF RÜYA" de eşleşir
+    // Türkçe harfler sadeleşir: "Esref Tek" / "EŞREF TEK" de eşleşir
     private fun key(n: String) = n.lowercase(java.util.Locale("tr"))
         .map { when (it) { 'ş' -> 's'; 'ü' -> 'u'; 'ğ' -> 'g'; 'ı' -> 'i'; 'ö' -> 'o'; 'ç' -> 'c'; 'â' -> 'a'; 'î' -> 'i'; else -> it } }
         .filter { it.isLetterOrDigit() }.joinToString("")
 
-    /** Uygulama içinde açılan Eşref Rüya (IPTV dizisi, arşiv, YouTube) önce; yoksa platform kaydı (yönlendirme açıksa açılır). */
+    /** Uygulama içinde açılan Eşref Tek (IPTV dizisi, arşiv, YouTube) önce; yoksa platform kaydı (yönlendirme açıksa açılır). */
     fun pick(all: List<Channel>): Channel {
         val k = key(PIN_TITLE)
         val same = all.filter { key(it.name).contains(k) }
@@ -35,7 +35,7 @@ object Brand {
 
     /**
      * KİLİT (sahip 2026-12-15: "nereye yazarsan yaz bir kilit koy; her ne olursa olsun açılan versiyonu hep Aksiyon'da ilk sırada"):
-     * adında "aksiyon" geçen her sırada ilk kart Eşref Rüya'dır (uygulamada açılan IPTV kaydı öncelikli). Zaten ilkse dokunulmaz.
+     * adında "aksiyon" geçen her sırada ilk kart Eşref Tek'tir (uygulamada açılan IPTV kaydı öncelikli). Zaten ilkse dokunulmaz.
      */
     fun pinRows(rows: List<Pair<String, List<Channel>>>, all: List<Channel>): List<Pair<String, List<Channel>>> {
         if (rows.none { isPinRow(it.first) }) return rows
