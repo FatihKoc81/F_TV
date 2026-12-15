@@ -606,8 +606,9 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
             ExpandRow("En yüksek puanlı 1000 film", vm.topFilms, wide, pad, numbered = !(wide && kind == Tab.HOME), firstFocus = rowFocus, firstReady = rowReady,
                 // Sahip 2026-12-15: üstte 1.5 cm, altta yarım cm boşluk vardı; afişler büyür, ekranda en çok 13 film.
                 // Büyük karta dokunulmaz: sıra-kart arası 2dp (8dp aralık - 6dp), sıranın dikey payı 3+3dp, altta 2dp
+                // Sahip 2026-12-15 (2): büyük kart yarım cm yukarı (üst pay 8→4dp), afişler ekranın altına kadar iner ve büyür
                 showHeader = !(wide && kind == Tab.HOME), topGap = if (wide && kind == Tab.HOME) (-6).dp else 0.dp,
-                rowHeight = if (wide && kind == Tab.HOME) (screenH - 8.dp - (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp - 24.dp) / HERO_RATIO_TV - 2.dp - 6.dp - 2.dp).coerceAtLeast(48.dp) else null,
+                rowHeight = if (wide && kind == Tab.HOME) (screenH - 4.dp - (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp - 24.dp) / HERO_RATIO_TV - 2.dp - 4.dp).coerceAtLeast(48.dp) else null,
                 onAll = { vm.openAll("En yüksek puanlı filmler", vm.topFilms) }, onOpen = open) }
         }
         // Güncelleme kartı ilk sıranın altında: büyük film ve ilk sıra ekrana sığsın
@@ -714,7 +715,7 @@ private fun HeroCard(c: Channel, wide: Boolean, height: Dp, pad: Dp, focus: Focu
     val shape = RoundedCornerShape(if (wide) 24.dp else 18.dp)
     // 2026-12-15 (sahibin F TV tasarımı): üst bar çerçevenin içinde, çerçeve baştan sona kırmızı neon ışıltılı
     val neon = SolidColor(Color(0xFFFF2A35))
-    Box((if (wide) Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp) else Modifier.padding(horizontal = pad))
+    Box((if (wide) Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp) else Modifier.padding(horizontal = pad))
         .fillMaxWidth().then(if (wide) Modifier.aspectRatio(HERO_RATIO_TV) else Modifier.height(height)) // 2026-12-15 (sahip): TV'de kart 2.06:1
         .shadow(24.dp, shape, ambientColor = Accent1, spotColor = Accent1)
         .clip(shape).border(if (wide) 2.5.dp else 2.dp, neon, shape)) {
@@ -932,7 +933,7 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
         androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides rowSpec) {
         LazyRow(state = rowState, modifier = (if (wide) Modifier.padding(horizontal = pad - 6.dp) else Modifier)
                 .focusProperties { if (wide) enter = { if (rowState.firstVisibleItemIndex == 0) firstReq else FocusRequester.Default } },
-            contentPadding = PaddingValues(horizontal = if (wide) 6.dp else pad, vertical = if (wide && rowHeight != null) 3.dp else 6.dp), horizontalArrangement = Arrangement.spacedBy(gap),
+            contentPadding = PaddingValues(start = if (wide) 6.dp else pad, end = if (wide) 6.dp else pad, top = if (wide && rowHeight != null) 3.dp else 6.dp, bottom = if (wide && rowHeight != null) 1.dp else 6.dp), horizontalArrangement = Arrangement.spacedBy(gap),
             verticalAlignment = Alignment.Bottom) {
             itemsIndexed(shown) { i, c ->
                 if (i == 0 && firstReady != null) androidx.compose.runtime.DisposableEffect(Unit) { firstReady.value = true; onDispose { firstReady.value = false } }
