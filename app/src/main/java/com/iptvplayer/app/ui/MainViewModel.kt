@@ -708,8 +708,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             for ((name, words) in EXTRA_ROWS) if (words.any { it in gen }) extra.getOrPut(name) { ArrayList() } += c
             if (jw) extra.getOrPut("JustWatch dizileri") { ArrayList() } += c
             if ("crime video" in g || "crimevideo" in g || "crime+" in g) extra.getOrPut("Crime Video dizileri") { ArrayList() } += c
-            val digital = keys.any { it in setOf("netflix", "prime", "hbomax", "disney", "appletv", "exxen", "gain", "tod", "tabii") }
-            if (!digital && (RX_TV_GROUP.containsMatchIn(g) || c.language == "tr")) tv += c
+            // Yalnız Türkiye'de televizyonda yayınlanan Türk dizileri (sahip 2026-12-15): Türkçe/yerli olmalı, dijital platform dizisi olmamalı
+            val digital = keys.any { it in setOf("netflix", "prime", "hbomax", "disney", "appletv", "exxen", "gain", "tod", "tabii", "tvplus",
+                "puhutv", "blutv", "dsmart", "tivibu", "mubi", "paramount", "viki", "shahid", "crunchyroll", "youtube") } ||
+                Regex("exxen|\\bgain\\b|blu ?tv|puhu|tabii|\\btod\\b|dijital|netflix|amazon|prime|disney|hbo|tv\\+|yabanc|foreign").containsMatchIn(g)
+            val turkish = c.language == "tr" || Regex("yerli|türk|turk").containsMatchIn(g)
+            if (!digital && turkish && (RX_TV_GROUP.containsMatchIn(g) || c.language == "tr")) tv += c
         }
         return (listOf("En çok izlenen 100 dizi" to series.take(100), "Televizyon dizileri" to tv, "Netflix dizileri" to nf,
             "Amazon Prime dizileri" to pr, "HBO Max dizileri" to hb, "Disney+ dizileri" to dn, "Turkcell TV+ dizileri" to tp,
