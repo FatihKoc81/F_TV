@@ -929,9 +929,22 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
                         Modifier.width(w).height(h)
                             .onFocusChanged {
                                 if (it.hasFocus) { focused = i; if (wide) rowScope.launch {
-                                    // Hedef: seçilen kart sıranın başında (Netflix gibi); gerçek kart genişliklerine göre tek kaydırma
-                                    if (kotlin.math.abs(i - rowState.firstVisibleItemIndex) > 12) rowState.scrollToItem(i)
-                                    else rowState.animateScrollToItem(i)
+                                    // Sahip 2026-12-15 ("tüm sıra hareket ediyor, etmesin"): sıra yerinde durur; yalnız seçilen kart genişler,
+                                    // önceki eski hâline döner. Genişleyen kart ekrandan taşacaksa sıra yalnız taşan kadar kayar.
+                                    val info = rowState.layoutInfo
+                                    val item = info.visibleItemsInfo.firstOrNull { v -> v.index == i }
+                                    if (item == null) { rowState.scrollToItem(i); return@launch }
+                                    val full = with(density) { (h * 16 / 9).toPx() }
+                                    val end = info.viewportEndOffset - info.afterContentPadding
+                                    val start = info.viewportStartOffset + info.beforeContentPadding
+                                    // soldaki genişlemiş kart eski hâline dönerken bu kart sola kayar: hedef konum ona göre
+                                    val posterPx = with(density) { tvPoster.toPx() }
+                                    val shrink = info.visibleItemsInfo.filter { v -> v.index < i }.sumOf { v -> (v.size - posterPx).coerceAtLeast(0f).toDouble() }.toInt()
+                                    val over = item.offset - shrink + full - end
+                                    when {
+                                        item.offset - shrink < start -> rowState.animateScrollBy((item.offset - shrink - start).toFloat(), androidx.compose.animation.core.tween(ROW_ANIM_MS, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+                                        over > 0f -> rowState.animateScrollBy(over, androidx.compose.animation.core.tween(ROW_ANIM_MS, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+                                    }
                                 } }
                                 else if (focused == i) focused = -1
                             }
