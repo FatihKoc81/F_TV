@@ -1134,10 +1134,24 @@ private fun DetailsOverlay(vm: MainViewModel, c: Channel, wide: Boolean) {
                 Spacer(Modifier.height(6.dp))
                 if (vm.dubEnabled && (Lang.isForeign(c.language) || c.language == null) && !com.iptvplayer.app.data.FreeSource.isFree(c.url) && !com.iptvplayer.app.data.StreamSource.isStream(c.url))
                     action(Icons.Rounded.Mic, "Türkçe dublajlı izle") { touched = true; val (q, qi) = vm.playQueue(c); PlayerActivity.start(context, q, qi, dub = true) }
+            } else {
+                // Dizide de Oynat (sahip 2026-12-15: "Oynat çıkmadı"): ilk bölümden başlar, sıradaki bölümler kuyrukta
+                val eps = vm.episodes
+                Row(
+                    Modifier.width(if (wide) 340.dp else 260.dp).focusRequester(playFocus)
+                        .tvCard(outline = false, shape = CircleShape) { touched = true; if (!eps.isNullOrEmpty()) PlayerActivity.start(context, eps, 0) }
+                        .background(if (eps.isNullOrEmpty()) Color.White.copy(alpha = 0.6f) else Color.White).padding(horizontal = 18.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Rounded.PlayArrow, null, tint = Color.Black); Spacer(Modifier.width(8.dp))
+                    Text(when { eps == null && vm.episodesError == null -> "Bölümler yükleniyor…"; eps.isNullOrEmpty() -> "Bölüm bulunamadı"; else -> "Oynat" },
+                        color = Color.Black, fontWeight = FontWeight.Bold)
+                }
+                Spacer(Modifier.height(6.dp))
             }
             // Listeme ekle ve Kapat yan yana
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(if (c.isSeries) Modifier.focusRequester(playFocus) else Modifier) {
+                Box {
                     action(if (vm.inMyList(c)) Icons.Rounded.Check else Icons.Rounded.Add, if (vm.inMyList(c)) "Listemde" else "Listeme ekle") { touched = true; vm.toggleMyList(c) }
                 }
                 Spacer(Modifier.width(8.dp))
