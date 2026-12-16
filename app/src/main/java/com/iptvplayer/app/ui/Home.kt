@@ -309,10 +309,12 @@ val LocalFirstItemFocus = androidx.compose.runtime.staticCompositionLocalOf<Pair
 /** TV'de sıra kartlarının yüksekliği ve altındaki bilgi alanı. */
 private val ROW_CARD_TV = 124.dp
 /** TV: bir sırada görünen kart sayısı ve kartlar arası boşluk. */
-private const val ROW_VISIBLE = 10
+private const val ROW_VISIBLE = 8 // sahip 2026-12-16: sırada 8 film
 /** TV ana sayfa ilk sırası: ekranda en çok 13 film (sahip 2026-12-15). */
 private const val ROW_VISIBLE_HOME = 13
 private val ROW_GAP_TV = 14.dp
+/** TV sıra başlığı yüksekliği (sabit: 3 sıra tam sığsın). */
+private val ROW_HEADER_TV = 30.dp
 
 /** Bir sıraya odak gelince o sırayı üst barın hemen altına kaydırır (y: sıranın ekrandaki üst kenarı, piksel). */
 private val LocalRowSnap = androidx.compose.runtime.staticCompositionLocalOf<(androidx.compose.ui.layout.LayoutCoordinates?) -> Unit> { { } }
@@ -911,10 +913,12 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
     var focused by remember(list) { mutableIntStateOf(-1) }
     // TV: ekranda tam 8 kart; sağda ve solda eşit boşluk, kartlar arası eşit aralık (sahip isteği 2026-11-30)
     val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
-    val gap = if (wide) ROW_GAP_TV else 8.dp
-    // rowHeight: TV ana sayfanın ilk sırası 2.06:1 büyük kartın altına sığacak kadar küçük afişler (sahip 2026-12-15)
-    val tvPoster = if (wide && rowHeight != null) (screenW - pad * 2 - gap * (ROW_VISIBLE_HOME - 1)) / ROW_VISIBLE_HOME
-        else (screenW - pad * 2 - gap * (ROW_VISIBLE - 1)) / ROW_VISIBLE
+    // Sahip 2026-12-16: ekrana tam 3 sıra (üst barın altı / 3), sırada 8 film, afiş oranı 0.8 korunur, aralıklar eşit
+    val slotH = (screenH - navHeight(wide)) / 3
+    val fitH = slotH - ROW_HEADER_TV - 12.dp
+    val tvPoster = if (wide && rowHeight != null) (screenW - pad * 2 - ROW_GAP_TV * (ROW_VISIBLE_HOME - 1)) / ROW_VISIBLE_HOME
+        else minOf((screenW - pad * 2 - ROW_GAP_TV * (ROW_VISIBLE - 1)) / ROW_VISIBLE, fitH * 0.8f)
+    val gap = if (!wide) 8.dp else if (rowHeight != null) ROW_GAP_TV else (screenW - pad * 2 - tvPoster * ROW_VISIBLE) / (ROW_VISIBLE - 1)
     val h = if (wide) rowHeight ?: (tvPoster / 0.8f) else 160.dp
     val density = androidx.compose.ui.platform.LocalDensity.current
     val rowState = androidx.compose.foundation.lazy.rememberLazyListState()
@@ -942,7 +946,7 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
             layout(p.width, (p.height + gapPx).coerceAtLeast(0)) { p.place(0, gapPx) }
         }.onGloballyPositioned { rowCoords = it }
         .onFocusChanged { if (it.hasFocus) snapRow(rowCoords) else if (wide && rowState.firstVisibleItemIndex > 0) rowScope.launch { rowState.scrollToItem(0) } }) {
-        if (showHeader) Row(Modifier.fillMaxWidth().padding(start = pad, end = if (wide) pad else pad / 2), verticalAlignment = Alignment.CenterVertically) {
+        if (showHeader) Row(Modifier.fillMaxWidth().then(if (wide) Modifier.height(ROW_HEADER_TV) else Modifier).padding(start = pad, end = if (wide) pad else pad / 2), verticalAlignment = Alignment.CenterVertically) {
             Text(if (numbered) "🔥 $title" else title, style = if (wide) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.weight(1f).padding(vertical = if (wide) 0.dp else 4.dp))
             // TV: kırmızı çerçeveli "Tümünü Gör ›"
