@@ -72,14 +72,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         com.iptvplayer.app.player.PlayerActivity.iptvMatch = { c -> iptvVersionOf(c) }
         // Oynatıcıda "Önerilen videolar" (sahip 2026-12-16): aynı türden en iyi filmler, yetmezse en yüksek puanlılar.
         // Yalnız uygulama içinde oynayanlar (IPTV ya da YouTube); animasyon kuralı: animasyon filmine yalnız animasyon önerilir
-        val suggestFn: (Channel) -> List<Channel> = { c ->
+        val suggestFn: (Channel) -> List<Pair<String, List<Channel>>> = { c ->
             fun playable(x: Channel) = !x.isSeries && x.kind != "live" && x.url != c.url &&
                 (x.url.startsWith("http") || x.url.startsWith("youtube://")) && !com.iptvplayer.app.data.StreamSource.isStream(x.url) &&
                 !com.iptvplayer.app.data.FreeSource.isFree(x.url) && !com.iptvplayer.app.data.Adult.isSteamy(x)
             val anim = "Animasyon" in c.genres
             val base = runCatching { similarTo(c) }.getOrDefault(emptyList()).filter(::playable)
             val fill = topFilms.asSequence().filter { playable(it) && ("Animasyon" in it.genres) == anim }.take(40).toList()
-            (base + fill).distinctBy { it.url }.take(24)
+            val first = (base + fill).distinctBy { it.url }.take(24)
+            // Altında başka sıralar (sahip 2026-12-16: "aşağı bi daha basınca altta başka videolar da olsun"):
+            // en yüksek puanlılar, sonra ana sayfanın tür sıraları; animasyon filminde yalnız Animasyon sırası
+            val seen = HashSet(first.map { it.url })
+            fun row(title: String, list: Sequence<Channel>): Pair<String, List<Channel>>? =
+                list.filter { playable(it) && seen.add(it.url) }.take(20).toList().takeIf { it.size >= 4 }?.let { title to it }
+            val rows = mutableListOf<Pair<String, List<Channel>>>()
+            if (first.isNotEmpty()) rows += "Önerilen videolar" to first
+            row("En yüksek puanlı filmler", topFilms.asSequence().filter { ("Animasyon" in it.genres) == anim })?.let { rows += it }
+            for ((g, list) in homeGenres) {
+                if (rows.size >= 8) break
+                if ((g == "Animasyon") != anim) continue
+                row(genreLabel(g), list.asSequence().filter { ("Animasyon" in it.genres) == anim })?.let { rows += it }
+            }
+            rows
         }
         com.iptvplayer.app.player.PlayerActivity.suggest = suggestFn
         Updater.onError = { msg -> viewModelScope.launch { updateMessage = msg } }

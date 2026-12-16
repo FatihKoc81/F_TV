@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -47,6 +48,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import kotlinx.coroutines.launch
 import com.iptvplayer.app.data.Channel
 import com.iptvplayer.app.data.M3uParser
 import com.iptvplayer.app.ui.tvCard
@@ -56,77 +58,102 @@ import com.iptvplayer.app.ui.tvCard
  * tekrar aşağı → şeride girilir, sağ/sol ile seçilir, OK ile açılır; yukarı / Geri şeritten çıkar.
  */
 class SuggestState {
-    var items by mutableStateOf<List<Channel>>(emptyList())
+    /** Sıralar: (başlık, videolar). İlki "Önerilen videolar". */
+    var items by mutableStateOf<List<Pair<String, List<Channel>>>>(emptyList())
     /** Şerit ekranda (odak oynatıcıda olabilir). */
     var shown by mutableStateOf(false)
     /** Odak şeritteki kartlarda. */
     var focused by mutableStateOf(false)
-    /** Şeride girmek için istek sayacı (her artışta ilk/son seçilen karta odak). */
+    /** Odaktaki sıra (0 = ilk sıra). */
+    var row by mutableStateOf(0)
+    /** Şeride girmek için istek sayacı (her artışta ilk sıraya odak). */
     var enterTick by mutableStateOf(0)
-    fun enter() { shown = true; enterTick++ }
-    fun hide() { shown = false; focused = false }
+    fun enter() { shown = true; row = 0; enterTick++ }
+    fun hide() { shown = false; focused = false; row = 0 }
 }
-
-/** Panel yüksekliği: ekran yüksekliğinin ~%42'si. */
-fun suggestPanelHeight(screenH: Dp): Dp = screenH * 0.42f
 
 @Composable
 fun SuggestionPanel(s: SuggestState, onPlay: (Channel) -> Unit, onExit: () -> Unit, modifier: Modifier = Modifier) {
     AnimatedVisibility(s.shown && s.items.isNotEmpty(), modifier = modifier,
         enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val maxHeight = this.maxHeight
             val screenW = maxWidth
             val cardW = (screenW - 48.dp * 2 - 16.dp * 3) / 4.3f
-            val firstFocus = remember { FocusRequester() }
-            var last by remember { mutableStateOf(0) }
-            val reqs = remember(s.items) { List(s.items.size) { FocusRequester() } }
+            // Bir sıranın yüksekliği: başlık + 16:9 kart + iki satır yazı
+            val rowH = 40.dp + cardW * 9f / 16f + 16.dp + 62.dp
+            val rows = s.items
+            // Her sıranın her kartı için seçici; her sırada son seçilen kart hatırlanır
+            val reqs = remember(rows) { rows.map { (_, l) -> List(l.size) { FocusRequester() } } }
+            val lastIn = remember(rows) { IntArray(rows.size) }
             val listState = rememberLazyListState()
-            LaunchedEffect(s.enterTick) {
-                if (s.enterTick > 0) {
-                    val i = last.coerceIn(0, (s.items.size - 1).coerceAtLeast(0))
-                    runCatching { listState.scrollToItem(i) }
-                    runCatching { (reqs.getOrNull(i) ?: firstFocus).requestFocus() }
+            val scope = androidx.compose.runtime.rememberCoroutineScope()
+            fun focusRow(r: Int) {
+                val k = r.coerceIn(0, rows.size - 1)
+                scope.launch {
+                    s.row = k
+                    runCatching { listState.animateScrollToItem(k) }
+                    val i = lastIn.getOrElse(k) { 0 }.coerceIn(0, (reqs[k].size - 1).coerceAtLeast(0))
+                    runCatching { reqs[k][i].requestFocus() }
                 }
             }
-            Column(Modifier.fillMaxWidth()
-                .background(Brush.verticalGradient(0f to Color.Transparent, 0.25f to Color.Black.copy(alpha = 0.75f), 1f to Color.Black.copy(alpha = 0.92f)))
-                .padding(top = 28.dp, bottom = 18.dp)
+            LaunchedEffect(s.enterTick) { if (s.enterTick > 0) { runCatching { listState.scrollToItem(0) }; focusRow(0) } }
+            // İlk sırada panel alt kısımda; aşağı inince ekranı kaplar, sıralar alt alta görünür (YouTube gibi)
+            val deep = s.focused && s.row > 0
+            val panelH by androidx.compose.animation.core.animateDpAsState(
+                if (deep) maxHeight else minOf(rowH + 34.dp, maxHeight * 0.55f), label = "panelH")
+            Column(Modifier.fillMaxWidth().height(panelH)
+                .background(Brush.verticalGradient(0f to Color.Transparent, 0.18f to Color.Black.copy(alpha = if (deep) 0.9f else 0.75f), 1f to Color.Black.copy(alpha = 0.95f)))
+                .padding(top = 24.dp)
                 .onPreviewKeyEvent {
                     if (it.type != KeyEventType.KeyDown || !s.focused) return@onPreviewKeyEvent false
                     when (it.key) {
-                        Key.DirectionUp -> { onExit(); true }
-                        Key.DirectionDown -> true // en alttayız: odak dışarı kaçmasın
+                        Key.DirectionUp -> { if (s.row == 0) onExit() else focusRow(s.row - 1); true }
+                        Key.DirectionDown -> { if (s.row < rows.size - 1) focusRow(s.row + 1); true }
                         else -> false
                     }
                 }) {
-                Text("Önerilen videolar", color = Color.White, fontWeight = FontWeight.Bold,
-                    style = androidx.compose.material3.MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 48.dp, bottom = 10.dp))
-                LazyRow(state = listState, contentPadding = PaddingValues(horizontal = 48.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    modifier = Modifier.onFocusChanged { s.focused = it.hasFocus }) {
-                    itemsIndexed(s.items, key = { _, c -> c.url }) { i, c ->
-                        Column(Modifier.width(cardW)) {
-                            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)
-                                .focusRequester(reqs.getOrElse(i) { firstFocus })
-                                .onFocusChanged { f -> if (f.isFocused) last = i }
-                                .tvCard(outline = true, shape = RoundedCornerShape(10.dp)) { onPlay(c) }
-                                .background(Color(0xFF202024))) {
-                                AsyncImage(model = c.backdrop ?: c.logo, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.6f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.7f))))
-                                c.year?.let { y -> Text("$y", color = Color.White, style = androidx.compose.material3.MaterialTheme.typography.labelMedium,
-                                    modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp).background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp)) }
+                LazyColumn(state = listState, userScrollEnabled = false, modifier = Modifier.fillMaxWidth().weight(1f)
+                    .onFocusChanged { s.focused = it.hasFocus }) {
+                    itemsIndexed(rows, key = { i, _ -> i }) { r, (title, list) ->
+                        Column(Modifier.fillMaxWidth().height(rowH)) {
+                            Text(title, color = Color.White, fontWeight = FontWeight.Bold,
+                                style = androidx.compose.material3.MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 48.dp, bottom = 6.dp))
+                            val rowState = rememberLazyListState()
+                            LazyRow(state = rowState, contentPadding = PaddingValues(horizontal = 48.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                                itemsIndexed(list, key = { _, c -> c.url }) { i, c ->
+                                    SuggestCard(c, cardW, reqs[r][i],
+                                        onFocused = { s.row = r; if (r < lastIn.size) lastIn[r] = i }) { onPlay(c) }
+                                }
                             }
-                            Spacer(Modifier.height(8.dp))
-                            Text(M3uParser.cleanName(c.name).replace(Regex("\\s*\\(\\d{4}\\)$"), ""), color = Color.White, fontWeight = FontWeight.SemiBold,
-                                maxLines = 2, overflow = TextOverflow.Ellipsis, style = androidx.compose.material3.MaterialTheme.typography.titleSmall)
-                            val meta = listOfNotNull(c.genres.firstOrNull() ?: c.group.takeIf { it.isNotBlank() },
-                                c.score?.let { "★ %.1f".format(it) }).joinToString(" • ")
-                            if (meta.isNotEmpty()) Text(meta, color = Color.White.copy(alpha = 0.65f), maxLines = 1,
-                                overflow = TextOverflow.Ellipsis, style = androidx.compose.material3.MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SuggestCard(c: Channel, cardW: Dp, req: FocusRequester, onFocused: () -> Unit, onClick: () -> Unit) {
+    Column(Modifier.width(cardW)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+            .focusRequester(req)
+            .onFocusChanged { f -> if (f.isFocused) onFocused() }
+            .tvCard(outline = true, shape = RoundedCornerShape(10.dp), onClick = onClick)
+            .background(Color(0xFF202024))) {
+            AsyncImage(model = c.backdrop ?: c.logo, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.6f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.7f))))
+            c.year?.let { y -> Text("$y", color = Color.White, style = androidx.compose.material3.MaterialTheme.typography.labelMedium,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp).background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp)) }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(M3uParser.cleanName(c.name).replace(Regex("\\s*\\(\\d{4}\\)$"), ""), color = Color.White, fontWeight = FontWeight.SemiBold,
+            maxLines = 2, overflow = TextOverflow.Ellipsis, style = androidx.compose.material3.MaterialTheme.typography.titleSmall)
+        val meta = listOfNotNull(c.genres.firstOrNull() ?: c.group.takeIf { it.isNotBlank() },
+            c.score?.let { "★ %.1f".format(it) }).joinToString(" • ")
+        if (meta.isNotEmpty()) Text(meta, color = Color.White.copy(alpha = 0.65f), maxLines = 1,
+            overflow = TextOverflow.Ellipsis, style = androidx.compose.material3.MaterialTheme.typography.bodySmall)
     }
 }

@@ -679,7 +679,7 @@ class PlayerActivity : ComponentActivity() {
         /** Aynı filmin bizim IPTV'deki kaydı (MainViewModel kurar). */
         @Volatile var iptvMatch: ((Channel) -> Channel?)? = null
         /** Önerilen videolar (MainViewModel kurar; arka iş parçacığında çağrılır). */
-        @Volatile var suggest: ((Channel) -> List<Channel>)? = null
+        @Volatile var suggest: ((Channel) -> List<Pair<String, List<Channel>>>)? = null
 
         fun start(context: Context, list0: List<Channel>, index: Int, dub: Boolean = false) {
             // Sahip 2026-12-15: film bizim IPTV'de varsa YouTube'a/platforma gitmeden IPTV'den açılır; yalnız bizde olmayan YouTube'dan
