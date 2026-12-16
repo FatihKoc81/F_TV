@@ -1058,6 +1058,7 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
 }
 
 @Composable
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 private fun LiveRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp, onPlay: (Int) -> Unit) {
     val snapRow = LocalRowSnap.current
     var rowCoords by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
