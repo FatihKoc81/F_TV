@@ -261,7 +261,7 @@ object TvFocus {
     /** Ekran kapanınca eski ekranın odak bağlantıları bırakılır (yoksa eski ekran ve katalog bellekte kalıyordu). */
     fun reset() {
         anyFocus = false; navFocused = false
-        hero = null; firstRow = null; firstRowReady = { false }
+        hero = null; firstRow = null; firstRowReady = { false }; blockNav = { false }
         fallback = null; fallbackReady = { false }
     }
 
@@ -271,6 +271,8 @@ object TvFocus {
     var hero: FocusRequester? = null
     var firstRow: FocusRequester? = null
     var firstRowReady: () -> Boolean = { false }
+    /** Sayfa aşağıdayken yukarı ok üst menüye kaçmasın (sahip videosu 2026-12-16: "gene dondu" — seçici menüye gidiyordu). */
+    var blockNav: () -> Boolean = { false }
     /** Ekrandaki başka ızgara (Canlı TV vb.) ilk öğesi. */
     var fallback: FocusRequester? = null
     var fallbackReady: () -> Boolean = { false }
@@ -317,6 +319,7 @@ private val LocalRowSnap = androidx.compose.runtime.staticCompositionLocalOf<(an
 
 // ---------------------------------------------------------------- Üst menü
 
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun TopNav(vm: MainViewModel, wide: Boolean, onSettings: () -> Unit, onHelp: () -> Unit, down: FocusRequester) {
     // Sahibin tasarımı (2026-12-12): logo | ara + mikrofon tek kapsülde | kırmızı seçili sekmeler kapsülü; sağdaki simgeler yok
@@ -329,6 +332,7 @@ private fun TopNav(vm: MainViewModel, wide: Boolean, onSettings: () -> Unit, onH
         Modifier.fillMaxWidth()
             .then(if (wide) Modifier else Modifier.background(Background))
             .onFocusChanged { TvFocus.navFocused = it.hasFocus }.then(navDown)
+            .focusProperties { enter = { d -> if (d == androidx.compose.ui.focus.FocusDirection.Up && TvFocus.blockNav()) FocusRequester.Cancel else FocusRequester.Default } }
             .padding(start = if (wide) 40.dp else 8.dp, end = if (wide) 40.dp else 8.dp, top = if (wide) 18.dp else 8.dp, bottom = if (wide) 4.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -472,7 +476,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
     val rowReady = remember { mutableStateOf(false) }
     androidx.compose.runtime.DisposableEffect(Unit) {
         TvFocus.hero = firstFocus; TvFocus.firstRow = rowFocus; TvFocus.firstRowReady = { rowReady.value }
-        onDispose { if (TvFocus.hero === firstFocus) { TvFocus.hero = null; TvFocus.firstRow = null; TvFocus.firstRowReady = { false } } }
+        onDispose { if (TvFocus.hero === firstFocus) { TvFocus.hero = null; TvFocus.firstRow = null; TvFocus.firstRowReady = { false }; TvFocus.blockNav = { false } } }
     }
     val open: (Channel) -> Unit = { vm.showDetails(it) }
     fun playLive(list: List<Channel>, i: Int) = PlayerActivity.start(context, list, i)
@@ -519,6 +523,10 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
     val userMoved = remember { mutableStateOf(false) }
     var lastVertical by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
     fun atTop() = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
+    androidx.compose.runtime.DisposableEffect(listState) {
+        TvFocus.blockNav = { wide && !heroHasFocus.value && !firstRowHasFocus.value && !atTop() }
+        onDispose { TvFocus.blockNav = { false } }
+    }
     // 2026-12-02 (sahip videosu: aşağı inip yukarı çıkınca sayfa bir tık aşağıda kalıyordu, yukarı tuşu düzeltmiyordu):
     // odağın kendi "görünür yap" kaydırması bu animasyonu kesebiliyor; kesilirse kısa beklemeden sonra sayfa en başa atlanır
     fun scrollTop() {
