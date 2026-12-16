@@ -550,21 +550,19 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
         }
         return true
     }
-    // Sahip 2026-12-16 ("yukarı aşağı yaparken sıralar yarıda kalıyor, donuyor"): seçilen sıra HER ZAMAN üst barın hemen altına
-    // hizalanır. Konum odak anında taze ölçülür (eski kayıtlı konum yarım kaydırma bırakıyordu); hızlı basışta önceki kaydırma
-    // iptal edilse de yeni kaydırma kalan mesafeyi baştan hesaplar, sonunda kalan fark tek adımda kapatılır.
+    // Sahip 2026-12-16: seçilen sıra ekranın ORTASINA gelir (üst barın altı ile ekran altı arası); tek, yumuşak kaydırma.
+    // Konum odak anında taze ölçülür; hızlı basışta yeni kaydırma kalan mesafeyi baştan hesaplar (zıplama yok)
     val snap: (androidx.compose.ui.layout.LayoutCoordinates?) -> Unit = { lc ->
         if (wide && userMoved.value && !heroHasFocus.value && lc != null && lc.isAttached) {
             scrollJob?.cancel()
             scrollJob = scope.launch {
-                fun delta() = if (lc.isAttached) lc.positionInRoot().y - navPx else 0f
-                val d = delta()
-                if (kotlin.math.abs(d) > 1f) {
-                    try { listState.animateScrollBy(d, androidx.compose.animation.core.tween(200, easing = androidx.compose.animation.core.FastOutSlowInEasing)) }
-                    catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                fun delta(): Float {
+                    if (!lc.isAttached) return 0f
+                    val center = (navPx + listState.layoutInfo.viewportEndOffset) / 2f
+                    return lc.positionInRoot().y + lc.size.height / 2f - center
                 }
-                val rest = delta()
-                if (kotlin.math.abs(rest) > 1f) listState.scrollBy(rest)
+                val d = delta()
+                if (kotlin.math.abs(d) > 2f) listState.animateScrollBy(d, androidx.compose.animation.core.tween(260, easing = androidx.compose.animation.core.LinearOutSlowInEasing))
             }
         }
     }
@@ -610,7 +608,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
                 else -> false
             }
         }, state = listState,
-        contentPadding = PaddingValues(top = if (wide) 0.dp else navHeight(wide), bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(if (wide) 8.dp else 16.dp)) {
+        contentPadding = PaddingValues(top = if (wide) 0.dp else navHeight(wide), bottom = if (wide) screenH / 2 else 32.dp), verticalArrangement = Arrangement.spacedBy(if (wide) 0.dp else 16.dp)) {
         item {
             val hero = heroes.getOrNull(heroIndex)
             if (hero != null) HeroCard(hero, wide, heroH, pad, firstFocus, onFocused = { f -> heroHasFocus.value = f; if (f) scrollTop() }, down = if (rowReady.value) rowFocus else FocusRequester.Default,
@@ -635,7 +633,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
                 // Sahip 2026-12-15: üstte 1.5 cm, altta yarım cm boşluk vardı; afişler büyür, ekranda en çok 13 film.
                 // Büyük karta dokunulmaz: sıra-kart arası 2dp (8dp aralık - 6dp), sıranın dikey payı 3+3dp, altta 2dp
                 // Sahip 2026-12-15 (2): büyük kart yarım cm yukarı (üst pay 8→4dp), afişler ekranın altına kadar iner ve büyür
-                showHeader = !(wide && kind == Tab.HOME), topGap = if (wide && kind == Tab.HOME) (-6).dp else 0.dp,
+                showHeader = !(wide && kind == Tab.HOME), topGap = if (wide && kind == Tab.HOME) 2.dp else 0.dp, // sıralar arası boşluk kalktı (2026-12-16): -6+8
                 rowHeight = if (wide && kind == Tab.HOME) (screenH - 4.dp - (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp - 24.dp) / HERO_RATIO_TV - 2.dp - 4.dp).coerceAtLeast(48.dp) else null,
                 onAll = { vm.openAll("En yüksek puanlı filmler", vm.topFilms) }, onOpen = open) } }
         }
@@ -938,14 +936,14 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
         .onFocusChanged { if (it.hasFocus) snapRow(rowCoords) else if (wide && rowState.firstVisibleItemIndex > 0) rowScope.launch { rowState.scrollToItem(0) } }) {
         if (showHeader) Row(Modifier.fillMaxWidth().padding(start = pad, end = if (wide) pad else pad / 2), verticalAlignment = Alignment.CenterVertically) {
             Text(if (numbered) "🔥 $title" else title, style = if (wide) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.weight(1f).padding(vertical = 4.dp))
+                fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.weight(1f).padding(vertical = if (wide) 0.dp else 4.dp))
             // TV: kırmızı çerçeveli "Tümünü Gör ›"
             // Kırmızı çerçeveli "Tümünü Gör ›" (sahibin tasarımı)
             if (onAll != null) Text("Tümünü Gör  ›", color = Color.White, fontWeight = FontWeight.SemiBold,
                 style = if (wide) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.focusRequester(allFocus).tvCard(outline = false, shape = CircleShape, onClick = onAll)
                     .border(1.5.dp, Accent1, CircleShape).background(Color.Black.copy(alpha = 0.3f))
-                    .padding(horizontal = if (wide) 16.dp else 12.dp, vertical = 6.dp))
+                    .padding(horizontal = if (wide) 16.dp else 12.dp, vertical = if (wide) 2.dp else 6.dp))
         }
         // Seçilen kart sıranın başına kayar ve genişler, diğerleri dar kalır (sahip isteği 2026-11-30)
         // TV: sıra kenar boşluklarının içinde kalır (9. kart sağ boşluğa taşmaz); 6dp pay seçili kartın büyümesi için
