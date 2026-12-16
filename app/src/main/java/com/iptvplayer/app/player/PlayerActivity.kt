@@ -361,6 +361,11 @@ class PlayerActivity : ComponentActivity() {
             else androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
         }
         override fun back() = finish()
+        override fun playSuggestion(c: Channel) {
+            cs.suggest.hide()
+            // Yeni oynatıcı açılır (YouTube filmi YouTube oynatıcısında), bu kapanır
+            start(this@PlayerActivity, listOf(c), 0); finish()
+        }
         override fun rate(r: Int) {
             val url = channels.getOrNull(index)?.url ?: return
             getSharedPreferences("ratings", MODE_PRIVATE).edit().putInt(url, r).apply()
@@ -421,6 +426,18 @@ class PlayerActivity : ComponentActivity() {
         player?.stop(); player?.clearMediaItems()
         store.addRecentChannel(channels[index])
         prepare(channels[index], forceHls = false)
+        loadSuggestions()
+    }
+
+    private var suggestJob: Job? = null
+    private fun loadSuggestions() {
+        val ch = channels.getOrNull(index) ?: return
+        suggestJob?.cancel()
+        cs.suggest.items = emptyList()
+        if (cs.live || ch.kind == "live") return
+        suggestJob = lifecycleScope.launch {
+            cs.suggest.items = withContext(Dispatchers.Default) { runCatching { suggest?.invoke(ch) }.getOrNull().orEmpty() }
+        }
     }
 
     private val resolved = HashMap<String, String>()
@@ -612,6 +629,8 @@ class PlayerActivity : ComponentActivity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         // Geri: oynatıcıdan doğrudan çık
         if (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_ESCAPE) {
+            // Önerilen videolar açıksa Geri önce şeridi kapatır
+            if (cs.visible && cs.suggest.shown) { if (event.action == KeyEvent.ACTION_UP) { cs.suggest.hide(); cs.touch() }; return true }
             if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) finish()
             return true
         }
@@ -629,7 +648,11 @@ class PlayerActivity : ComponentActivity() {
                     KeyEvent.KEYCODE_DPAD_LEFT -> { actions.seekBy(-10_000); return true }
                     KeyEvent.KEYCODE_DPAD_RIGHT -> { actions.seekBy(10_000); return true }
                     KeyEvent.KEYCODE_DPAD_UP -> { if (cs.live && !dubMode) play(index + 1) else showControls(); return true }
-                    KeyEvent.KEYCODE_DPAD_DOWN -> { if (cs.live && !dubMode) play(index - 1) else showControls(); return true }
+                    KeyEvent.KEYCODE_DPAD_DOWN -> {
+                        if (cs.live && !dubMode) play(index - 1)
+                        else { showControls(); if (cs.suggest.items.isNotEmpty()) cs.suggest.shown = true }
+                        return true
+                    }
                     KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> { showControls(); return true }
                 }
             } else {
@@ -655,6 +678,8 @@ class PlayerActivity : ComponentActivity() {
 
         /** Aynı filmin bizim IPTV'deki kaydı (MainViewModel kurar). */
         @Volatile var iptvMatch: ((Channel) -> Channel?)? = null
+        /** Önerilen videolar (MainViewModel kurar; arka iş parçacığında çağrılır). */
+        @Volatile var suggest: ((Channel) -> List<Channel>)? = null
 
         fun start(context: Context, list0: List<Channel>, index: Int, dub: Boolean = false) {
             // Sahip 2026-12-15: film bizim IPTV'de varsa YouTube'a/platforma gitmeden IPTV'den açılır; yalnız bizde olmayan YouTube'dan

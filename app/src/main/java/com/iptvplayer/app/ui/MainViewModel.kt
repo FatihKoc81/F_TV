@@ -70,6 +70,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         com.iptvplayer.app.player.PlayerActivity.iptvMatch = { c -> iptvVersionOf(c) }
+        // Oynatıcıda "Önerilen videolar" (sahip 2026-12-16): aynı türden en iyi filmler, yetmezse en yüksek puanlılar.
+        // Yalnız uygulama içinde oynayanlar (IPTV ya da YouTube); animasyon kuralı: animasyon filmine yalnız animasyon önerilir
+        val suggestFn: (Channel) -> List<Channel> = { c ->
+            fun playable(x: Channel) = !x.isSeries && x.kind != "live" && x.url != c.url &&
+                (x.url.startsWith("http") || x.url.startsWith("youtube://")) && !com.iptvplayer.app.data.StreamSource.isStream(x.url) &&
+                !com.iptvplayer.app.data.FreeSource.isFree(x.url) && !com.iptvplayer.app.data.Adult.isSteamy(x)
+            val anim = "Animasyon" in c.genres
+            val base = runCatching { similarTo(c) }.getOrDefault(emptyList()).filter(::playable)
+            val fill = topFilms.asSequence().filter { playable(it) && ("Animasyon" in it.genres) == anim }.take(40).toList()
+            (base + fill).distinctBy { it.url }.take(24)
+        }
+        com.iptvplayer.app.player.PlayerActivity.suggest = suggestFn
         Updater.onError = { msg -> viewModelScope.launch { updateMessage = msg } }
         Updater.customRepo = updateSource
         checkUpdate(silent = true)
