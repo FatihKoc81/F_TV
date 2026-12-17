@@ -76,6 +76,8 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
@@ -108,6 +110,8 @@ class ControlsState {
     var seekText by mutableStateOf("")
     var seekTick by mutableLongStateOf(0L)
     var lastInteraction by mutableLongStateOf(System.currentTimeMillis())
+    /** Önerilen videolar şeridi (YouTube gibi, sahip 2026-12-16) */
+    val suggest = SuggestState()
     fun touch() { lastInteraction = System.currentTimeMillis() }
 }
 
@@ -123,6 +127,7 @@ interface ControlsActions {
     fun rate(r: Int)
     fun tracks()
     fun setBrightness(f: Float)
+    fun playSuggestion(c: com.iptvplayer.app.data.Channel) {}
 }
 
 private fun fmt(ms: Long): String {
@@ -139,14 +144,23 @@ fun PlayerControls(st: ControlsState, act: ControlsActions) {
     val playFocus = remember { FocusRequester() }
 
     // Oynarken 4 sn dokunulmazsa gizle
-    LaunchedEffect(st.visible, st.lastInteraction, st.playing) {
-        if (st.visible && st.playing) {
+    LaunchedEffect(st.visible, st.lastInteraction, st.playing, st.suggest.focused) {
+        if (st.visible && st.playing && !st.suggest.focused) {
             delay(4000)
             if (System.currentTimeMillis() - st.lastInteraction >= 3900) st.visible = false
         }
     }
     LaunchedEffect(st.seekTick) { if (st.seekSide != 0) { delay(700); st.seekSide = 0 } }
-    LaunchedEffect(st.visible) { if (st.visible) runCatching { playFocus.requestFocus() } }
+    LaunchedEffect(st.visible) { if (st.visible) runCatching { playFocus.requestFocus() } else st.suggest.hide() }
+    // Şerit kapanınca (Geri) seçici oynat düğmesine döner
+    LaunchedEffect(st.suggest.shown) { if (!st.suggest.shown && st.visible) runCatching { playFocus.requestFocus() } }
+    val suggestShift by androidx.compose.animation.core.animateFloatAsState(if (st.visible && st.suggest.shown && st.suggest.items.isNotEmpty()) 1f else 0f, label = "sg")
+    // Aşağı: önce öneriler görünür, tekrar aşağı: şeride girilir
+    fun suggestDown(): Boolean {
+        if (st.live || st.suggest.items.isEmpty()) return false
+        if (!st.suggest.shown) st.suggest.shown = true else st.suggest.enter()
+        st.touch(); return true
+    }
 
     BoxWithConstraints(
         Modifier.fillMaxSize().pointerInput(Unit) {
@@ -184,7 +198,9 @@ fun PlayerControls(st: ControlsState, act: ControlsActions) {
             // Sahibin örneği (2026-12-15, Netflix oynatıcısı birebir): yerleşim ekran yüksekliğine oranlı (örnek 2000×900 px);
             // üstte geri + ad, ortada üç puan düğmesi, sağda kilit; solda parlaklık simgesi %30, çubuk %38-66;
             // ortada 10 sn geri (%28) / duraklat / 10 sn ileri (%72); ilerleme çubuğu %85, en altta seçenekler %93,5 (sahip 2026-12-15: "biraz aşağı")
-            BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f))) {
+            BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer {
+                    translationY = -suggestShift * size.height * 0.40f
+                }.background(Color.Black.copy(alpha = 0.55f))) {
                 val u = maxHeight / 900f
                 val w = maxWidth
                 val H = maxHeight
@@ -248,6 +264,7 @@ fun PlayerControls(st: ControlsState, act: ControlsActions) {
                         when (it.key) {
                             Key.DirectionLeft -> { act.seekBy(-10_000); st.touch(); true }
                             Key.DirectionRight -> { act.seekBy(10_000); st.touch(); true }
+                            Key.DirectionDown -> suggestDown()
                             else -> false
                         }
                     }
@@ -276,7 +293,8 @@ fun PlayerControls(st: ControlsState, act: ControlsActions) {
                     }
                 }
                 // En alt: seçenekler
-                Row(Modifier.fillMaxWidth().offset(y = H * 0.935f - px(40f)).height(px(80f)).padding(horizontal = w * 0.1f),
+                Row(Modifier.fillMaxWidth().offset(y = H * 0.935f - px(40f)).height(px(80f)).padding(horizontal = w * 0.1f)
+                    .onPreviewKeyEvent { if (it.type == KeyEventType.KeyDown && it.key == Key.DirectionDown && st.suggest.items.isNotEmpty() && !st.live) { st.suggest.enter(); st.touch(); true } else false },
                     horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     if (!st.live) BottomOption(Icons.Outlined.Speed, "Hız (${if (st.speed % 1f == 0f) st.speed.toInt().toString() else st.speed.toString()}x)", u) { act.cycleSpeed(); st.touch() }
                     BottomOption(Icons.AutoMirrored.Outlined.Chat, "Seslendirme ve Alt Yazı", u) { act.tracks(); st.touch() }
@@ -285,6 +303,9 @@ fun PlayerControls(st: ControlsState, act: ControlsActions) {
                 }
             }
         }
+        if (!st.locked) SuggestionPanel(st.suggest, onPlay = { act.playSuggestion(it) },
+            onExit = { runCatching { playFocus.requestFocus() }; st.touch() },
+            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth())
         // Kilitliyken yalnız kilit açma düğmesi
         if (st.locked) AnimatedVisibility(st.visible, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.TopEnd)) {
             Box(Modifier.padding(if (tv) 28.dp else 14.dp).tvCard(outline = false, shape = CircleShape) { st.locked = false; st.touch() }

@@ -18,6 +18,9 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -32,6 +35,8 @@ class YoutubePlayerActivity : ComponentActivity() {
     private lateinit var web: WebView
     private lateinit var seekHint: TextView
     private var videoId = ""
+    private val sg = SuggestState()
+    private lateinit var sgView: androidx.compose.ui.platform.ComposeView
 
     @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -67,6 +72,20 @@ class YoutubePlayerActivity : ComponentActivity() {
             addView(seekHint, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 android.view.Gravity.CENTER))
         }
+        // Önerilen videolar (sahip 2026-12-16, YouTube gibi): aşağı → şerit görünür, tekrar aşağı → seçilir
+        sgView = androidx.compose.ui.platform.ComposeView(this).apply {
+            isFocusable = false
+            setContent {
+                com.iptvplayer.app.ui.IptvTheme {
+                    androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
+                        SuggestionPanel(sg, onPlay = { c -> sg.hide(); PlayerActivity.start(this@YoutubePlayerActivity, listOf(c), 0); finish() },
+                            onExit = { closeSuggestions() },
+                            modifier = androidx.compose.ui.Modifier.align(androidx.compose.ui.Alignment.BottomCenter))
+                    }
+                }
+            }
+        }
+        root.addView(sgView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         setContentView(root)
 
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -85,6 +104,20 @@ class YoutubePlayerActivity : ComponentActivity() {
 
         // Yönlendiren adres (Referer) gerekli; yoksa YouTube gömülü oynatmayı reddediyor
         web.loadDataWithBaseURL("https://f-iptv.app/", html(videoId), "text/html", "utf-8", null)
+        current?.let { c ->
+            lifecycleScope.launch {
+                sg.items = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    runCatching { PlayerActivity.suggest?.invoke(c) }.getOrNull().orEmpty()
+                }
+            }
+        }
+    }
+
+    private fun closeSuggestions() {
+        sg.hide()
+        sgView.isFocusable = false
+        sgView.clearFocus()
+        web.requestFocus()
     }
 
     private fun html(id: String) = """
@@ -135,9 +168,18 @@ function toggle(){ if(!player)return; if(player.getPlayerState()==1) player.paus
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_ESCAPE) {
+            if (sg.shown) { if (event.action == KeyEvent.ACTION_UP) closeSuggestions(); return true }
             if (event.action == KeyEvent.ACTION_UP) finish()
             return true
         }
+        // Şeritteyken tuşlar önerilere gider (sağ/sol seç, OK aç, yukarı çık)
+        if (sg.focused) return super.dispatchKeyEvent(event)
+        if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN && sg.items.isNotEmpty()) {
+            if (!sg.shown) sg.shown = true
+            else { sgView.isFocusable = true; sgView.requestFocus(); sg.enter() }
+            return true
+        }
+        if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_DPAD_UP && sg.shown) { closeSuggestions(); return true }
         if (event.action == KeyEvent.ACTION_DOWN) when (event.keyCode) {
             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND -> { seek(-15); return true }
             KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { seek(15); return true }
@@ -156,7 +198,10 @@ function toggle(){ if(!player)return; if(player.getPlayerState()==1) player.paus
 
     companion object {
         private const val EXTRA_ID = "id"
+        /** Açılan YouTube filmi (öneriler için). */
+        private var current: Channel? = null
         fun start(context: Context, c: Channel) {
+            current = c
             context.startActivity(Intent(context, YoutubePlayerActivity::class.java)
                 .putExtra(EXTRA_ID, c.url.removePrefix(YoutubeSource.SCHEME)))
         }

@@ -261,7 +261,7 @@ object TvFocus {
     /** Ekran kapanınca eski ekranın odak bağlantıları bırakılır (yoksa eski ekran ve katalog bellekte kalıyordu). */
     fun reset() {
         anyFocus = false; navFocused = false
-        hero = null; firstRow = null; firstRowReady = { false }
+        hero = null; firstRow = null; firstRowReady = { false }; blockNav = { false }
         fallback = null; fallbackReady = { false }
     }
 
@@ -271,6 +271,8 @@ object TvFocus {
     var hero: FocusRequester? = null
     var firstRow: FocusRequester? = null
     var firstRowReady: () -> Boolean = { false }
+    /** Sayfa aşağıdayken yukarı ok üst menüye kaçmasın (sahip videosu 2026-12-16: "gene dondu" — seçici menüye gidiyordu). */
+    var blockNav: () -> Boolean = { false }
     /** Ekrandaki başka ızgara (Canlı TV vb.) ilk öğesi. */
     var fallback: FocusRequester? = null
     var fallbackReady: () -> Boolean = { false }
@@ -307,16 +309,19 @@ val LocalFirstItemFocus = androidx.compose.runtime.staticCompositionLocalOf<Pair
 /** TV'de sıra kartlarının yüksekliği ve altındaki bilgi alanı. */
 private val ROW_CARD_TV = 124.dp
 /** TV: bir sırada görünen kart sayısı ve kartlar arası boşluk. */
-private const val ROW_VISIBLE = 10
+private const val ROW_VISIBLE = 8 // sahip 2026-12-16: sırada 8 film
 /** TV ana sayfa ilk sırası: ekranda en çok 13 film (sahip 2026-12-15). */
 private const val ROW_VISIBLE_HOME = 13
 private val ROW_GAP_TV = 14.dp
+/** TV sıra başlığı yüksekliği (sabit: 3 sıra tam sığsın). */
+private val ROW_HEADER_TV = 30.dp
 
 /** Bir sıraya odak gelince o sırayı üst barın hemen altına kaydırır (y: sıranın ekrandaki üst kenarı, piksel). */
-private val LocalRowSnap = androidx.compose.runtime.staticCompositionLocalOf<(Float, Float) -> Unit> { { _, _ -> } }
+private val LocalRowSnap = androidx.compose.runtime.staticCompositionLocalOf<(androidx.compose.ui.layout.LayoutCoordinates?) -> Unit> { { } }
 
 // ---------------------------------------------------------------- Üst menü
 
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun TopNav(vm: MainViewModel, wide: Boolean, onSettings: () -> Unit, onHelp: () -> Unit, down: FocusRequester) {
     // Sahibin tasarımı (2026-12-12): logo | ara + mikrofon tek kapsülde | kırmızı seçili sekmeler kapsülü; sağdaki simgeler yok
@@ -329,6 +334,7 @@ private fun TopNav(vm: MainViewModel, wide: Boolean, onSettings: () -> Unit, onH
         Modifier.fillMaxWidth()
             .then(if (wide) Modifier else Modifier.background(Background))
             .onFocusChanged { TvFocus.navFocused = it.hasFocus }.then(navDown)
+            .focusProperties { enter = { d -> if (d == androidx.compose.ui.focus.FocusDirection.Up && TvFocus.blockNav()) FocusRequester.Cancel else FocusRequester.Default } }
             .padding(start = if (wide) 40.dp else 8.dp, end = if (wide) 40.dp else 8.dp, top = if (wide) 18.dp else 8.dp, bottom = if (wide) 4.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -472,7 +478,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
     val rowReady = remember { mutableStateOf(false) }
     androidx.compose.runtime.DisposableEffect(Unit) {
         TvFocus.hero = firstFocus; TvFocus.firstRow = rowFocus; TvFocus.firstRowReady = { rowReady.value }
-        onDispose { if (TvFocus.hero === firstFocus) { TvFocus.hero = null; TvFocus.firstRow = null; TvFocus.firstRowReady = { false } } }
+        onDispose { if (TvFocus.hero === firstFocus) { TvFocus.hero = null; TvFocus.firstRow = null; TvFocus.firstRowReady = { false }; TvFocus.blockNav = { false } } }
     }
     val open: (Channel) -> Unit = { vm.showDetails(it) }
     fun playLive(list: List<Channel>, i: Int) = PlayerActivity.start(context, list, i)
@@ -520,7 +526,12 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
     // 2026-12-03 (sahip videosu: açılışta sayfa aşağı kayıp sonra başa sıçrıyordu): kumandaya basılmadan önce gelen
     // ilk odak (TV bazen ilk sırayı seçiyor) sayfayı kaydırmaz; büyük filme anında (animasyonsuz) dönülür
     val userMoved = remember { mutableStateOf(false) }
+    var lastVertical by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
     fun atTop() = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
+    androidx.compose.runtime.DisposableEffect(listState) {
+        TvFocus.blockNav = { wide && !heroHasFocus.value && !firstRowHasFocus.value && !atTop() }
+        onDispose { TvFocus.blockNav = { false } }
+    }
     // 2026-12-02 (sahip videosu: aşağı inip yukarı çıkınca sayfa bir tık aşağıda kalıyordu, yukarı tuşu düzeltmiyordu):
     // odağın kendi "görünür yap" kaydırması bu animasyonu kesebiliyor; kesilirse kısa beklemeden sonra sayfa en başa atlanır
     fun scrollTop() {
@@ -552,12 +563,20 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
         }
         return true
     }
-    val snap: (Float, Float) -> Unit = { y, h ->
-        val bottom = listState.layoutInfo.viewportEndOffset.toFloat()
-        if (wide && userMoved.value && !heroHasFocus.value && (y < navPx - 1f || y + h > bottom + 1f)) {
+    // Sahip 2026-12-16: seçilen sıra ekranın ORTASINA gelir (üst barın altı ile ekran altı arası); tek, yumuşak kaydırma.
+    // Konum odak anında taze ölçülür; hızlı basışta yeni kaydırma kalan mesafeyi baştan hesaplar (zıplama yok)
+    val snap: (androidx.compose.ui.layout.LayoutCoordinates?) -> Unit = { lc ->
+        if (wide && userMoved.value && !heroHasFocus.value && lc != null && lc.isAttached) {
             scrollJob?.cancel()
-            // Tek, kısa ve sönümsüz kaydırma (sahip 2026-12-15: "yukarı aşağı basınca takılıyor")
-            scrollJob = scope.launch { listState.animateScrollBy(y - navPx, androidx.compose.animation.core.tween(240, easing = androidx.compose.animation.core.FastOutSlowInEasing)) }
+            scrollJob = scope.launch {
+                fun delta(): Float {
+                    if (!lc.isAttached) return 0f
+                    val center = (navPx + listState.layoutInfo.viewportEndOffset) / 2f
+                    return lc.positionInRoot().y + lc.size.height / 2f - center
+                }
+                val d = delta()
+                if (kotlin.math.abs(d) > 2f) listState.animateScrollBy(d, androidx.compose.animation.core.tween(260, easing = androidx.compose.animation.core.LinearOutSlowInEasing))
+            }
         }
     }
     // 2026-12-06 (sahip videosu: açılışta sayfa yine bir sıra aşağı kayıp geri sıçradı): kumandaya basılana kadar odak
@@ -568,6 +587,8 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
             override val scrollAnimationSpec get() = defaultSpec.scrollAnimationSpec
             // TV: sıralar odak gelince kendini tek kaydırmayla üst barın altına alır (snap); TV'nin kendi "görünür yap" kaydırması
             // onunla yarışıp sayfayı takılır gibi iki kez oynatıyordu (sahip 2026-12-15). Yalnız tamamen ekran dışındaki öğede devreye girer.
+            // Yalnız tamamen ekran dışındaki öğede (güncelleme kartı vb.); sıralarda hemen ardından gelen snap kaydırması bunu iptal edip
+            // kalan mesafeyi taze konumdan hesaplar
             override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = when {
                 !wide -> defaultSpec.calculateScrollDistance(offset, size, containerSize)
                 !userMoved.value -> 0f
@@ -576,9 +597,22 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
             }
         }
     }
+    // İlk sıra (büyük filmin altı) seçilince sayfa en başta kalır: büyük film + ilk sıra birlikte görünür
+    val snapTop: (androidx.compose.ui.layout.LayoutCoordinates?) -> Unit = {
+        if (wide && userMoved.value && !atTop()) {
+            scrollJob?.cancel()
+            scrollJob = scope.launch { try { listState.animateScrollToItem(0) } catch (e: kotlinx.coroutines.CancellationException) { throw e }; if (!atTop()) listState.scrollToItem(0) }
+        }
+    }
     androidx.compose.runtime.CompositionLocalProvider(LocalRowSnap provides snap, androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides pinnedSpec) {
     LazyColumn(Modifier.fillMaxSize().onPreviewKeyEvent { e ->
             if (e.type != androidx.compose.ui.input.key.KeyEventType.KeyDown) return@onPreviewKeyEvent false
+            // Basılı tutulan ok tuşu (donma): tekrar olayları en çok ~6/sn işlenir, arası yutulur; kaydırmalar birikmez
+            if ((e.key == androidx.compose.ui.input.key.Key.DirectionDown || e.key == androidx.compose.ui.input.key.Key.DirectionUp) && wide) {
+                val now = android.os.SystemClock.uptimeMillis()
+                if (e.nativeKeyEvent.repeatCount > 0 && now - lastVertical < 170) return@onPreviewKeyEvent true
+                lastVertical = now
+            }
             if (e.key == androidx.compose.ui.input.key.Key.DirectionDown || e.key == androidx.compose.ui.input.key.Key.DirectionUp ||
                 e.key == androidx.compose.ui.input.key.Key.DirectionLeft || e.key == androidx.compose.ui.input.key.Key.DirectionRight) userMoved.value = true
             when (e.key) {
@@ -587,7 +621,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
                 else -> false
             }
         }, state = listState,
-        contentPadding = PaddingValues(top = if (wide) 0.dp else navHeight(wide), bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(if (wide) 8.dp else 16.dp)) {
+        contentPadding = PaddingValues(top = if (wide) 0.dp else navHeight(wide), bottom = if (wide) screenH / 2 else 32.dp), verticalArrangement = Arrangement.spacedBy(if (wide) 0.dp else 16.dp)) {
         item {
             val hero = heroes.getOrNull(heroIndex)
             if (hero != null) HeroCard(hero, wide, heroH, pad, firstFocus, onFocused = { f -> heroHasFocus.value = f; if (f) scrollTop() }, down = if (rowReady.value) rowFocus else FocusRequester.Default,
@@ -607,13 +641,14 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
                 if (it.hasFocus && !userMoved.value && heroReady.value) scope.launch { listState.scrollToItem(0); runCatching { firstFocus.requestFocus() } }
             }) {
             // TV (sahibin tasarımı 2026-12-12): başlıksız, kartlar doğrudan tanıtım kartının altında; 2026-12-14: sıra 2dp yukarı, büyük film üste ve alta 5dp eşit
+            androidx.compose.runtime.CompositionLocalProvider(LocalRowSnap provides snapTop) {
             ExpandRow("En yüksek puanlı 1000 film", vm.topFilms, wide, pad, numbered = !(wide && kind == Tab.HOME), firstFocus = rowFocus, firstReady = rowReady,
                 // Sahip 2026-12-15: üstte 1.5 cm, altta yarım cm boşluk vardı; afişler büyür, ekranda en çok 13 film.
                 // Büyük karta dokunulmaz: sıra-kart arası 2dp (8dp aralık - 6dp), sıranın dikey payı 3+3dp, altta 2dp
                 // Sahip 2026-12-15 (2): büyük kart yarım cm yukarı (üst pay 8→4dp), afişler ekranın altına kadar iner ve büyür
-                showHeader = !(wide && kind == Tab.HOME), topGap = if (wide && kind == Tab.HOME) (-6).dp else 0.dp,
+                showHeader = !(wide && kind == Tab.HOME), topGap = if (wide && kind == Tab.HOME) 2.dp else 0.dp, // sıralar arası boşluk kalktı (2026-12-16): -6+8
                 rowHeight = if (wide && kind == Tab.HOME) (screenH - 4.dp - (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp - 24.dp) / HERO_RATIO_TV - 2.dp - 4.dp).coerceAtLeast(48.dp) else null,
-                onAll = { vm.openAll("En yüksek puanlı filmler", vm.topFilms) }, onOpen = open) }
+                onAll = { vm.openAll("En yüksek puanlı filmler", vm.topFilms) }, onOpen = open) } }
         }
         // Güncelleme kartı ilk sıranın altında: büyük film ve ilk sıra ekrana sığsın
         vm.update?.let { u -> item { Box(Modifier.padding(horizontal = pad)) { UpdateCard(u.versionName, u.notes, vm.updateProgress) { vm.downloadAndInstall() } } } }
@@ -660,8 +695,9 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
                 firstRowHasFocus.value = it.hasFocus
                 if (it.hasFocus && !userMoved.value && heroReady.value) scope.launch { listState.scrollToItem(0); runCatching { firstFocus.requestFocus() } }
             }) {
+                    androidx.compose.runtime.CompositionLocalProvider(LocalRowSnap provides snapTop) {
                     ExpandRow("Yeni diziler", recentSeries.take(40), wide, pad, firstFocus = rowFocus, firstReady = rowReady,
-                    onAll = { vm.openAll("Yeni diziler", recentSeries, inTab = Tab.SERIES) }, onOpen = open) } }
+                    onAll = { vm.openAll("Yeni diziler", recentSeries, inTab = Tab.SERIES) }, onOpen = open) } } }
                 if (tr.size >= 4) item(key = "fs_tr") { ExpandRow("Türk dizileri", tr.take(40), wide, pad,
                     onAll = { vm.openAll("Türk dizileri", tr, inTab = Tab.SERIES) }, onOpen = open) }
                 vm.freeSeries.groupBy { it.group }.entries.sortedByDescending { it.value.size }.forEach { (g, list) ->
@@ -881,17 +917,18 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
     var focused by remember(list) { mutableIntStateOf(-1) }
     // TV: ekranda tam 8 kart; sağda ve solda eşit boşluk, kartlar arası eşit aralık (sahip isteği 2026-11-30)
     val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
-    val gap = if (wide) ROW_GAP_TV else 8.dp
-    // rowHeight: TV ana sayfanın ilk sırası 2.06:1 büyük kartın altına sığacak kadar küçük afişler (sahip 2026-12-15)
-    val tvPoster = if (wide && rowHeight != null) (screenW - pad * 2 - gap * (ROW_VISIBLE_HOME - 1)) / ROW_VISIBLE_HOME
-        else (screenW - pad * 2 - gap * (ROW_VISIBLE - 1)) / ROW_VISIBLE
+    // Sahip 2026-12-16: ekrana tam 3 sıra (üst barın altı / 3), sırada 8 film, afiş oranı 0.8 korunur, aralıklar eşit
+    val slotH = (screenH - navHeight(wide)) / 3
+    val fitH = slotH - ROW_HEADER_TV - 12.dp
+    val tvPoster = if (wide && rowHeight != null) (screenW - pad * 2 - ROW_GAP_TV * (ROW_VISIBLE_HOME - 1)) / ROW_VISIBLE_HOME
+        else minOf((screenW - pad * 2 - ROW_GAP_TV * (ROW_VISIBLE - 1)) / ROW_VISIBLE, fitH * 0.8f)
+    val gap = if (!wide) 8.dp else if (rowHeight != null) ROW_GAP_TV else (screenW - pad * 2 - tvPoster * ROW_VISIBLE) / (ROW_VISIBLE - 1)
     val h = if (wide) rowHeight ?: (tvPoster / 0.8f) else 160.dp
     val density = androidx.compose.ui.platform.LocalDensity.current
     val rowState = androidx.compose.foundation.lazy.rememberLazyListState()
     val rowScope = androidx.compose.runtime.rememberCoroutineScope()
     val snapRow = LocalRowSnap.current
-    var rowTop by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
-    var rowH by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    var rowCoords by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
     // Sırada en çok 20 kart; sonuncudan sağa basınca seçici "Tümü"ne geçer (sahip isteği 2026-11-30)
     val shown = if (onAll != null) list.take(ROW_LIMIT) else list
     val allFocus = remember { FocusRequester() }
@@ -911,18 +948,18 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
             val gapPx = topGap.roundToPx()
             val p = m.measure(c)
             layout(p.width, (p.height + gapPx).coerceAtLeast(0)) { p.place(0, gapPx) }
-        }.onGloballyPositioned { rowTop = it.positionInRoot().y; rowH = it.size.height.toFloat() }
-        .onFocusChanged { if (it.hasFocus) snapRow(rowTop, rowH) else if (wide && rowState.firstVisibleItemIndex > 0) rowScope.launch { rowState.scrollToItem(0) } }) {
-        if (showHeader) Row(Modifier.fillMaxWidth().padding(start = pad, end = if (wide) pad else pad / 2), verticalAlignment = Alignment.CenterVertically) {
+        }.onGloballyPositioned { rowCoords = it }
+        .onFocusChanged { if (it.hasFocus) snapRow(rowCoords) else if (wide && rowState.firstVisibleItemIndex > 0) rowScope.launch { rowState.scrollToItem(0) } }) {
+        if (showHeader) Row(Modifier.fillMaxWidth().then(if (wide) Modifier.height(ROW_HEADER_TV) else Modifier).padding(start = pad, end = if (wide) pad else pad / 2), verticalAlignment = Alignment.CenterVertically) {
             Text(if (numbered) "🔥 $title" else title, style = if (wide) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.weight(1f).padding(vertical = 4.dp))
+                fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.weight(1f).padding(vertical = if (wide) 0.dp else 4.dp))
             // TV: kırmızı çerçeveli "Tümünü Gör ›"
             // Kırmızı çerçeveli "Tümünü Gör ›" (sahibin tasarımı)
             if (onAll != null) Text("Tümünü Gör  ›", color = Color.White, fontWeight = FontWeight.SemiBold,
                 style = if (wide) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.focusRequester(allFocus).tvCard(outline = false, shape = CircleShape, onClick = onAll)
                     .border(1.5.dp, Accent1, CircleShape).background(Color.Black.copy(alpha = 0.3f))
-                    .padding(horizontal = if (wide) 16.dp else 12.dp, vertical = 6.dp))
+                    .padding(horizontal = if (wide) 16.dp else 12.dp, vertical = if (wide) 2.dp else 6.dp))
         }
         // Seçilen kart sıranın başına kayar ve genişler, diğerleri dar kalır (sahip isteği 2026-11-30)
         // TV: sıra kenar boşluklarının içinde kalır (9. kart sağ boşluğa taşmaz); 6dp pay seçili kartın büyümesi için
@@ -983,9 +1020,12 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
                     ) {
                         Box(Modifier.fillMaxSize()) {
                         // Geçiş (sahip videosu 2026-12-12, gri boş kart): afiş hep altta kalır, geniş resim yüklenince üstüne yumuşakça biner
-                        SubcomposeAsyncImage(model = c.logo, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
-                            error = { Box(Modifier.fillMaxSize().padding(8.dp), contentAlignment = Alignment.Center) {
-                                Text(displayTitle(c), color = Color.White, fontWeight = FontWeight.Black, textAlign = TextAlign.Center, maxLines = 4) } })
+                        // AsyncImage (alt kompozisyonsuz): yüzlerce kartta SubcomposeAsyncImage TV'yi yavaşlatıyordu (donma, 2026-12-16)
+                        var failed by remember(c.logo) { mutableStateOf(c.logo == null) }
+                        if (!failed) coil.compose.AsyncImage(model = c.logo, contentDescription = null, contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(), onError = { failed = true })
+                        else Box(Modifier.fillMaxSize().padding(8.dp), contentAlignment = Alignment.Center) {
+                                Text(displayTitle(c), color = Color.White, fontWeight = FontWeight.Black, textAlign = TextAlign.Center, maxLines = 4) }
                         if (expanded && c.backdrop != null) coil.compose.AsyncImage(
                             model = coil.request.ImageRequest.Builder(LocalContext.current).data(c.backdrop).crossfade(false).build(),
                             contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
@@ -1032,14 +1072,15 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
 }
 
 @Composable
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 private fun LiveRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp, onPlay: (Int) -> Unit) {
     val snapRow = LocalRowSnap.current
-    var rowTop by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
-    var rowH by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
-    Column(Modifier.onGloballyPositioned { rowTop = it.positionInRoot().y; rowH = it.size.height.toFloat() }
-        .onFocusChanged { if (it.hasFocus) snapRow(rowTop, rowH) }) {
+    var rowCoords by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
+    Column(Modifier.onGloballyPositioned { rowCoords = it }
+        .onFocusChanged { if (it.hasFocus) snapRow(rowCoords) }) {
         Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White,
             modifier = Modifier.padding(horizontal = pad, vertical = 4.dp))
+        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides MinimalBringIntoView) {
         LazyRow(contentPadding = PaddingValues(horizontal = pad, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             itemsIndexed(list) { i, c ->
                 Column(Modifier.width(if (wide) 210.dp else 150.dp).tvCard(outline = false, shape = RoundedCornerShape(6.dp)) { onPlay(i) }.background(SurfaceColor)) {
@@ -1055,6 +1096,21 @@ private fun LiveRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp, 
                         overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(8.dp))
                 }
             }
+        }
+        }
+    }
+}
+
+/** Yatay sıra: seçilen kart yarım görünüyorsa yalnız taşan kadar kaydırılır. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+private val MinimalBringIntoView = object : androidx.compose.foundation.gestures.BringIntoViewSpec {
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+        val trailing = offset + size
+        return when {
+            offset >= 0f && trailing <= containerSize -> 0f
+            offset < 0f && trailing > containerSize -> 0f
+            kotlin.math.abs(offset) < kotlin.math.abs(trailing - containerSize) -> offset
+            else -> trailing - containerSize
         }
     }
 }
