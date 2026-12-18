@@ -350,7 +350,7 @@ class TvHomeShot : ScreenshotBase() {
 @Config(sdk = [34], qualifiers = "w960dp-h540dp-land-xhdpi")
 class PlayerControlsShot {
     @get:Rule
-    val rule = androidx.compose.ui.test.junit4.createComposeRule()
+    val rule = androidx.compose.ui.test.junit4.createAndroidComposeRule<androidx.activity.ComponentActivity>()
 
     @Test
     fun controls() {
@@ -400,14 +400,15 @@ class PlayerControlsShot {
             }
         }
         rule.waitForIdle()
-        rule.mainClock.advanceTimeBy(500); rule.waitForIdle()
-        // Robolectric pencereyi dokunma kipinde açar ve odak vermez (TV'de kumanda kipindedir): gerekirse Hız elle seçilir
-        val hiz = androidx.compose.ui.test.hasText("Hız (1x)")
-        if (rule.onAllNodes(hiz and androidx.compose.ui.test.isFocused()).fetchSemanticsNodes().isEmpty()) {
-            println("PlayerControlsShot: kendiliğinden odak yok (Robolectric), Hız elle seçiliyor")
-            rule.onNode(hiz).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.RequestFocus)
-            rule.waitForIdle()
+        // Robolectric pencereye odak vermez (TV'de pencere odaklıdır): pencere odağı verilip seçici yeniden istenir
+        rule.runOnUiThread {
+            rule.activity.window.decorView.dispatchWindowFocusChanged(true)
+            rule.activity.findViewById<android.view.ViewGroup>(android.R.id.content).getChildAt(0)?.let { it.isFocusableInTouchMode = true; it.requestFocus() }
+            st.focus(com.iptvplayer.app.player.Zone.BOTTOM)
         }
+        rule.waitForIdle()
+        rule.mainClock.advanceTimeBy(500); rule.waitForIdle()
+        val hiz = androidx.compose.ui.test.hasText("Hız (1x)")
         rule.onNode(hiz and androidx.compose.ui.test.isFocused()).assertExists()
         org.junit.Assert.assertTrue("öneriler alt seçeneklerde görünür", st.suggest.shown)
         shot("16b-oynatici-alt-secenekler")
