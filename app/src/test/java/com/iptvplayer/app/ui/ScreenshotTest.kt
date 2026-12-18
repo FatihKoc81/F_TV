@@ -26,6 +26,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
 import androidx.test.core.app.ApplicationProvider
 import com.iptvplayer.app.MainActivity
 import org.json.JSONArray
@@ -371,6 +373,53 @@ class PlayerControlsShot {
         val bmp = rule.onRoot().captureToImageCompat()
         File("build/shots").mkdirs()
         File("build/shots/16-oynatici.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    /** Kumanda (sahip 2026-12-18): aşağı → Hız, 3 kez sağ → Sonraki, aşağı → önerilen filmler; aşağı inince 3 sıra ekrana sığar. */
+    @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
+    @Test
+    fun remoteAndSuggestions() {
+        val st = com.iptvplayer.app.player.ControlsState().apply {
+            title = "Esaretin Bedeli"; position = 600_000; duration = 8_291_000; playing = false; hasNext = true
+            suggest.items = listOf("Önerilen videolar", "En yüksek puanlı filmler", "Dram", "Suç").map { t ->
+                t to (1..8).map { com.iptvplayer.app.data.Channel(name = "$t film $it (2001)", url = "http://x/$t/$it", year = 2001, score = 8.5, group = "Dram") }
+            }
+            focusZone = com.iptvplayer.app.player.Zone.BOTTOM
+        }
+        var nexts = 0
+        val act = object : com.iptvplayer.app.player.ControlsActions {
+            override fun playPause() {}; override fun seekBy(ms: Long) {}; override fun seekTo(ms: Long) {}
+            override fun prev() {}; override fun next() { nexts++ }; override fun cycleSpeed() {}; override fun toggleZoom() {}
+            override fun back() {}; override fun rate(r: Int) {}; override fun tracks() {}; override fun setBrightness(f: Float) {}
+        }
+        rule.setContent {
+            androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0xFF203040))) {
+                com.iptvplayer.app.player.PlayerControls(st, act)
+            }
+        }
+        rule.waitForIdle()
+        rule.onNode(androidx.compose.ui.test.hasText("Hız (1x)") and androidx.compose.ui.test.isFocused()).assertExists()
+        org.junit.Assert.assertTrue("öneriler alt seçeneklerde görünür", st.suggest.shown)
+        shot("16b-oynatici-alt-secenekler")
+        fun key(k: androidx.compose.ui.input.key.Key) { rule.onRoot().performKeyInput { pressKey(k) }; rule.waitForIdle() }
+        repeat(3) { key(androidx.compose.ui.input.key.Key.DirectionRight) }
+        rule.onNode(androidx.compose.ui.test.hasText("Sonraki") and androidx.compose.ui.test.isFocused()).assertExists()
+        key(androidx.compose.ui.input.key.Key.Enter)
+        org.junit.Assert.assertEquals(1, nexts)
+        key(androidx.compose.ui.input.key.Key.DirectionUp)
+        org.junit.Assert.assertFalse("yukarı çıkınca öneriler kapanır", st.suggest.shown)
+        key(androidx.compose.ui.input.key.Key.DirectionDown)
+        key(androidx.compose.ui.input.key.Key.DirectionDown)
+        org.junit.Assert.assertTrue("ikinci aşağı önerilere girer", st.suggest.focused)
+        key(androidx.compose.ui.input.key.Key.DirectionDown)
+        rule.mainClock.advanceTimeBy(1000); rule.waitForIdle()
+        shot("16c-oynatici-oneri-siralari")
+    }
+
+    private fun shot(name: String) {
+        val bmp = rule.onRoot().captureToImageCompat()
+        File("build/shots").mkdirs()
+        File("build/shots/$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
     private fun androidx.compose.ui.test.SemanticsNodeInteraction.captureToImageCompat(): Bitmap {
