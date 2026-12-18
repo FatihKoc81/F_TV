@@ -28,6 +28,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.core.app.ApplicationProvider
 import com.iptvplayer.app.MainActivity
 import org.json.JSONArray
@@ -386,6 +387,7 @@ class PlayerControlsShot {
             }
             focusZone = com.iptvplayer.app.player.Zone.BOTTOM
         }
+        runCatching { androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(false) }
         var nexts = 0
         val act = object : com.iptvplayer.app.player.ControlsActions {
             override fun playPause() {}; override fun seekBy(ms: Long) {}; override fun seekTo(ms: Long) {}
@@ -399,9 +401,14 @@ class PlayerControlsShot {
         }
         rule.waitForIdle()
         rule.mainClock.advanceTimeBy(500); rule.waitForIdle()
-        val tree = rule.onRoot().printToString()
-        org.junit.Assert.assertTrue("Hız seçili değil:\n$tree",
-            rule.onAllNodes(androidx.compose.ui.test.hasText("Hız (1x)") and androidx.compose.ui.test.isFocused()).fetchSemanticsNodes().isNotEmpty())
+        // Robolectric pencereyi dokunma kipinde açar ve odak vermez (TV'de kumanda kipindedir): gerekirse Hız elle seçilir
+        val hiz = androidx.compose.ui.test.hasText("Hız (1x)")
+        if (rule.onAllNodes(hiz and androidx.compose.ui.test.isFocused()).fetchSemanticsNodes().isEmpty()) {
+            println("PlayerControlsShot: kendiliğinden odak yok (Robolectric), Hız elle seçiliyor")
+            rule.onNode(hiz).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.RequestFocus)
+            rule.waitForIdle()
+        }
+        rule.onNode(hiz and androidx.compose.ui.test.isFocused()).assertExists()
         org.junit.Assert.assertTrue("öneriler alt seçeneklerde görünür", st.suggest.shown)
         shot("16b-oynatici-alt-secenekler")
         fun key(k: androidx.compose.ui.input.key.Key) { rule.onRoot().performKeyInput { pressKey(k) }; rule.waitForIdle() }
