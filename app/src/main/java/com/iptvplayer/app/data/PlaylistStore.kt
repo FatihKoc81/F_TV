@@ -238,6 +238,8 @@ class PlaylistStore(private val context: Context) {
             if (i <= 0) null else it.substring(0, i) to (it.substring(i + 1).toLongOrNull() ?: 0L)
         }.filter { now - it.second < 12 * 3600_000L }.toMap()
     }
+    fun isBroken(url: String): Boolean = url in broken()
+
     fun markBroken(url: String, isBroken: Boolean) {
         val m = broken().toMutableMap()
         if (isBroken) m[url] = System.currentTimeMillis() else m.remove(url)

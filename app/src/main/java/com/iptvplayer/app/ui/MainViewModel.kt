@@ -96,6 +96,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             rows
         }
         com.iptvplayer.app.player.PlayerActivity.suggest = suggestFn
+        // Oynatıcıda "Sonraki bölüm" (sahip 2026-12-18): bölüm tek başına açıldıysa dizinin bölüm listesi buradan bulunur
+        com.iptvplayer.app.player.PlayerActivity.episodeList = { ep ->
+            episodes?.takeIf { l -> l.any { it.url == ep.url } }
+                ?: groupEpisodes.values.firstOrNull { l -> l.any { it.url == ep.url } }
+        }
         Updater.onError = { msg -> viewModelScope.launch { updateMessage = msg } }
         Updater.customRepo = updateSource
         checkUpdate(silent = true)
