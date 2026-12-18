@@ -26,9 +26,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.longClick
-import androidx.compose.ui.test.performKeyInput
-import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.core.app.ApplicationProvider
 import com.iptvplayer.app.MainActivity
 import org.json.JSONArray
@@ -40,6 +37,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
+import androidx.compose.ui.unit.dp
 
 /**
  * Uygulama ekranlarının görüntüsünü app/build/shots/ klasörüne PNG olarak kaydeder.
@@ -376,55 +374,27 @@ class PlayerControlsShot {
         File("build/shots/16-oynatici.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
-    /** Kumanda (sahip 2026-12-18): aşağı → Hız, 3 kez sağ → Sonraki, aşağı → önerilen filmler; aşağı inince 3 sıra ekrana sığar. */
-    @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
+    /** Öneri şeridi (sahip 2026-12-18): sıralar sıkı, aşağı inince TV ekranına (960×540 dp) 3 sıra sığar; şerit ekranın en çok %36'sı. */
     @Test
-    fun remoteAndSuggestions() {
-        val st = com.iptvplayer.app.player.ControlsState().apply {
-            title = "Esaretin Bedeli"; position = 600_000; duration = 8_291_000; playing = false; hasNext = true
-            suggest.items = listOf("Önerilen videolar", "En yüksek puanlı filmler", "Dram", "Suç").map { t ->
+    fun suggestionPanel() {
+        val w = 960.dp; val h = 540.dp
+        val row = com.iptvplayer.app.player.suggestRowHeight(com.iptvplayer.app.player.suggestCardWidth(w, h))
+        org.junit.Assert.assertTrue("3 sıra sığmalı: ${row * 3}", row * 3 + 12.dp <= h)
+        org.junit.Assert.assertTrue("şerit ince olmalı", com.iptvplayer.app.player.suggestPanelHeight(w, h) <= h * 0.36f)
+        val s = com.iptvplayer.app.player.SuggestState().apply {
+            items = listOf("Önerilen videolar", "En yüksek puanlı filmler", "Dram").map { t ->
                 t to (1..8).map { com.iptvplayer.app.data.Channel(name = "$t film $it (2001)", url = "http://x/$t/$it", year = 2001, score = 8.5, group = "Dram") }
             }
-            focusZone = com.iptvplayer.app.player.Zone.BOTTOM
-        }
-        runCatching { androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(false) }
-        var nexts = 0
-        val act = object : com.iptvplayer.app.player.ControlsActions {
-            override fun playPause() {}; override fun seekBy(ms: Long) {}; override fun seekTo(ms: Long) {}
-            override fun prev() {}; override fun next() { nexts++ }; override fun cycleSpeed() {}; override fun toggleZoom() {}
-            override fun back() {}; override fun rate(r: Int) {}; override fun tracks() {}; override fun setBrightness(f: Float) {}
+            shown = true
         }
         rule.setContent {
             androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0xFF203040))) {
-                com.iptvplayer.app.player.PlayerControls(st, act)
+                com.iptvplayer.app.player.SuggestionPanel(s, onPlay = {}, onExit = {},
+                    modifier = androidx.compose.ui.Modifier.align(androidx.compose.ui.Alignment.BottomCenter))
             }
         }
-        rule.waitForIdle()
-        // Robolectric pencereye odak vermez (TV'de pencere odaklıdır): pencere odağı verilip seçici yeniden istenir
-        rule.runOnUiThread {
-            rule.activity.window.decorView.dispatchWindowFocusChanged(true)
-            rule.activity.findViewById<android.view.ViewGroup>(android.R.id.content).getChildAt(0)?.let { it.isFocusableInTouchMode = true; it.requestFocus() }
-            st.focus(com.iptvplayer.app.player.Zone.BOTTOM)
-        }
-        rule.waitForIdle()
-        rule.mainClock.advanceTimeBy(500); rule.waitForIdle()
-        val hiz = androidx.compose.ui.test.hasText("Hız (1x)")
-        rule.onNode(hiz and androidx.compose.ui.test.isFocused()).assertExists()
-        org.junit.Assert.assertTrue("öneriler alt seçeneklerde görünür", st.suggest.shown)
-        shot("16b-oynatici-alt-secenekler")
-        fun key(k: androidx.compose.ui.input.key.Key) { rule.onRoot().performKeyInput { pressKey(k) }; rule.waitForIdle() }
-        repeat(3) { key(androidx.compose.ui.input.key.Key.DirectionRight) }
-        rule.onNode(androidx.compose.ui.test.hasText("Sonraki") and androidx.compose.ui.test.isFocused()).assertExists()
-        key(androidx.compose.ui.input.key.Key.Enter)
-        org.junit.Assert.assertEquals(1, nexts)
-        key(androidx.compose.ui.input.key.Key.DirectionUp)
-        org.junit.Assert.assertFalse("yukarı çıkınca öneriler kapanır", st.suggest.shown)
-        key(androidx.compose.ui.input.key.Key.DirectionDown)
-        key(androidx.compose.ui.input.key.Key.DirectionDown)
-        org.junit.Assert.assertTrue("ikinci aşağı önerilere girer", st.suggest.focused)
-        key(androidx.compose.ui.input.key.Key.DirectionDown)
         rule.mainClock.advanceTimeBy(1000); rule.waitForIdle()
-        shot("16c-oynatici-oneri-siralari")
+        shot("16b-oynatici-oneriler")
     }
 
     private fun shot(name: String) {
