@@ -149,11 +149,13 @@ private fun fmt(ms: Long): String {
     return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%d:%02d".format(m, sec)
 }
 
-/** Seçiciyi düğmeye taşır; düğme henüz ekrana gelmediyse birkaç kare bekleyip yeniden dener (TV'de ilk istek boşa gidiyordu). */
-private suspend fun FocusRequester.focusSoon() {
-    repeat(8) {
+/** Seçiciyi düğmeye taşır; düğme henüz ekrana gelmediyse birkaç kare bekleyip seçici gerçekten oraya geçene dek yeniden dener
+ *  (TV'de ilk istek boşa gidiyor, seçici en üstteki düğmelere düşüyordu). */
+private suspend fun FocusRequester.focusSoon(done: () -> Boolean) {
+    repeat(10) {
+        runCatching { requestFocus() }
         androidx.compose.runtime.withFrameNanos { }
-        if (runCatching { requestFocus() }.isSuccess) return
+        if (done()) return
     }
 }
 
@@ -170,7 +172,7 @@ fun PlayerControls(st: ControlsState, act: ControlsActions) {
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     fun go(z: Zone, i: Int = bottomIdx) {
         val req = when (z) { Zone.TOP -> topFocus; Zone.MID -> playFocus; Zone.SEEK -> seekFocus; Zone.BOTTOM -> bottomReqs[i.coerceIn(0, 3)] }
-        scope.launch { req.focusSoon() }
+        scope.launch { req.focusSoon { zone == z && (z != Zone.BOTTOM || bottomIdx == i.coerceIn(0, 3)) } }
     }
 
     // Oynarken 4 sn dokunulmazsa gizle

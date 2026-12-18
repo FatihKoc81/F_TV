@@ -398,7 +398,10 @@ class PlayerControlsShot {
             }
         }
         rule.waitForIdle()
-        rule.onNode(androidx.compose.ui.test.hasText("Hız (1x)") and androidx.compose.ui.test.isFocused()).assertExists()
+        rule.mainClock.advanceTimeBy(500); rule.waitForIdle()
+        val tree = rule.onRoot().printToString()
+        org.junit.Assert.assertTrue("Hız seçili değil:\n$tree",
+            rule.onAllNodes(androidx.compose.ui.test.hasText("Hız (1x)") and androidx.compose.ui.test.isFocused()).fetchSemanticsNodes().isNotEmpty())
         org.junit.Assert.assertTrue("öneriler alt seçeneklerde görünür", st.suggest.shown)
         shot("16b-oynatici-alt-secenekler")
         fun key(k: androidx.compose.ui.input.key.Key) { rule.onRoot().performKeyInput { pressKey(k) }; rule.waitForIdle() }
