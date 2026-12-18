@@ -86,6 +86,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iptvplayer.app.ui.tvCard
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** Oynatıcı ekranının durumu (aktivite günceller, arayüz okur). */
 class ControlsState {
@@ -112,8 +113,17 @@ class ControlsState {
     var lastInteraction by mutableLongStateOf(System.currentTimeMillis())
     /** Önerilen videolar şeridi (YouTube gibi, sahip 2026-12-16) */
     val suggest = SuggestState()
+    /** Dizi bölümü oynuyor: sağ altta her zaman "Sonraki bölüm" (sahip 2026-12-18) */
+    var isEpisode by mutableStateOf(false)
+    /** Kumanda seçicisinin gideceği bölge; her istekte sayaç artar */
+    var focusZone by mutableStateOf(Zone.MID)
+    var focusTick by mutableStateOf(0)
+    fun focus(z: Zone) { focusZone = z; focusTick++ }
     fun touch() { lastInteraction = System.currentTimeMillis() }
 }
+
+/** Oynatıcıdaki kumanda bölgeleri, yukarıdan aşağı: üst satır, orta düğmeler, ilerleme çubuğu, alt seçenekler (sonra öneriler). */
+enum class Zone { TOP, MID, SEEK, BOTTOM }
 
 interface ControlsActions {
     fun playPause()
@@ -139,9 +149,29 @@ private fun fmt(ms: Long): String {
     return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%d:%02d".format(m, sec)
 }
 
+/** Seçiciyi düğmeye taşır; düğme henüz ekrana gelmediyse birkaç kare bekleyip yeniden dener (TV'de ilk istek boşa gidiyordu). */
+private suspend fun FocusRequester.focusSoon() {
+    repeat(8) {
+        androidx.compose.runtime.withFrameNanos { }
+        if (runCatching { requestFocus() }.isSuccess) return
+    }
+}
+
 @Composable
 fun PlayerControls(st: ControlsState, act: ControlsActions) {
     val playFocus = remember { FocusRequester() }
+    val topFocus = remember { FocusRequester() }
+    val seekFocus = remember { FocusRequester() }
+    val bottomReqs = remember { List(4) { FocusRequester() } }
+    // Kumanda (sahip 2026-12-18): yukarı/aşağı bölgeler arasında, sağ/sol bölgenin içinde gezer.
+    // Film izlerken aşağı → Hız seçili, 3 kez sağ → Sonraki, bir daha aşağı → önerilen filmler.
+    var zone by remember { mutableStateOf(Zone.MID) }
+    var bottomIdx by remember { mutableStateOf(0) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    fun go(z: Zone, i: Int = bottomIdx) {
+        val req = when (z) { Zone.TOP -> topFocus; Zone.MID -> playFocus; Zone.SEEK -> seekFocus; Zone.BOTTOM -> bottomReqs[i.coerceIn(0, 3)] }
+        scope.launch { req.focusSoon() }
+    }
 
     // Oynarken 4 sn dokunulmazsa gizle
     LaunchedEffect(st.visible, st.lastInteraction, st.playing, st.suggest.focused) {
@@ -151,16 +181,19 @@ fun PlayerControls(st: ControlsState, act: ControlsActions) {
         }
     }
     LaunchedEffect(st.seekTick) { if (st.seekSide != 0) { delay(700); st.seekSide = 0 } }
-    LaunchedEffect(st.visible) { if (st.visible) runCatching { playFocus.requestFocus() } else st.suggest.hide() }
-    // Şerit kapanınca (Geri) seçici oynat düğmesine döner
-    LaunchedEffect(st.suggest.shown) { if (!st.suggest.shown && st.visible) runCatching { playFocus.requestFocus() } }
-    val suggestShift by androidx.compose.animation.core.animateFloatAsState(if (st.visible && st.suggest.shown && st.suggest.items.isNotEmpty()) 1f else 0f, label = "sg")
-    // Aşağı: önce öneriler görünür, tekrar aşağı: şeride girilir
-    fun suggestDown(): Boolean {
-        if (st.live || st.suggest.items.isEmpty()) return false
-        if (!st.suggest.shown) st.suggest.shown = true else st.suggest.enter()
-        st.touch(); return true
+    LaunchedEffect(st.visible, st.focusTick) {
+        if (st.visible) {
+            if (st.focusZone == Zone.BOTTOM) bottomIdx = 0
+            go(st.focusZone, bottomIdx)
+        } else st.suggest.hide()
     }
+    // Öneriler yalnız alt seçenekler ya da şerit seçiliyken görünür (yukarı çıkınca film yeniden tam görünür)
+    LaunchedEffect(zone, st.suggest.focused) {
+        if (st.suggest.focused) return@LaunchedEffect
+        if (zone == Zone.BOTTOM) { if (!st.live && st.suggest.items.isNotEmpty()) st.suggest.shown = true }
+        else st.suggest.hide()
+    }
+    val suggestShift by androidx.compose.animation.core.animateFloatAsState(if (st.visible && st.suggest.shown && st.suggest.items.isNotEmpty()) 1f else 0f, label = "sg")
 
     BoxWithConstraints(
         Modifier.fillMaxSize().pointerInput(Unit) {
@@ -198,9 +231,39 @@ fun PlayerControls(st: ControlsState, act: ControlsActions) {
             // Sahibin örneği (2026-12-15, Netflix oynatıcısı birebir): yerleşim ekran yüksekliğine oranlı (örnek 2000×900 px);
             // üstte geri + ad, ortada üç puan düğmesi, sağda kilit; solda parlaklık simgesi %30, çubuk %38-66;
             // ortada 10 sn geri (%28) / duraklat / 10 sn ileri (%72); ilerleme çubuğu %85, en altta seçenekler %93,5 (sahip 2026-12-15: "biraz aşağı")
+            val bottomCount = if (st.live) (if (st.hasNext) 3 else 2) else (if (st.hasNext) 4 else 3)
             BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer {
-                    translationY = -suggestShift * size.height * 0.40f
-                }.background(Color.Black.copy(alpha = 0.55f))) {
+                    // Öneriler açıkken kontroller yalnız şeridin yüksekliği kadar yukarı kayar (sahip 2026-12-18: "çok boşluk var")
+                    translationY = -suggestShift * (suggestPanelHeight(maxWidth, maxHeight).toPx() - size.height * 0.02f).coerceAtLeast(0f)
+                }.background(Color.Black.copy(alpha = 0.55f))
+                .onPreviewKeyEvent { e ->
+                    if (e.type != KeyEventType.KeyDown || st.suggest.focused) return@onPreviewKeyEvent false
+                    st.touch()
+                    when (e.key) {
+                        Key.DirectionUp -> {
+                            when (zone) {
+                                Zone.TOP -> {}
+                                Zone.MID -> go(Zone.TOP)
+                                Zone.SEEK -> go(Zone.MID)
+                                Zone.BOTTOM -> go(if (st.live) Zone.MID else Zone.SEEK)
+                            }; true
+                        }
+                        Key.DirectionDown -> {
+                            when (zone) {
+                                Zone.TOP -> go(Zone.MID)
+                                Zone.MID -> { bottomIdx = 0; go(Zone.BOTTOM, 0) }
+                                Zone.SEEK -> go(Zone.BOTTOM)
+                                Zone.BOTTOM -> if (!st.live && st.suggest.items.isNotEmpty()) st.suggest.enter()
+                            }; true
+                        }
+                        Key.DirectionLeft, Key.DirectionRight -> if (zone == Zone.BOTTOM) {
+                            val n = (bottomIdx + if (e.key == Key.DirectionRight) 1 else -1).coerceIn(0, bottomCount - 1)
+                            if (n != bottomIdx) { bottomIdx = n; go(Zone.BOTTOM, n) }
+                            true
+                        } else false
+                        else -> false
+                    }
+                }) {
                 val u = maxHeight / 900f
                 val w = maxWidth
                 val H = maxHeight
@@ -213,8 +276,8 @@ fun PlayerControls(st: ControlsState, act: ControlsActions) {
                 fun rt(v: Float) = px(v) * (if (tvUi) 0.62f else 1f)
                 fun fs(v: Float) = with(density) { (u * v).toSp() }
                 // Üst satır
-                Box(Modifier.fillMaxWidth().height(px(170f))) {
-                    Box(Modifier.align(Alignment.CenterStart).offset(x = px(30f)).tvCard(outline = false, shape = CircleShape) { act.back() }.padding(px(14f))) {
+                Box(Modifier.fillMaxWidth().height(px(170f)).onFocusChanged { if (it.hasFocus) zone = Zone.TOP }) {
+                    Box(Modifier.align(Alignment.CenterStart).offset(x = px(30f)).focusRequester(topFocus).tvCard(outline = false, shape = CircleShape) { act.back() }.padding(px(14f))) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, "Geri", tint = Color.White, modifier = Modifier.size(px(52f)))
                     }
                     Text(st.title, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = fs(40f), maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -254,17 +317,18 @@ fun PlayerControls(st: ControlsState, act: ControlsActions) {
                 }
                 // Orta: 10 sn geri / duraklat / 10 sn ileri
                 if (!st.live) Box(Modifier.offset(x = w * 0.282f - mid(60f), y = H * 0.5f - mid(60f)).size(mid(120f))
+                    .onFocusChanged { if (it.isFocused) zone = Zone.MID }
                     .tvCard(outline = false, shape = CircleShape) { act.seekBy(-10_000); st.touch() }, contentAlignment = Alignment.Center) {
                     Icon(Icons.Outlined.Replay10, "10 saniye geri", tint = Color.White, modifier = Modifier.size(mid(104f)))
                 }
                 Box(Modifier.offset(x = w * 0.5f - mid(75f), y = H * 0.5f - mid(75f)).size(mid(150f)).focusRequester(playFocus)
+                    .onFocusChanged { if (it.isFocused) zone = Zone.MID }
                     // Kumanda: oynat seçiliyken sağ / sol filmi 10 sn ileri / geri alır (Netflix gibi)
                     .onKeyEvent {
                         if (it.type != KeyEventType.KeyDown || st.live) return@onKeyEvent false
                         when (it.key) {
                             Key.DirectionLeft -> { act.seekBy(-10_000); st.touch(); true }
                             Key.DirectionRight -> { act.seekBy(10_000); st.touch(); true }
-                            Key.DirectionDown -> suggestDown()
                             else -> false
                         }
                     }
@@ -274,6 +338,7 @@ fun PlayerControls(st: ControlsState, act: ControlsActions) {
                     } else Icon(Icons.Filled.PlayArrow, "Oynat", tint = Color.White, modifier = Modifier.size(mid(140f)))
                 }
                 if (!st.live) Box(Modifier.offset(x = w * 0.718f - mid(60f), y = H * 0.5f - mid(60f)).size(mid(120f))
+                    .onFocusChanged { if (it.isFocused) zone = Zone.MID }
                     .tvCard(outline = false, shape = CircleShape) { act.seekBy(10_000); st.touch() }, contentAlignment = Alignment.Center) {
                     Icon(Icons.Outlined.Forward10, "10 saniye ileri", tint = Color.White, modifier = Modifier.size(mid(104f)))
                 }
@@ -287,24 +352,28 @@ fun PlayerControls(st: ControlsState, act: ControlsActions) {
                         Spacer(Modifier.width(px(12f)))
                         Text("CANLI", color = Color.White, fontWeight = FontWeight.Bold, fontSize = fs(32f))
                     } else {
-                        Box(Modifier.weight(1f)) { SeekBar(st, act, u) }
+                        Box(Modifier.weight(1f).focusRequester(seekFocus).onFocusChanged { if (it.hasFocus) zone = Zone.SEEK }) { SeekBar(st, act, u) }
                         Spacer(Modifier.width(px(40f)))
-                        Text(fmt((st.duration - st.position).coerceAtLeast(0)), color = Color.White, fontSize = fs(38f), maxLines = 1)
+                        Remaining(st, fs(38f))
                     }
                 }
                 // En alt: seçenekler
                 Row(Modifier.fillMaxWidth().offset(y = H * 0.935f - px(40f)).height(px(80f)).padding(horizontal = w * 0.1f)
-                    .onPreviewKeyEvent { if (it.type == KeyEventType.KeyDown && it.key == Key.DirectionDown && st.suggest.items.isNotEmpty() && !st.live) { st.suggest.enter(); st.touch(); true } else false },
+                    .onFocusChanged { if (it.hasFocus) zone = Zone.BOTTOM },
                     horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    if (!st.live) BottomOption(Icons.Outlined.Speed, "Hız (${if (st.speed % 1f == 0f) st.speed.toInt().toString() else st.speed.toString()}x)", u) { act.cycleSpeed(); st.touch() }
-                    BottomOption(Icons.AutoMirrored.Outlined.Chat, "Seslendirme ve Alt Yazı", u) { act.tracks(); st.touch() }
-                    BottomOption(Icons.Outlined.AspectRatio, if (st.zoom) "Doldur" else "Sığdır", u) { act.toggleZoom(); st.touch() }
-                    if (st.hasNext) BottomOption(Icons.Outlined.SkipNext, if (st.live) "Sonraki kanal" else "Sonraki", u) { act.next(); st.touch() }
+                    // Sıra: Hız (filmde), Seslendirme ve Alt Yazı, Sığdır, Sonraki — kumandada soldan sağa 0, 1, 2, 3
+                    val o = if (st.live) 0 else 1
+                    if (!st.live) BottomOption(Icons.Outlined.Speed, "Hız (${if (st.speed % 1f == 0f) st.speed.toInt().toString() else st.speed.toString()}x)", u,
+                        bottomReqs[0], { bottomIdx = 0 }) { act.cycleSpeed(); st.touch() }
+                    BottomOption(Icons.AutoMirrored.Outlined.Chat, "Seslendirme ve Alt Yazı", u, bottomReqs[o], { bottomIdx = o }) { act.tracks(); st.touch() }
+                    BottomOption(Icons.Outlined.AspectRatio, if (st.zoom) "Doldur" else "Sığdır", u, bottomReqs[o + 1], { bottomIdx = o + 1 }) { act.toggleZoom(); st.touch() }
+                    if (st.hasNext) BottomOption(Icons.Outlined.SkipNext, when { st.live -> "Sonraki kanal"; st.isEpisode -> "Sonraki bölüm"; else -> "Sonraki" }, u,
+                        bottomReqs[o + 2], { bottomIdx = o + 2 }) { act.next(); st.touch() }
                 }
             }
         }
         if (!st.locked) SuggestionPanel(st.suggest, onPlay = { act.playSuggestion(it) },
-            onExit = { runCatching { playFocus.requestFocus() }; st.touch() },
+            onExit = { go(Zone.BOTTOM); st.touch() },
             modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth())
         // Kilitliyken yalnız kilit açma düğmesi
         if (st.locked) AnimatedVisibility(st.visible, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.TopEnd)) {
@@ -316,10 +385,17 @@ fun PlayerControls(st: ControlsState, act: ControlsActions) {
     }
 }
 
+/** Kalan süre ayrı çizilir: her 0,4 sn'lik güncellemede bütün kontroller yeniden çizilmesin (TV'de takılma). */
 @Composable
-private fun BottomOption(icon: ImageVector, label: String, u: androidx.compose.ui.unit.Dp, onClick: () -> Unit) {
+private fun Remaining(st: ControlsState, size: androidx.compose.ui.unit.TextUnit) {
+    Text(fmt((st.duration - st.position).coerceAtLeast(0)), color = Color.White, fontSize = size, maxLines = 1)
+}
+
+@Composable
+private fun BottomOption(icon: ImageVector, label: String, u: androidx.compose.ui.unit.Dp, req: FocusRequester,
+                         onFocus: () -> Unit, onClick: () -> Unit) {
     val density = androidx.compose.ui.platform.LocalDensity.current
-    Row(Modifier.tvCard(outline = false, shape = RoundedCornerShape(u * 16f), onClick = onClick).padding(horizontal = u * 16f, vertical = u * 10f),
+    Row(Modifier.focusRequester(req).onFocusChanged { if (it.isFocused) onFocus() }.tvCard(outline = false, shape = RoundedCornerShape(u * 16f), onClick = onClick).padding(horizontal = u * 16f, vertical = u * 10f),
         verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, label, tint = Color.White, modifier = Modifier.size(u * 44f))
         Spacer(Modifier.width(u * 16f))

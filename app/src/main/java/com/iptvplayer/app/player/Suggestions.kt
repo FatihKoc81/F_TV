@@ -72,6 +72,26 @@ class SuggestState {
     fun hide() { shown = false; focused = false; row = 0 }
 }
 
+// Ölçüler (sahip 2026-12-18): sıralar arası boşluk az, aşağı inince ekrana tam 3 sıra sığar; ilk sıra alt şeritte ince durur
+private val TITLE_H = 28.dp
+private val CARD_PAD_V = 4.dp
+private val TEXT_GAP = 4.dp
+private val TEXT_H = 40.dp
+private val PANEL_TOP = 12.dp
+
+/** Kart genişliği: ekrana 4,3 kart sığar ama 3 sıra da ekran yüksekliğine sığacak kadar küçülür. */
+fun suggestCardWidth(w: Dp, h: Dp): Dp {
+    val byWidth = (w - 48.dp * 2 - 16.dp * 3) / 4.3f
+    val img = (h - PANEL_TOP) / 3f - (TITLE_H + CARD_PAD_V * 2 + TEXT_GAP + TEXT_H)
+    return minOf(byWidth, img * 16f / 9f).coerceAtLeast(120.dp)
+}
+
+/** Bir sıranın yüksekliği: başlık + 16:9 kart + bir satır ad + tür/puan. */
+fun suggestRowHeight(cardW: Dp): Dp = TITLE_H + CARD_PAD_V * 2 + cardW * 9f / 16f + TEXT_GAP + TEXT_H
+
+/** Alt şeridin (yalnız ilk sıra) yüksekliği; oynatıcı kontrolleri bu kadar yukarı kayar. */
+fun suggestPanelHeight(w: Dp, h: Dp): Dp = minOf(suggestRowHeight(suggestCardWidth(w, h)) + PANEL_TOP, h * 0.55f)
+
 @Composable
 fun SuggestionPanel(s: SuggestState, onPlay: (Channel) -> Unit, onExit: () -> Unit, modifier: Modifier = Modifier) {
     AnimatedVisibility(s.shown && s.items.isNotEmpty(), modifier = modifier,
@@ -79,9 +99,8 @@ fun SuggestionPanel(s: SuggestState, onPlay: (Channel) -> Unit, onExit: () -> Un
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val maxHeight = this.maxHeight
             val screenW = maxWidth
-            val cardW = (screenW - 48.dp * 2 - 16.dp * 3) / 4.3f
-            // Bir sıranın yüksekliği: başlık + 16:9 kart + iki satır yazı
-            val rowH = 40.dp + cardW * 9f / 16f + 16.dp + 62.dp
+            val cardW = suggestCardWidth(screenW, maxHeight)
+            val rowH = suggestRowHeight(cardW)
             val rows = s.items
             // Her sıranın her kartı için seçici; her sırada son seçilen kart hatırlanır
             val reqs = remember(rows) { rows.map { (_, l) -> List(l.size) { FocusRequester() } } }
@@ -101,10 +120,10 @@ fun SuggestionPanel(s: SuggestState, onPlay: (Channel) -> Unit, onExit: () -> Un
             // İlk sırada panel alt kısımda; aşağı inince ekranı kaplar, sıralar alt alta görünür (YouTube gibi)
             val deep = s.focused && s.row > 0
             val panelH by androidx.compose.animation.core.animateDpAsState(
-                if (deep) maxHeight else minOf(rowH + 34.dp, maxHeight * 0.55f), label = "panelH")
+                if (deep) maxHeight else suggestPanelHeight(screenW, maxHeight), label = "panelH")
             Column(Modifier.fillMaxWidth().height(panelH)
                 .background(Brush.verticalGradient(0f to Color.Transparent, 0.18f to Color.Black.copy(alpha = if (deep) 0.9f else 0.75f), 1f to Color.Black.copy(alpha = 0.95f)))
-                .padding(top = 24.dp)
+                .padding(top = PANEL_TOP)
                 .onPreviewKeyEvent {
                     if (it.type != KeyEventType.KeyDown || !s.focused) return@onPreviewKeyEvent false
                     when (it.key) {
@@ -117,10 +136,11 @@ fun SuggestionPanel(s: SuggestState, onPlay: (Channel) -> Unit, onExit: () -> Un
                     .onFocusChanged { s.focused = it.hasFocus }) {
                     itemsIndexed(rows, key = { i, _ -> i }) { r, (title, list) ->
                         Column(Modifier.fillMaxWidth().height(rowH)) {
-                            Text(title, color = Color.White, fontWeight = FontWeight.Bold,
-                                style = androidx.compose.material3.MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 48.dp, bottom = 6.dp))
+                            Text(title, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1,
+                                style = androidx.compose.material3.MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.height(TITLE_H).padding(start = 48.dp))
                             val rowState = rememberLazyListState()
-                            LazyRow(state = rowState, contentPadding = PaddingValues(horizontal = 48.dp, vertical = 8.dp),
+                            LazyRow(state = rowState, contentPadding = PaddingValues(horizontal = 48.dp, vertical = CARD_PAD_V),
                                 horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                                 itemsIndexed(list, key = { _, c -> c.url }) { i, c ->
                                     SuggestCard(c, cardW, reqs[r][i],
@@ -148,9 +168,9 @@ private fun SuggestCard(c: Channel, cardW: Dp, req: FocusRequester, onFocused: (
             c.year?.let { y -> Text("$y", color = Color.White, style = androidx.compose.material3.MaterialTheme.typography.labelMedium,
                 modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp).background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp)) }
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(TEXT_GAP))
         Text(M3uParser.cleanName(c.name).replace(Regex("\\s*\\(\\d{4}\\)$"), ""), color = Color.White, fontWeight = FontWeight.SemiBold,
-            maxLines = 2, overflow = TextOverflow.Ellipsis, style = androidx.compose.material3.MaterialTheme.typography.titleSmall)
+            maxLines = 1, overflow = TextOverflow.Ellipsis, style = androidx.compose.material3.MaterialTheme.typography.titleSmall)
         val meta = listOfNotNull(c.genres.firstOrNull() ?: c.group.takeIf { it.isNotBlank() },
             c.score?.let { "★ %.1f".format(it) }).joinToString(" • ")
         if (meta.isNotEmpty()) Text(meta, color = Color.White.copy(alpha = 0.65f), maxLines = 1,
