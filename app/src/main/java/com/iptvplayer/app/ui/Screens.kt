@@ -380,7 +380,9 @@ internal fun HelpDialog(vm: MainViewModel, onDismiss: () -> Unit) {
 internal fun ChannelsScreen(vm: MainViewModel, playlist: Playlist) {
     val context = LocalContext.current
     val groups = remember(vm.channels, vm.broken) { vm.groups() }
-    val visible = remember(vm.channels, vm.selectedGroup, vm.query, vm.favorites, vm.sortMode, vm.recent, vm.broken) { vm.visibleChannels() }
+    // Afişi olmayan yok; afişi düzgün olmayan ilk 20'de yok, sonra gelir (sahip 2026-12-20)
+    val pv = NoPoster.version
+    val visible = remember(vm.channels, vm.selectedGroup, vm.query, vm.favorites, vm.sortMode, vm.recent, vm.broken, pv) { vm.visibleChannels().withPosters().widesAfter(20) }
     var searching by remember { mutableStateOf(false) }
     var menuFor by remember { mutableStateOf<Int?>(null) }
     var pickCountry by remember { mutableStateOf(false) }
@@ -807,6 +809,7 @@ internal fun PosterCard(c: Channel, favorite: Boolean, onClick: () -> Unit, onLo
         SubcomposeAsyncImage(
             model = c.logo, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
             onError = { NoPoster.mark(c) },
+            onSuccess = { r -> NoPoster.measured(c, r.result.drawable.intrinsicWidth, r.result.drawable.intrinsicHeight) },
             error = { Box(Modifier.fillMaxSize().padding(10.dp), contentAlignment = Alignment.Center) {
                 Text(title, fontWeight = FontWeight.Black, color = Color.White, textAlign = TextAlign.Center, maxLines = 4) } },
         )

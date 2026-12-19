@@ -106,6 +106,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -640,7 +641,12 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
             }) {
             // TV (sahibin tasarımı 2026-12-12): başlıksız, kartlar doğrudan tanıtım kartının altında; 2026-12-14: sıra 2dp yukarı, büyük film üste ve alta 5dp eşit
             androidx.compose.runtime.CompositionLocalProvider(LocalRowSnap provides snapTop) {
-            ExpandRow("En yüksek puanlı 1000 film", vm.topFilms, wide, pad, numbered = !(wide && kind == Tab.HOME), firstFocus = rowFocus, firstReady = rowReady,
+            // Sahip 2026-12-20: TV ana sayfada büyük filmin altında 6 geniş kart; başında "TOP 1000", sonunda "TÜMÜ"
+            if (wide && kind == Tab.HOME) TopWideRow(vm.topFilms, pad,
+                rowHeight = (screenH - 4.dp - (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp - 24.dp) / HERO_RATIO_TV - 2.dp - 4.dp).coerceAtLeast(48.dp),
+                firstFocus = rowFocus, firstReady = rowReady, onFocus = { snapTop(null) },
+                onAll = { vm.openAll("En yüksek puanlı filmler", vm.topFilms) }, onOpen = open)
+            else ExpandRow("En yüksek puanlı 1000 film", vm.topFilms, wide, pad, numbered = !(wide && kind == Tab.HOME), firstFocus = rowFocus, firstReady = rowReady,
                 // Sahip 2026-12-15: üstte 1.5 cm, altta yarım cm boşluk vardı; afişler büyür, ekranda en çok 13 film.
                 // Büyük karta dokunulmaz: sıra-kart arası 2dp (8dp aralık - 6dp), sıranın dikey payı 3+3dp, altta 2dp
                 // Sahip 2026-12-15 (2): büyük kart yarım cm yukarı (üst pay 8→4dp), afişler ekranın altına kadar iner ve büyür
@@ -907,6 +913,63 @@ private const val STEAMY_TITLE = "Tutkulu filmler"
 private fun SteamyRow(vm: MainViewModel, wide: Boolean, pad: Dp, open: (Channel) -> Unit) =
     ExpandRow(STEAMY_TITLE, vm.steamyFilms, wide, pad, onAll = { vm.openAll(STEAMY_TITLE, vm.steamyFilms) }, onOpen = open)
 
+/** TV ana sayfa TOP 1000 sırası (sahip 2026-12-20): ekranda 6 geniş (yatay resimli) kart, solda "TOP 1000", sağda "TÜMÜ". */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+@Composable
+private fun TopWideRow(list: List<Channel>, pad: Dp, rowHeight: Dp, firstFocus: FocusRequester, firstReady: androidx.compose.runtime.MutableState<Boolean>,
+                       onFocus: () -> Unit, onAll: () -> Unit, onOpen: (Channel) -> Unit) {
+    val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
+    val pv = NoPoster.version
+    val shown = remember(list, pv) { list.withPosters().filter { it.backdrop != null }.take(ROW_LIMIT) }
+    val gap = 10.dp
+    val labelW = 28.dp // sahip 2026-12-20: yazılar aşağı doğru, az yer kaplasın
+    val cardW = (screenW - pad * 2 - labelW * 2 - gap * 7) / 6
+    val shape = RoundedCornerShape(12.dp)
+    Row(Modifier.fillMaxWidth().padding(horizontal = pad, vertical = 3.dp).height(rowHeight), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.width(labelW).fillMaxHeight().clip(shape).background(Accent1), contentAlignment = Alignment.Center) {
+            VerticalLabel("TOP 1000")
+        }
+        Spacer(Modifier.width(gap))
+        androidx.compose.foundation.lazy.LazyRow(Modifier.weight(1f).fillMaxHeight(), horizontalArrangement = Arrangement.spacedBy(gap),
+            verticalAlignment = Alignment.CenterVertically) {
+            itemsIndexed(shown, key = { _, c -> c.url }) { i, c ->
+                if (i == 0) androidx.compose.runtime.DisposableEffect(Unit) { firstReady.value = true; onDispose { firstReady.value = false } }
+                Box(Modifier.width(cardW).fillMaxHeight()
+                    .then(if (i == 0) Modifier.focusRequester(firstFocus).focusProperties { left = FocusRequester.Cancel } else Modifier)
+                    .onFocusChanged { if (it.isFocused) onFocus() }
+                    .tvCard(outline = false, shape = shape) { onOpen(c) }
+                    .border(1.dp, Color.White.copy(alpha = 0.3f), shape)
+                    .background(SurfaceColor)) {
+                    coil.compose.AsyncImage(model = c.backdrop, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.45f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.9f))))
+                    Text(displayTitle(c), color = Color.White, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.labelLarge, modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = 8.dp, vertical = 5.dp))
+                    Text("${i + 1}", color = Color.White, fontWeight = FontWeight.Black, style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.align(Alignment.TopStart).clip(RoundedCornerShape(topStart = 12.dp, bottomEnd = 10.dp))
+                            .background(Accent1).padding(horizontal = 8.dp, vertical = 1.dp))
+                }
+            }
+        }
+        Spacer(Modifier.width(gap))
+        Box(Modifier.width(labelW).fillMaxHeight().tvCard(outline = false, shape = shape, onClick = onAll)
+            .border(1.5.dp, Accent1, shape).background(Brush.verticalGradient(listOf(Color(0xFF2A0A0E), Color(0xFF111111)))),
+            contentAlignment = Alignment.Center) {
+            VerticalLabel("TÜMÜ")
+        }
+    }
+}
+
+/** Yukarıdan aşağı okunan (90° döndürülmüş) dar etiket. */
+@Composable
+private fun VerticalLabel(text: String) {
+    Text(text, color = Color.White, fontWeight = FontWeight.Black, maxLines = 1, softWrap = false,
+        style = MaterialTheme.typography.labelLarge.copy(letterSpacing = 1.sp),
+        modifier = Modifier.layout { m, c ->
+            val p = m.measure(androidx.compose.ui.unit.Constraints())
+            layout(p.height, p.width) { p.placeWithLayer(-(p.width - p.height) / 2, (p.width - p.height) / 2) { rotationZ = 90f } }
+        })
+}
+
 /** Kart sırası: TV'de odaklanan kart yataya genişler, altında bilgisi görünür. */
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
@@ -931,7 +994,8 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
     // Sırada en çok 20 kart; sonuncudan sağa basınca seçici "Tümü"ne geçer (sahip isteği 2026-11-30)
     // Afişsiz kart yok (sahip 2026-12-19, kalıcı kural; NoPoster)
     val pv = NoPoster.version
-    val shown = remember(list, pv) { list.withPosters().let { if (onAll != null) it.take(ROW_LIMIT) else it } }
+    // Sahip 2026-12-20: afişi düzgün olmayan (yatay/kare resimli) hiçbir sırada görünmez
+    val shown = remember(list, pv) { list.goodPosters().let { if (onAll != null) it.take(ROW_LIMIT) else it } }
     val allFocus = remember { FocusRequester() }
     // Sağdaki iki kartın geniş resmi önceden indirilir: kart açılınca resim hazır olur
     val ctx = LocalContext.current
@@ -1025,8 +1089,15 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
                         // Geçiş (sahip videosu 2026-12-12, gri boş kart): afiş hep altta kalır, geniş resim yüklenince üstüne yumuşakça biner
                         // AsyncImage (alt kompozisyonsuz): yüzlerce kartta SubcomposeAsyncImage TV'yi yavaşlatıyordu (donma, 2026-12-16)
                         var failed by remember(c.logo) { mutableStateOf(c.logo == null) }
-                        if (!failed) coil.compose.AsyncImage(model = c.logo, contentDescription = null, contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(), onError = { failed = true; NoPoster.mark(c) })
+                        // Sahip 2026-12-20 ("yazının yarısı, kafanın yarısı görünmüyor"): afiş kırpılmaz, tamamı görünür;
+                        // kenarlardaki boşluğu aynı afişin karartılmış hâli doldurur
+                        if (!failed) {
+                            coil.compose.AsyncImage(model = c.logo, contentDescription = null, contentScale = ContentScale.Crop, alpha = 0.35f,
+                                modifier = Modifier.fillMaxSize())
+                            coil.compose.AsyncImage(model = c.logo, contentDescription = null, contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize(), onError = { failed = true; NoPoster.mark(c) },
+                                onSuccess = { r -> NoPoster.measured(c, r.result.drawable.intrinsicWidth, r.result.drawable.intrinsicHeight) })
+                        }
                         else Box(Modifier.fillMaxSize().padding(8.dp), contentAlignment = Alignment.Center) {
                                 Text(displayTitle(c), color = Color.White, fontWeight = FontWeight.Black, textAlign = TextAlign.Center, maxLines = 4) }
                         if (expanded && c.backdrop != null) coil.compose.AsyncImage(
@@ -1219,6 +1290,21 @@ private fun DetailsOverlay(vm: MainViewModel, c: Channel, wide: Boolean) {
                 }
                 Spacer(Modifier.width(8.dp))
                 action(Icons.Rounded.Close, "Kapat") { vm.details = null }
+            }
+            // Dizide seslendirme ve alt yazı burada, oynatıcının altında değil (sahip 2026-12-20)
+            if (c.isSeries) {
+                var trackLabel by remember { mutableStateOf(com.iptvplayer.app.player.TrackPrefs.label(context)) }
+                Spacer(Modifier.height(6.dp))
+                Row(Modifier.padding(vertical = 2.dp).tvCard(outline = false, shape = RoundedCornerShape(10.dp)) {
+                        touched = true
+                        com.iptvplayer.app.player.TrackPrefs.showDialog(context) { trackLabel = com.iptvplayer.app.player.TrackPrefs.label(context) }
+                    }.padding(horizontal = 14.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.AutoMirrored.Outlined.Chat, null, tint = Color.White, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(12.dp))
+                    Column {
+                        Text("Seslendirme ve Alt Yazı", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Text(trackLabel, color = Muted, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
             }
         }
     }

@@ -149,6 +149,8 @@ class PlayerActivity : ComponentActivity() {
         val p = ExoPlayer.Builder(this, renderers).build()
         p.addListener(listener)
         p.playWhenReady = true
+        // Dizi detayında seçilen seslendirme / alt yazı (sahip 2026-12-20)
+        TrackPrefs.apply(this, p)
         player = p
         playerView.player = p
         val resume = resumeMs
@@ -330,6 +332,14 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    /** Oynayan dizinin tüm bölümleri: kuyruk zaten bölümlerse o, değilse dizinin bölüm listesi. */
+    private fun fullEpisodes(): List<Channel> {
+        val cur = channels[index]
+        val q = channels.filter { isEpisode(it) }
+        val full = runCatching { episodeList?.invoke(cur) }.getOrNull().orEmpty()
+        return if (full.size > q.size && full.any { it.url == cur.url }) full else if (q.size == channels.size) channels else full
+    }
+
     private fun showControls(zone: Zone = Zone.MID) {
         cs.visible = true
         cs.touch()
@@ -354,7 +364,29 @@ class PlayerActivity : ComponentActivity() {
         }
         override fun seekTo(ms: Long) { player?.seekTo(ms); cs.position = ms }
         // Önceki / Sonraki yanlışlıkla basılınca film değişmesin (sahip 2026-12-12): ilk basışta sorar, 3 sn içinde ikinci basışta geçer
-        override fun prev() { if (index > 0) confirmSwitch(index - 1) }
+        override fun prev() {
+            // Dizi bölümü (sahip 2026-12-20): Önceki bölüm tek basışta açılır; kuyrukta yoksa dizinin bölüm listesinden bulunur
+            if (cs.isEpisode && !cs.live) {
+                if (index > 0) { play(index - 1); return }
+                val full = fullEpisodes()
+                val j = full.indexOfFirst { it.url == channels[index].url }
+                if (j > 0) { channels = full; play(j - 1) } else showInfo("Bu dizinin ilk bölümü")
+                return
+            }
+            if (index > 0) confirmSwitch(index - 1)
+        }
+        override fun episodes() {
+            val full = fullEpisodes()
+            if (full.isEmpty()) { showInfo("Bölüm listesi bulunamadı"); return }
+            val curUrl = channels[index].url
+            val j = full.indexOfFirst { it.url == curUrl }
+            if (j >= 0) { channels = full; index = j }
+            cs.epItems = channels.map { com.iptvplayer.app.data.M3uParser.cleanName(it.name) to it.group }
+            cs.epCurrent = index
+            cs.epOpen = true
+            cs.touch()
+        }
+        override fun playEpisode(i: Int) { cs.epOpen = false; if (i in channels.indices && i != index) play(i) }
         override fun next() {
             // Dizi bölümü (sahip 2026-12-18): Sonraki bölüm tek basışta açılır; kuyrukta yoksa dizinin bölüm listesinden bulunur
             if (cs.isEpisode && !cs.live) {
@@ -853,6 +885,8 @@ class PlayerActivity : ComponentActivity() {
         // Geri: oynatıcıdan doğrudan çık (sahip 2026-12-19: geri, öneri şeridindeyken Hız düğmesini seçiyordu; artık her zaman çıkar,
         // kaldığı yer onStop'ta kaydedilir)
         if (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_ESCAPE) {
+            // Bölüm listesi açıksa geri önce listeyi kapatır (sahip 2026-12-20)
+            if (cs.epOpen) { if (event.action == KeyEvent.ACTION_UP) { cs.epOpen = false; showControls(Zone.BOTTOM) }; return true }
             if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) { savePosition(); finish() }
             return true
         }
