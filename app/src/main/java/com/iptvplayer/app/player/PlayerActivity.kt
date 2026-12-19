@@ -541,12 +541,13 @@ class PlayerActivity : ComponentActivity() {
     private var retried = false
     private val watchdog = Runnable {
         val p = player ?: return@Runnable
-        if (p.playbackState == Player.STATE_READY || p.playbackState == Player.STATE_ENDED || cs.live) return@Runnable
+        // 2026-12-19 (sahip: "asla donmasın"): açılmadan önce süre bilinmediği için her yayın "canlı" görünüyor ve bekçi hiç
+        // çalışmıyordu; artık canlı kanalda da açılmayan yayın yeniden denenir
+        if (p.playbackState == Player.STATE_READY || p.playbackState == Player.STATE_ENDED) return@Runnable
         val ch = channels.getOrNull(index) ?: return@Runnable
         // Film bir kez açıldıysa ortadaki takılma "açılmadı" sayılmaz: kaldığı yerden yeniden bağlanılır (sahip 2026-12-18, film yarıda donuyordu)
         if (reached) {
-            if (reconnects < MAX_RECONNECTS) reconnect("Yayın takıldı, kaldığı yerden yeniden bağlanılıyor…")
-            else showInfo("${ch.name}\nSunucu yanıt vermiyor. Biraz sonra yeniden dene.", sticky = true)
+            reconnect("Yayın takıldı, kaldığı yerden yeniden bağlanılıyor…")
             return@Runnable
         }
         if (!retried) {
@@ -569,9 +570,22 @@ class PlayerActivity : ComponentActivity() {
     private var lastPos = -1L
     private var stuckSince = 0L
 
-    /** Oynuyor görünüp konumu 12 sn ilerlemeyen yayın (görüntü donması) yeniden bağlanır. */
+    private var bufferingSince = 0L
+
+    /** Oynuyor görünüp konumu 12 sn ilerlemeyen yayın (görüntü donması) ya da açıldıktan sonra 15 sn (canlıda 10 sn)
+     *  yüklemede kalan yayın kendiliğinden yeniden bağlanır; hiçbir zaman kalıcı olarak beklemede kalmaz (sahip 2026-12-19). */
     private fun checkStall(p: ExoPlayer) {
         val now = System.currentTimeMillis()
+        if (p.playWhenReady && p.playbackState == Player.STATE_BUFFERING && reached && !pausedForDub) {
+            if (bufferingSince == 0L) bufferingSince = now
+            else if (now - bufferingSince > (if (cs.live) 10_000 else 15_000)) {
+                bufferingSince = 0L
+                reconnect("Yayın takıldı, kaldığı yerden yeniden bağlanılıyor…")
+            }
+            stuckSince = 0L
+            return
+        }
+        bufferingSince = 0L
         if (!p.playWhenReady || p.playbackState != Player.STATE_READY || pausedForDub) { stuckSince = 0L; return }
         val pos = p.currentPosition
         if (pos != lastPos) {
@@ -580,7 +594,7 @@ class PlayerActivity : ComponentActivity() {
             return
         }
         if (stuckSince == 0L) { stuckSince = now; return }
-        if (now - stuckSince > 12_000 && reconnects < MAX_RECONNECTS) {
+        if (now - stuckSince > 12_000) {
             stuckSince = 0L
             reconnect("Görüntü dondu, kaldığı yerden yeniden bağlanılıyor…")
         }
@@ -589,10 +603,12 @@ class PlayerActivity : ComponentActivity() {
     private fun reconnect(msg: String) {
         val p = player ?: return
         val ch = channels.getOrNull(index) ?: return
+        // Art arda denemeler hızlıyken ilk 6'sı hemen, sonra 30 sn arayla sürer: yayın kalıcı olarak donuk kalmaz
+        if (reconnects >= MAX_RECONNECTS && System.currentTimeMillis() - lastReconnectAt < 30_000) { armWatchdog(); return }
         reconnects++
         lastReconnectAt = System.currentTimeMillis()
         val pos = if (cs.live) 0L else maxOf(p.currentPosition, lastPos, 0L)
-        showInfo("${ch.name}\n$msg ($reconnects/$MAX_RECONNECTS)")
+        showInfo("${ch.name}\n$msg" + if (reconnects <= MAX_RECONNECTS) " ($reconnects/$MAX_RECONNECTS)" else "")
         p.stop(); p.clearMediaItems()
         prepare(ch, forceHls = triedAsHls)
         if (pos > 0) p.seekTo(pos)
@@ -600,7 +616,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun armWatchdog() {
         handler.removeCallbacks(watchdog)
-        if (!cs.live) handler.postDelayed(watchdog, 20_000)
+        handler.postDelayed(watchdog, 20_000)
     }
 
     /** Hata kodunun Türkçe nedeni (TV'de yalnız "ERROR_CODE…" görünüyordu). */
@@ -728,8 +744,8 @@ class PlayerActivity : ComponentActivity() {
     private val idle by lazy {
         com.iptvplayer.app.IdleExit.Watcher(this) { player?.let { it.isPlaying || (it.playWhenReady && it.playbackState == Player.STATE_BUFFERING) } == true }
     }
-    override fun onResume() { super.onResume(); com.iptvplayer.app.IdleExit.touch(); idle.resume() }
-    override fun onPause() { idle.pause(); super.onPause() }
+    override fun onResume() { super.onResume(); com.iptvplayer.app.IdleExit.touch(); idle.resume(); com.iptvplayer.app.FreezeWatch.foreground = true }
+    override fun onPause() { idle.pause(); com.iptvplayer.app.FreezeWatch.foreground = false; super.onPause() }
     override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean { com.iptvplayer.app.IdleExit.touch(); return super.dispatchGenericMotionEvent(ev) }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {

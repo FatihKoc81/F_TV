@@ -225,7 +225,9 @@ class PlaylistStore(private val context: Context) {
     }
 
     // ---- İzleme konumu (sahip 2026-12-19: "İzlemeye devam et" baştan açıyordu): kaldığı saniyeden devam
-    private fun positions(): JSONObject = runCatching { JSONObject(prefs.getString("watch_pos", "{}")!!) }.getOrDefault(JSONObject())
+    // Ayrı küçük dosya (2026-12-19): sık yazılan konum büyük ayar dosyasını her seferinde yeniden yazdırmasın
+    private val posPrefs = context.getSharedPreferences("watch_pos", Context.MODE_PRIVATE)
+    private fun positions(): JSONObject = runCatching { JSONObject(posPrefs.getString("watch_pos", "{}")!!) }.getOrDefault(JSONObject())
 
     fun savePosition(url: String, posMs: Long, durMs: Long) {
         val all = positions()
@@ -234,14 +236,14 @@ class PlaylistStore(private val context: Context) {
             val keys = all.keys().asSequence().toList().sortedBy { all.optJSONArray(it)?.optLong(2) ?: 0L }
             keys.take(all.length() - 300).forEach { all.remove(it) }
         }
-        prefs.edit().putString("watch_pos", all.toString()).apply()
+        posPrefs.edit().putString("watch_pos", all.toString()).apply()
     }
 
     /** Film/bölüm bitti: bir dahakine baştan başlar. */
     fun markFinished(url: String) {
         val all = positions()
         all.put(url, JSONArray().put(-1L).put(0L).put(System.currentTimeMillis()))
-        prefs.edit().putString("watch_pos", all.toString()).apply()
+        posPrefs.edit().putString("watch_pos", all.toString()).apply()
     }
 
     /** Kaldığı yer (ms); kayıt yoksa ya da bittiyse 0. */

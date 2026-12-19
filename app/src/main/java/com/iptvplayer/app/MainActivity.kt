@@ -74,6 +74,7 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         super.onPause()
         idle.pause()
+        FreezeWatch.foreground = false
         if (appStarted) vm.onPause()
     }
 
@@ -81,6 +82,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         IdleExit.touch()
         idle.resume()
+        FreezeWatch.foreground = true
         if (appStarted) vm.onResume()
     }
 
@@ -174,6 +176,17 @@ class MainActivity : ComponentActivity() {
 
     private fun startApp() {
         appStarted = true
+        FreezeWatch.start(this)
+        FreezeWatch.takeLast(this)?.let { text ->
+            window.decorView.postDelayed({
+                if (isFinishing) return@postDelayed
+                android.app.AlertDialog.Builder(this)
+                    .setTitle("Önceki kullanımda uygulama dondu")
+                    .setMessage("Bu ekranın fotoğrafını gönderirsen donmanın yeri bulunup düzeltilir.\n\n" + text.take(2500))
+                    .setPositiveButton("Tamam", null)
+                    .show()
+            }, 1500)
+        }
         setContent {
             IptvTheme {
                 Surface(Modifier.fillMaxSize(), color = Background) {
