@@ -1317,7 +1317,11 @@ private fun DetailsOverlay(vm: MainViewModel, c: Channel, wide: Boolean) {
 private fun SearchOverlay(vm: MainViewModel, wide: Boolean) {
     val context = LocalContext.current
     val fr = remember { FocusRequester() }
-    val results = remember(vm.searchQuery, vm.allFilms, vm.allSeries) { vm.searchResults() }
+    // Arama arka planda (2026-12-19, donma): sesli aramada her ara sonuçta tüm katalog ana iş parçacığında taranıyordu
+    val results by androidx.compose.runtime.produceState(emptyList<com.iptvplayer.app.data.Channel>(), vm.searchQuery, vm.allFilms, vm.allSeries) {
+        delay(150)
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { runCatching { vm.searchResults() }.getOrDefault(emptyList()) }
+    }
     var listening by remember { mutableStateOf(false) }
     // Sesli arama bitince klavye kapanır, seçici ilk sonuca gider (2026-11-30)
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current

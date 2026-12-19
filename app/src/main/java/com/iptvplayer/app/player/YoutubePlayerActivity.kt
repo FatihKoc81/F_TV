@@ -197,8 +197,8 @@ function toggle(){ if(!player)return; if(player.getPlayerState()==1) player.paus
         return super.dispatchKeyEvent(event)
     }
 
-    override fun onPause() { idle.pause(); super.onPause(); web.onPause() }
-    override fun onResume() { super.onResume(); web.onResume(); com.iptvplayer.app.IdleExit.touch(); idle.resume() }
+    override fun onPause() { idle.pause(); com.iptvplayer.app.FreezeWatch.foreground = false; super.onPause(); web.onPause() }
+    override fun onResume() { super.onResume(); web.onResume(); com.iptvplayer.app.IdleExit.touch(); idle.resume(); com.iptvplayer.app.FreezeWatch.foreground = true }
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean { com.iptvplayer.app.IdleExit.touch(); return super.dispatchTouchEvent(ev) }
     override fun onDestroy() {
         if (::web.isInitialized) { web.loadUrl("about:blank"); web.destroy() }

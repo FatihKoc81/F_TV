@@ -99,11 +99,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // Oynatıcıda "Sonraki bölüm" (sahip 2026-12-18): bölüm tek başına açıldıysa dizinin bölüm listesi buradan bulunur
         com.iptvplayer.app.player.PlayerActivity.seriesOf = { ep ->
             episodeOwner[ep.url] ?: details?.takeIf { d -> d.isSeries && episodes?.any { it.url == ep.url } == true }
-                ?: groupEpisodes.entries.firstOrNull { (_, l) -> l.any { it.url == ep.url } }?.key?.let { groupSeries[it] }
+                ?: groupKeyOf[ep.url]?.let { groupSeries[it] }
         }
         com.iptvplayer.app.player.PlayerActivity.episodeList = { ep ->
             episodes?.takeIf { l -> l.any { it.url == ep.url } }
-                ?: groupEpisodes.values.firstOrNull { l -> l.any { it.url == ep.url } }
+                ?: groupKeyOf[ep.url]?.let { groupEpisodes[it] }
         }
         Updater.onError = { msg -> viewModelScope.launch { updateMessage = msg } }
         Updater.customRepo = updateSource
@@ -475,6 +475,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val sorted = list.sortedBy { episodeNo(it.name) }
             val key = "iptv-group://" + name.lowercase(java.util.Locale("tr")).filter { it.isLetterOrDigit() }
             groupEpisodes[key] = sorted.map { it.copy(name = episodeNo(it.name).let { n -> if (n > 0) "$n. Bölüm" else it.name }, group = "Bölümler") }
+            sorted.forEach { groupKeyOf[it.url] = key }
             sorted.last().copy(name = name, url = key, kind = "series", group = sorted.last().group).also { groupSeries[key] = it }
         }
         iptvFilms = films
@@ -616,6 +617,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val groupEpisodes = java.util.concurrent.ConcurrentHashMap<String, List<Channel>>()
     private val groupSeries = java.util.concurrent.ConcurrentHashMap<String, Channel>()
+    /** Bölüm adresi → dizinin anahtarı (oynatıcıda ana iş parçacığında tüm bölümleri taramamak için). */
+    private val groupKeyOf = java.util.concurrent.ConcurrentHashMap<String, String>()
     /** Bölüm adresi → dizisi (bölüm listesi yüklendikçe dolar). */
     private val episodeOwner = java.util.concurrent.ConcurrentHashMap<String, Channel>()
     private val EPISODE = Regex("(?i)(\\d+)\\s*\\.?\\s*bölüm|\\bS\\d{1,2}\\s*E(\\d{1,4})\\b|\\bepisode\\s*(\\d+)")
