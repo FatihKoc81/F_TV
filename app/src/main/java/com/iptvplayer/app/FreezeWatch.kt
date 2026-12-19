@@ -36,8 +36,8 @@ object FreezeWatch {
                             val trace = Looper.getMainLooper().thread.stackTrace.take(30).joinToString("\n") { "  at $it" }
                             val v = runCatching { app.packageManager.getPackageInfo(app.packageName, 0).versionName }.getOrNull()
                             val time = java.text.SimpleDateFormat("dd.MM HH:mm:ss", java.util.Locale("tr")).format(java.util.Date())
-                            app.getSharedPreferences("crash", Context.MODE_PRIVATE).edit()
-                                .putString("freeze", "Sürüm $v · $time · ${LIMIT_MS / 1000}+ sn donma\n$trace").commit()
+                            // Ekranda pencere yok (sahip 2026-12-19): rapor doğrudan alıcıya gider
+                            Reporter.report(app, "donma", "Sürüm $v · $time · ${LIMIT_MS / 1000}+ sn donma\n$trace")
                         }
                     }
                 } else recorded = false

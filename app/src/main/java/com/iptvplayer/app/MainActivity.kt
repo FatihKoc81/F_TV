@@ -97,6 +97,10 @@ class MainActivity : ComponentActivity() {
             runCatching {
                 crashPrefs.edit().putString("last", "Sürüm ${packageManager.getPackageInfo(packageName, 0).versionName}\n" +
                     android.util.Log.getStackTraceString(e).take(6000)).commit()
+                // Çökme de alıcıya sıralanır (sonraki açılışta gönderilir)
+                getSharedPreferences("reports", MODE_PRIVATE).edit().putString("r" + System.nanoTime(),
+                    org.json.JSONObject().put("app", BuildConfig.FLAVOR).put("v", packageManager.getPackageInfo(packageName, 0).versionName)
+                        .put("kind", "cokme").put("trace", Reporter.clean(android.util.Log.getStackTraceString(e))).toString()).commit()
             }
             previous?.uncaughtException(t, e)
         }
@@ -178,16 +182,9 @@ class MainActivity : ComponentActivity() {
         appStarted = true
         FreezeWatch.start(this)
         com.iptvplayer.app.ui.NoPoster.init(this)
-        FreezeWatch.takeLast(this)?.let { text ->
-            window.decorView.postDelayed({
-                if (isFinishing) return@postDelayed
-                android.app.AlertDialog.Builder(this)
-                    .setTitle("Önceki kullanımda uygulama dondu")
-                    .setMessage("Bu ekranın fotoğrafını gönderirsen donmanın yeri bulunup düzeltilir.\n\n" + text.take(2500))
-                    .setPositiveButton("Tamam", null)
-                    .show()
-            }, 1500)
-        }
+        // Eski sürümün kaydettiği donma da (pencere gösterilmeden) gönderilir; sırada kalan raporlar yeniden denenir
+        FreezeWatch.takeLast(this)?.let { Reporter.report(this, "donma", it) }
+        Reporter.flush(this)
         setContent {
             IptvTheme {
                 Surface(Modifier.fillMaxSize(), color = Background) {

@@ -20,6 +20,11 @@
   (`ui/NoPoster.kt`: `withPosters()`, `NoPoster.mark`). Canlı kanallar etkilenmez.
 - Sıradaki seçili kart genişleyip geniş (kırpılmış) resme geçmez; afişin tamamı kalır (`ExpandRow`, `expanded = false`).
 
+## Donma/çökme raporları (sahip 2026-12-19)
+- `Reporter.kt` raporları Cloudflare Worker `ftv-rapor` (https://ftv-rapor.fatihkoc7.workers.dev/r) → KV `FTV_RAPORLAR`'a gönderir
+  (60 gün saklanır). Yalnız uygulama, sürüm, saat, yığın; adresler ve uzun sayılar silinir. Ekranda "fotoğrafını gönder" penceresi yok.
+  Raporları okumak: Cloudflare API ile KV `FTV_RAPORLAR` anahtarlarını listele.
+
 ## KALICI KURALLAR (sahip 2026-12-15: "Ne olursa olsun bunlar değişmesin") — F TV ve İBRAHİM
 - Animasyon filmleri YALNIZ Animasyon sırasında ve Animasyon kategorisinde görünür; Aile, Komedi vb. hiçbir sırada görünmez.
   Kod: `MainViewModel.animationOnly` — `genreRows` sonunda ve `homeGenres` her atamada (kayıtlı ana sayfa dahil) çalışır.
