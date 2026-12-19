@@ -92,6 +92,14 @@ fun suggestRowHeight(cardW: Dp): Dp = TITLE_H + CARD_PAD_V * 2 + cardW * 9f / 16
 /** Alt şeridin (yalnız ilk sıra) yüksekliği; oynatıcı kontrolleri bu kadar yukarı kayar. */
 fun suggestPanelHeight(w: Dp, h: Dp): Dp = minOf(suggestRowHeight(suggestCardWidth(w, h)) + PANEL_TOP, h * 0.55f)
 
+// Zıplama (sahip videosu 2026-12-19): aşağı/yukarıda sıra hem kod hem odak tarafından kaydırılıyor, panel boyu da aynı anda
+// büyüyordu; sıralar üst üste binip sıçrıyordu. Dikeyde odak kaydırmaz, sıra tek seferde yerine oturur.
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+private val NoVerticalBringIntoView = object : androidx.compose.foundation.gestures.BringIntoViewSpec {
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = 0f
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun SuggestionPanel(s: SuggestState, onPlay: (Channel) -> Unit, onExit: () -> Unit, modifier: Modifier = Modifier) {
     AnimatedVisibility(s.shown && s.items.isNotEmpty(), modifier = modifier,
@@ -101,7 +109,11 @@ fun SuggestionPanel(s: SuggestState, onPlay: (Channel) -> Unit, onExit: () -> Un
             val screenW = maxWidth
             val cardW = suggestCardWidth(screenW, maxHeight)
             val rowH = suggestRowHeight(cardW)
-            val rows = s.items
+            // Resmi olmayan ya da boş çıkan video önerilerde de yok (sahip 2026-12-19, kalıcı kural)
+            val pv = com.iptvplayer.app.ui.NoPoster.version
+            val rows = remember(s.items, pv) {
+                s.items.map { (t, l) -> t to l.filter { (it.backdrop ?: it.logo) != null && com.iptvplayer.app.ui.NoPoster.ok(it) } }.filter { it.second.isNotEmpty() }
+            }
             // Her sıranın her kartı için seçici; her sırada son seçilen kart hatırlanır
             val reqs = remember(rows) { rows.map { (_, l) -> List(l.size) { FocusRequester() } } }
             val lastIn = remember(rows) { IntArray(rows.size) }
@@ -111,7 +123,7 @@ fun SuggestionPanel(s: SuggestState, onPlay: (Channel) -> Unit, onExit: () -> Un
                 val k = r.coerceIn(0, rows.size - 1)
                 scope.launch {
                     s.row = k
-                    runCatching { listState.animateScrollToItem(k) }
+                    runCatching { listState.scrollToItem(k) }
                     val i = lastIn.getOrElse(k) { 0 }.coerceIn(0, (reqs[k].size - 1).coerceAtLeast(0))
                     runCatching { reqs[k][i].requestFocus() }
                 }
@@ -119,8 +131,7 @@ fun SuggestionPanel(s: SuggestState, onPlay: (Channel) -> Unit, onExit: () -> Un
             LaunchedEffect(s.enterTick) { if (s.enterTick > 0) { runCatching { listState.scrollToItem(0) }; focusRow(0) } }
             // İlk sırada panel alt kısımda; aşağı inince ekranı kaplar, sıralar alt alta görünür (YouTube gibi)
             val deep = s.focused && s.row > 0
-            val panelH by androidx.compose.animation.core.animateDpAsState(
-                if (deep) maxHeight else suggestPanelHeight(screenW, maxHeight), label = "panelH")
+            val panelH = if (deep) maxHeight else suggestPanelHeight(screenW, maxHeight)
             Column(Modifier.fillMaxWidth().height(panelH)
                 .background(Brush.verticalGradient(0f to Color.Transparent, 0.18f to Color.Black.copy(alpha = if (deep) 0.9f else 0.75f), 1f to Color.Black.copy(alpha = 0.95f)))
                 .padding(top = PANEL_TOP)
@@ -132,6 +143,8 @@ fun SuggestionPanel(s: SuggestState, onPlay: (Channel) -> Unit, onExit: () -> Un
                         else -> false
                     }
                 }) {
+                val rowSpec = androidx.compose.foundation.gestures.LocalBringIntoViewSpec.current
+                androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides NoVerticalBringIntoView) {
                 LazyColumn(state = listState, userScrollEnabled = false, modifier = Modifier.fillMaxWidth().weight(1f)
                     .onFocusChanged { s.focused = it.hasFocus }) {
                     itemsIndexed(rows, key = { i, _ -> i }) { r, (title, list) ->
@@ -140,6 +153,7 @@ fun SuggestionPanel(s: SuggestState, onPlay: (Channel) -> Unit, onExit: () -> Un
                                 style = androidx.compose.material3.MaterialTheme.typography.titleMedium,
                                 modifier = Modifier.height(TITLE_H).padding(start = 48.dp))
                             val rowState = rememberLazyListState()
+                            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides rowSpec) {
                             LazyRow(state = rowState, contentPadding = PaddingValues(horizontal = 48.dp, vertical = CARD_PAD_V),
                                 horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                                 itemsIndexed(list, key = { _, c -> c.url }) { i, c ->
@@ -147,8 +161,10 @@ fun SuggestionPanel(s: SuggestState, onPlay: (Channel) -> Unit, onExit: () -> Un
                                         onFocused = { s.row = r; if (r < lastIn.size) lastIn[r] = i }) { onPlay(c) }
                                 }
                             }
+                            }
                         }
                     }
+                }
                 }
             }
         }
@@ -163,7 +179,8 @@ private fun SuggestCard(c: Channel, cardW: Dp, req: FocusRequester, onFocused: (
             .onFocusChanged { f -> if (f.isFocused) onFocused() }
             .tvCard(outline = true, shape = RoundedCornerShape(10.dp), onClick = onClick)
             .background(Color(0xFF202024))) {
-            AsyncImage(model = c.backdrop ?: c.logo, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            AsyncImage(model = c.backdrop ?: c.logo, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
+                onError = { if (c.backdrop == null) com.iptvplayer.app.ui.NoPoster.mark(c) })
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.6f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.7f))))
             c.year?.let { y -> Text("$y", color = Color.White, style = androidx.compose.material3.MaterialTheme.typography.labelMedium,
                 modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp).background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp)) }
