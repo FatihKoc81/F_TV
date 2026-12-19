@@ -463,13 +463,14 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
     val pad = if (wide) 36.dp else 12.dp
     // Ana sayfa: katalog arkada yenilenince büyük film birden değişmesin (önbellekten açılış, sahip 2026-12-14)
     val heroKey: Any = if (kind == Tab.HOME) (vm.catalogReady to vm.topFilms.isEmpty()) else (vm.allFilms to vm.allSeries)
-    val heroes = remember(heroKey, kind) {
+    val heroes = remember(heroKey, kind, NoPoster.version) {
         when (kind) {
             Tab.SERIES -> vm.freeSeries.take(8).ifEmpty { vm.allSeries.take(6) }
             Tab.FILMS -> vm.allFilms.drop(3).take(6)
             else -> (vm.topFilms.filter { (it.year ?: 0) >= HERO_MIN_YEAR }.take(20).filter { it.backdrop != null }.shuffled().take(6) + vm.homeFilms.filter { (it.year ?: 0) >= HERO_MIN_YEAR }.take(8).shuffled()).distinctBy { it.url }.take(8)
         }.let { l -> l.filter { (it.year ?: 0) >= HERO_MIN_YEAR }.ifEmpty { l } } // ön gösterimde 2000 öncesi film yok (sahip 2026-12-15)
             .let { l -> (if (wide) l.filter { it.backdrop != null } else emptyList()).ifEmpty { l.filter { it.logo != null } }.ifEmpty { l } }
+            .withPosters() // boş çıkan film büyük ekranda da görünmez (sahip 2026-12-19)
     }
     var heroIndex by remember(heroes) { mutableIntStateOf(0) }
     LaunchedEffect(heroes) { while (heroes.size > 1) { delay(10000); heroIndex = (heroIndex + 1) % heroes.size } }

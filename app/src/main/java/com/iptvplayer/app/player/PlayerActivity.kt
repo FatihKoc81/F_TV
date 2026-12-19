@@ -436,6 +436,34 @@ class PlayerActivity : ComponentActivity() {
         EPISODE_NAME.containsMatchIn(ch.name) || ch.url.contains("/series/"))
 
     // İzlemeye devam et (sahip 2026-12-19): film/bölümün kaldığı yer kaydedilir, yeniden açınca oradan sürer
+    // Boş film (sahip 2026-12-19, Köstebek: çizgi 3 sn'de doluyordu): film/bölüm 2 dakikadan kısaysa sağlayıcıdaki dosya boştur;
+    // yedek adres varsa o denenir, yoksa içerik her listeden kalıcı olarak kaldırılır ve oynatıcı kapanır
+    private var emptyChecked = false
+    private fun checkEmpty(): Boolean {
+        if (emptyChecked) return false
+        val p = player ?: return false
+        val ch = channels.getOrNull(index) ?: return false
+        val dur = p.duration
+        if (dur == androidx.media3.common.C.TIME_UNSET || dur <= 0) return false
+        emptyChecked = true
+        if (ch.kind == "live" || p.isCurrentMediaItemLive || dur >= EMPTY_MS) return false
+        if (!(ch.isVod || ch.kind == "movie" || isEpisode(ch))) return false
+        if (altIndex + 1 < ch.allUrls.size) {
+            altIndex++; emptyChecked = false
+            showInfo("${ch.name}\nBu adreste film boş, yedek adres deneniyor…")
+            p.stop(); p.clearMediaItems(); prepare(ch, forceHls = false)
+            return true
+        }
+        val urls = (ch.allUrls + listOfNotNull(originOf[ch.url])).distinct()
+        com.iptvplayer.app.ui.NoPoster.markEmpty(this, urls)
+        store.markFinished(ch.url)
+        handler.removeCallbacks(watchdog)
+        p.stop()
+        showInfo("${ch.name}\nBu film sağlayıcıda boş (yalnız ${dur / 1000} sn). Listelerden kaldırıldı.", sticky = true)
+        handler.postDelayed({ if (!isFinishing) finish() }, 3500)
+        return true
+    }
+
     private var lastSave = 0L
     /** Film açılana dek başlanacak konum (ms); film oynamaya başlayınca sıfırlanır. */
     private var pendingStart = 0L
@@ -461,6 +489,7 @@ class PlayerActivity : ComponentActivity() {
         altIndex = 0
         uaIndex = 0
         resumeMs = 0
+        emptyChecked = false
         retried = false
         reached = false
         reconnects = 0
@@ -718,6 +747,7 @@ class PlayerActivity : ComponentActivity() {
         override fun onPlaybackStateChanged(state: Int) {
             if (state == Player.STATE_BUFFERING) armWatchdog()
             if (state == Player.STATE_READY) {
+                if (checkEmpty()) return
                 reached = true
                 pendingStart = 0L
                 retried = false
@@ -816,6 +846,9 @@ class PlayerActivity : ComponentActivity() {
         /** Bölümün dizisi (MainViewModel kurar): İzlemeye devam et kartında dizi adı ve afişi. */
         @Volatile var seriesOf: ((Channel) -> Channel?)? = null
         private const val MAX_RECONNECTS = 6
+        private const val EMPTY_MS = 120_000L
+        /** IPTV kaydının yerine geçtiği katalog kaydı (boş çıkarsa ikisi de gizlenir). */
+        private val originOf = java.util.concurrent.ConcurrentHashMap<String, String>()
         private val EPISODE_NAME = Regex("(?i)^\\d+\\.\\s*Bölüm|\\bS\\d{1,2}\\s*E\\d{1,4}\\b")
 
         fun start(context: Context, list0: List<Channel>, index: Int, dub: Boolean = false) {
@@ -823,7 +856,7 @@ class PlayerActivity : ComponentActivity() {
             var list = list0
             list.getOrNull(index)?.takeIf { YoutubeSource.isYoutube(it.url) || com.iptvplayer.app.data.StreamSource.isStream(it.url) || FreeSource.isFree(it.url) }
                 ?.let { c -> runCatching { iptvMatch?.invoke(c) }.getOrNull() }
-                ?.let { own -> list = list.toMutableList().also { it[index] = own } }
+                ?.let { own -> originOf[own.url] = list[index].url; list = list.toMutableList().also { it[index] = own } }
             // YouTube filmleri YouTube'un kendi oynatıcısında açılır
             list.getOrNull(index)?.takeIf { YoutubeSource.isYoutube(it.url) }?.let {
                 PlaylistStore(context).addRecentChannel(it)
