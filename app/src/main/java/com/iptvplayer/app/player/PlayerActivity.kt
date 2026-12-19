@@ -154,6 +154,7 @@ class PlayerActivity : ComponentActivity() {
         val resume = resumeMs
         play(index)
         if (resume > 0) {
+            pendingStart = resume
             if (ArchiveSource.isArchive(channels[index].url) && resolved[channels[index].url] == null) resumeAfterResolve = resume
             else p.seekTo(resume)
         }
@@ -436,6 +437,8 @@ class PlayerActivity : ComponentActivity() {
 
     // İzlemeye devam et (sahip 2026-12-19): film/bölümün kaldığı yer kaydedilir, yeniden açınca oradan sürer
     private var lastSave = 0L
+    /** Film açılana dek başlanacak konum (ms); film oynamaya başlayınca sıfırlanır. */
+    private var pendingStart = 0L
     private fun savePosition() {
         val p = player ?: return
         val ch = channels.getOrNull(index) ?: return
@@ -467,9 +470,11 @@ class PlayerActivity : ComponentActivity() {
         player?.stop(); player?.clearMediaItems()
         val cur = channels[index]
         store.addRecentChannel(cur, if (isEpisode(cur)) runCatching { seriesOf?.invoke(cur) }.getOrNull() ?: store.recentSeries(cur.url) else null)
+        // Kaldığı yer (sahip 2026-12-19 "baştan aldı"): ilk açılışta HLS denemesi / sunucu reddi gibi yeniden hazırlıklarda
+        // konum kayboluyordu; film gerçekten oynayana dek her prepare aynı yerden başlatır
+        pendingStart = if (cur.kind != "live") store.resumePosition(cur.url) else 0L
         prepare(cur, forceHls = false)
-        if (cur.kind != "live") store.resumePosition(cur.url).takeIf { it > 0 }?.let { at ->
-            if (ArchiveSource.isArchive(cur.url) && resolved[cur.url] == null) resumeAfterResolve = at else player?.seekTo(at)
+        if (pendingStart > 0) pendingStart.let { at ->
             val s = at / 1000
             showInfo("Kaldığın yerden: " + (if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)))
         }
@@ -532,6 +537,7 @@ class PlayerActivity : ComponentActivity() {
         val source = DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http)).createMediaSource(item)
         p.setMediaSource(source)
         p.prepare()
+        if (!reached && pendingStart > 0) p.seekTo(pendingStart)
         p.play()
         armWatchdog()
     }
@@ -713,6 +719,7 @@ class PlayerActivity : ComponentActivity() {
             if (state == Player.STATE_BUFFERING) armWatchdog()
             if (state == Player.STATE_READY) {
                 reached = true
+                pendingStart = 0L
                 retried = false
                 rejectTries = 0
                 channels.getOrNull(index)?.let { c -> agents(c).getOrNull(uaIndex)?.takeIf { uaIndex > 0 }?.let { getSharedPreferences("player", MODE_PRIVATE).edit().putString("ua", it).apply() } }
