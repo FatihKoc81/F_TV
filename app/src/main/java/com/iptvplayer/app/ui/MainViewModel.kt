@@ -97,6 +97,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         com.iptvplayer.app.player.PlayerActivity.suggest = suggestFn
         // Oynatıcıda "Sonraki bölüm" (sahip 2026-12-18): bölüm tek başına açıldıysa dizinin bölüm listesi buradan bulunur
+        com.iptvplayer.app.player.PlayerActivity.seriesOf = { ep ->
+            episodeOwner[ep.url] ?: details?.takeIf { d -> d.isSeries && episodes?.any { it.url == ep.url } == true }
+                ?: groupEpisodes.entries.firstOrNull { (_, l) -> l.any { it.url == ep.url } }?.key?.let { groupSeries[it] }
+        }
         com.iptvplayer.app.player.PlayerActivity.episodeList = { ep ->
             episodes?.takeIf { l -> l.any { it.url == ep.url } }
                 ?: groupEpisodes.values.firstOrNull { l -> l.any { it.url == ep.url } }
@@ -471,7 +475,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val sorted = list.sortedBy { episodeNo(it.name) }
             val key = "iptv-group://" + name.lowercase(java.util.Locale("tr")).filter { it.isLetterOrDigit() }
             groupEpisodes[key] = sorted.map { it.copy(name = episodeNo(it.name).let { n -> if (n > 0) "$n. Bölüm" else it.name }, group = "Bölümler") }
-            sorted.last().copy(name = name, url = key, kind = "series", group = sorted.last().group)
+            sorted.last().copy(name = name, url = key, kind = "series", group = sorted.last().group).also { groupSeries[key] = it }
         }
         iptvFilms = films
         iptvSeries = (all.filter { it.isSeries }.map(::tidyIptv) + virtual).distinctBy { it.url }
@@ -611,6 +615,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private val groupEpisodes = java.util.concurrent.ConcurrentHashMap<String, List<Channel>>()
+    private val groupSeries = java.util.concurrent.ConcurrentHashMap<String, Channel>()
+    /** Bölüm adresi → dizisi (bölüm listesi yüklendikçe dolar). */
+    private val episodeOwner = java.util.concurrent.ConcurrentHashMap<String, Channel>()
     private val EPISODE = Regex("(?i)(\\d+)\\s*\\.?\\s*bölüm|\\bS\\d{1,2}\\s*E(\\d{1,4})\\b|\\bepisode\\s*(\\d+)")
     private fun episodeNo(n: String) = EPISODE.find(n)?.groupValues?.drop(1)?.firstOrNull { it.isNotBlank() }?.toIntOrNull() ?: 0
     private fun seriesName(n: String) = n.substring(0, EPISODE.find(n)?.range?.first ?: n.length)
@@ -828,7 +835,30 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (c.url.startsWith("iptv-group://")) groupEpisodes[c.url].orEmpty()
         else if (c.url.startsWith(com.iptvplayer.app.data.XtreamSource.SERIES_SCHEME)) com.iptvplayer.app.data.XtreamSource.episodes(c.url, c.name)
         else ArchiveSource.episodes(c.url.removePrefix(ArchiveSource.SERIES_SCHEME), c.name)
-    }.map { it.copy(language = c.language) }
+    }.map { it.copy(language = c.language) }.also { l -> l.forEach { episodeOwner[it.url] = c } }
+
+    /** "İzlemeye devam et" (sahip 2026-12-19): yarım kalan filmler ve dizi bölümleri; bitenler düşer. */
+    private var cwFor: List<Channel>? = null
+    private var cwList: List<Channel> = emptyList()
+    fun continueWatching(): List<Channel> {
+        val rc = recentChannels
+        if (rc === cwFor) return cwList
+        cwFor = rc
+        cwList = rc.filter { c ->
+            !c.isSeries && c.kind != "live" && !c.url.startsWith(ArchiveSource.SCHEME) &&
+                (c.isVod || c.kind == "movie" || looksVod(c.url) || store.recentSeries(c.url) != null) &&
+                (store.watchedFraction(c.url) ?: 0f) < 1f
+        }
+        return cwList
+    }
+
+    /** Kaldığı yerden açılacak kuyruk: bölümse dizinin bölümleri (Sonraki bölüm çalışsın), değilse tek film. */
+    suspend fun continueQueue(c: Channel): Pair<List<Channel>, Int> {
+        val s = store.recentSeries(c.url) ?: return listOf(c) to 0
+        val eps = runCatching { groupEpisodes[s.url]?.takeIf { it.isNotEmpty() } ?: loadEpisodes(s) }.getOrNull().orEmpty()
+        val i = eps.indexOfFirst { it.url == c.url }
+        return if (i >= 0) eps to i else listOf(c) to 0
+    }
 
     /**
      * "Tuzlu Kahve 9. bölüm" (sesli ya da yazılı, sahip 2026-12-19): dizinin o bölümü doğrudan açılsın.
