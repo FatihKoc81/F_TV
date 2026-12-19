@@ -96,6 +96,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             rows
         }
         com.iptvplayer.app.player.PlayerActivity.suggest = suggestFn
+        // Oynatıcıda "Sonraki bölüm" (sahip 2026-12-18): bölüm tek başına açıldıysa dizinin bölüm listesi buradan bulunur
+        com.iptvplayer.app.player.PlayerActivity.episodeList = { ep ->
+            episodes?.takeIf { l -> l.any { it.url == ep.url } }
+                ?: groupEpisodes.values.firstOrNull { l -> l.any { it.url == ep.url } }
+        }
         Updater.onError = { msg -> viewModelScope.launch { updateMessage = msg } }
         Updater.customRepo = updateSource
         checkUpdate(silent = true)
@@ -811,16 +816,49 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         episodesError = null
         if (c.isSeries) viewModelScope.launch {
             try {
-                episodes = withContext(Dispatchers.IO) {
-                    if (c.url.startsWith("iptv-group://")) groupEpisodes[c.url].orEmpty()
-                    else if (c.url.startsWith(com.iptvplayer.app.data.XtreamSource.SERIES_SCHEME)) com.iptvplayer.app.data.XtreamSource.episodes(c.url, c.name)
-                    else ArchiveSource.episodes(c.url.removePrefix(ArchiveSource.SERIES_SCHEME), c.name)
-                }.map { it.copy(language = c.language) }
+                episodes = loadEpisodes(c)
                 if (episodes.isNullOrEmpty()) episodesError = "Bu dizide oynatılabilir bölüm bulunamadı."
             } catch (e: Exception) {
                 episodesError = "Bölümler alınamadı: ${e.message}"
             }
         }
+    }
+
+    private suspend fun loadEpisodes(c: Channel): List<Channel> = withContext(Dispatchers.IO) {
+        if (c.url.startsWith("iptv-group://")) groupEpisodes[c.url].orEmpty()
+        else if (c.url.startsWith(com.iptvplayer.app.data.XtreamSource.SERIES_SCHEME)) com.iptvplayer.app.data.XtreamSource.episodes(c.url, c.name)
+        else ArchiveSource.episodes(c.url.removePrefix(ArchiveSource.SERIES_SCHEME), c.name)
+    }.map { it.copy(language = c.language) }
+
+    /**
+     * "Tuzlu Kahve 9. bölüm" (sesli ya da yazılı, sahip 2026-12-19): dizinin o bölümü doğrudan açılsın.
+     * Bulunursa oynatma kuyruğu (dizinin bölümleri) ve bölümün sırası döner; arama bölüm istemiyorsa ya da bulunamazsa null.
+     */
+    suspend fun findEpisode(query: String): Pair<List<Channel>, Int>? = withContext(Dispatchers.Default) { findEpisodeIn(query) }
+
+    private suspend fun findEpisodeIn(query: String): Pair<List<Channel>, Int>? {
+        val eq = com.iptvplayer.app.data.EpisodeQuery.parse(query) ?: return null
+        val key = foldKey(eq.title)
+        if (key.length < 2) return null
+        val pool = (streamSeries + freeSeries + allSeries + homeSeries + streamFilms + youtubeFilms + freeFilms + allFilms)
+        fun rank(c: Channel): Int { val n = foldKey(c.name); return when { n == key -> 0; n.startsWith(key) -> 1; n.contains(key) -> 2; else -> 9 } }
+        // 1) Bölümü kendi kaydı olan dizi (IPTV / arşiv): bölüm listesi yüklenip o bölüm seçilir
+        val series = pool.filter { it.isSeries && rank(it) < 9 }.distinctBy { it.url }
+            .sortedWith(compareBy<Channel>({ rank(it) }, { -(it.views ?: 0L) })).take(4)
+        for (s in series) {
+            val eps = runCatching { loadEpisodes(s) }.getOrNull().orEmpty()
+            if (eps.isEmpty()) continue
+            fun seasonOf(e: Channel) = Regex("(\\d+)").find(e.group)?.groupValues?.get(1)?.toIntOrNull()
+            val inSeason = if (eq.season != null) eps.withIndex().filter { seasonOf(it.value) == eq.season }
+                else eps.withIndex().toList()
+            val byName = inSeason.firstOrNull { episodeNo(it.value.name) == eq.episode }
+            val idx = byName?.index ?: inSeason.getOrNull(eq.episode - 1)?.takeIf { eq.season != null || eps.map { it.group }.distinct().size == 1 }?.index
+            if (idx != null) return eps to idx
+        }
+        // 2) Bölüm tek başına film gibi kayıtlıysa ("Tuzlu Kahve 9. Bölüm")
+        pool.firstOrNull { !it.isSeries && episodeNo(it.name) == eq.episode && foldKey(seriesName(it.name)).let { n -> n == key || n.startsWith(key) } }
+            ?.let { ep -> return (com.iptvplayer.app.player.PlayerActivity.episodeList?.invoke(ep) ?: listOf(ep)).let { l -> l to l.indexOfFirst { it.url == ep.url }.coerceAtLeast(0) } }
+        return null
     }
 
     /** Filmler ve diziler katalogunu (önbellekten, gerekirse internetten) yükler. */
@@ -1010,7 +1048,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun searchResults(): List<Channel> {
-        val q = searchQuery.trim()
+        // "Tuzlu Kahve 9. bölüm": sonuçlarda dizinin kendisi görünsün
+        val q = searchQuery.trim().let { t -> com.iptvplayer.app.data.EpisodeQuery.parse(t)?.title ?: t }
         if (q.length < 2) return emptyList()
         return (streamFilms + streamSeries + freeSeries + youtubeFilms + freeFilms + allFilms + allSeries + homeLive + homeMovieChannels)
             .filter { it.name.contains(q, true) || it.group.contains(q, true) }

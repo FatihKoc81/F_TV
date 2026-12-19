@@ -319,15 +319,17 @@ class PlayerActivity : ComponentActivity() {
                 cs.live = p.isCurrentMediaItemLive || p.duration == androidx.media3.common.C.TIME_UNSET
                 cs.position = p.currentPosition
                 cs.duration = p.duration.coerceAtLeast(0)
+                checkStall(p)
             }
             handler.postDelayed(this, 400)
         }
     }
 
-    private fun showControls() {
+    private fun showControls(zone: Zone = Zone.MID) {
         cs.visible = true
         cs.touch()
         controlsView.requestFocus()
+        cs.focus(zone)
     }
 
     private val actions = object : ControlsActions {
@@ -348,7 +350,19 @@ class PlayerActivity : ComponentActivity() {
         override fun seekTo(ms: Long) { player?.seekTo(ms); cs.position = ms }
         // Önceki / Sonraki yanlışlıkla basılınca film değişmesin (sahip 2026-12-12): ilk basışta sorar, 3 sn içinde ikinci basışta geçer
         override fun prev() { if (index > 0) confirmSwitch(index - 1) }
-        override fun next() { if (index < channels.size - 1) confirmSwitch(index + 1) }
+        override fun next() {
+            // Dizi bölümü (sahip 2026-12-18): Sonraki bölüm tek basışta açılır; kuyrukta yoksa dizinin bölüm listesinden bulunur
+            if (cs.isEpisode && !cs.live) {
+                if (index < channels.size - 1) { play(index + 1); return }
+                val cur = channels[index]
+                val full = runCatching { episodeList?.invoke(cur) }.getOrNull().orEmpty()
+                val j = full.indexOfFirst { it.url == cur.url }
+                if (j in 0 until full.size - 1) { channels = full; play(j + 1) }
+                else showInfo("Bu dizinin son bölümü")
+                return
+            }
+            if (index < channels.size - 1) confirmSwitch(index + 1)
+        }
         override fun cycleSpeed() {
             if (dubMode) { showInfo("Dublajlı izlerken hız değiştirilemez"); return }
             val nextSpeed = speeds[(speeds.indexOf(cs.speed) + 1) % speeds.size]
@@ -409,8 +423,13 @@ class PlayerActivity : ComponentActivity() {
             ch.rating?.let { "★ %.1f".format(it) },
         )
         cs.hasPrev = index > 0
-        cs.hasNext = index < channels.size - 1
+        cs.isEpisode = isEpisode(ch)
+        // Bütün dizilerde sağ altta Sonraki bölüm (sahip 2026-12-18, Bez Bebek'te çıkmamıştı)
+        cs.hasNext = index < channels.size - 1 || cs.isEpisode
     }
+
+    private fun isEpisode(ch: Channel): Boolean = ch.kind != "live" && (ch.group == "Bölümler" || ch.group.endsWith(". Sezon") ||
+        EPISODE_NAME.containsMatchIn(ch.name) || ch.url.contains("/series/"))
 
     private fun play(i: Int) {
         val n = channels.size
@@ -422,6 +441,10 @@ class PlayerActivity : ComponentActivity() {
         uaIndex = 0
         resumeMs = 0
         retried = false
+        reached = false
+        reconnects = 0
+        stuckSince = 0L
+        lastPos = -1L
         // Önceki filmin sunucu bağlantısı hemen kapansın (sağlayıcı açık bağlantıyı tutunca film bir daha açılmıyordu)
         player?.stop(); player?.clearMediaItems()
         store.addRecentChannel(channels[index])
@@ -496,6 +519,12 @@ class PlayerActivity : ComponentActivity() {
         val p = player ?: return@Runnable
         if (p.playbackState == Player.STATE_READY || p.playbackState == Player.STATE_ENDED || cs.live) return@Runnable
         val ch = channels.getOrNull(index) ?: return@Runnable
+        // Film bir kez açıldıysa ortadaki takılma "açılmadı" sayılmaz: kaldığı yerden yeniden bağlanılır (sahip 2026-12-18, film yarıda donuyordu)
+        if (reached) {
+            if (reconnects < MAX_RECONNECTS) reconnect("Yayın takıldı, kaldığı yerden yeniden bağlanılıyor…")
+            else showInfo("${ch.name}\nSunucu yanıt vermiyor. Biraz sonra yeniden dene.", sticky = true)
+            return@Runnable
+        }
         if (!retried) {
             retried = true
             showInfo("${ch.name}\nSunucu yanıt vermiyor, yeniden deneniyor…")
@@ -507,6 +536,42 @@ class PlayerActivity : ComponentActivity() {
             p.stop()
             showInfo("${ch.name}\nFilm açılamadı: sunucu 20 saniyedir yanıt vermiyor.\nSağlayıcı önceki bağlantıyı tutuyor olabilir; birkaç dakika sonra tekrar dene.", sticky = true)
         }
+    }
+
+    // ---- Donma koruması (sahip 2026-12-18): film yarıda takılır ya da görüntü donarsa kaldığı yerden yeniden bağlanır
+    private var reached = false        // bu film en az bir kez oynamaya başladı
+    private var reconnects = 0         // art arda yeniden bağlanma sayısı (film ilerleyince sıfırlanır)
+    private var lastReconnectAt = 0L
+    private var lastPos = -1L
+    private var stuckSince = 0L
+
+    /** Oynuyor görünüp konumu 12 sn ilerlemeyen yayın (görüntü donması) yeniden bağlanır. */
+    private fun checkStall(p: ExoPlayer) {
+        val now = System.currentTimeMillis()
+        if (!p.playWhenReady || p.playbackState != Player.STATE_READY || pausedForDub) { stuckSince = 0L; return }
+        val pos = p.currentPosition
+        if (pos != lastPos) {
+            lastPos = pos; stuckSince = 0L
+            if (reconnects > 0 && now - lastReconnectAt > 60_000) reconnects = 0
+            return
+        }
+        if (stuckSince == 0L) { stuckSince = now; return }
+        if (now - stuckSince > 12_000 && reconnects < MAX_RECONNECTS) {
+            stuckSince = 0L
+            reconnect("Görüntü dondu, kaldığı yerden yeniden bağlanılıyor…")
+        }
+    }
+
+    private fun reconnect(msg: String) {
+        val p = player ?: return
+        val ch = channels.getOrNull(index) ?: return
+        reconnects++
+        lastReconnectAt = System.currentTimeMillis()
+        val pos = if (cs.live) 0L else maxOf(p.currentPosition, lastPos, 0L)
+        showInfo("${ch.name}\n$msg ($reconnects/$MAX_RECONNECTS)")
+        p.stop(); p.clearMediaItems()
+        prepare(ch, forceHls = triedAsHls)
+        if (pos > 0) p.seekTo(pos)
     }
 
     private fun armWatchdog() {
@@ -552,6 +617,13 @@ class PlayerActivity : ComponentActivity() {
             }
             val ch = channels[index]
             val cur = ch.allUrls.getOrElse(altIndex) { ch.url }
+            // Film oynarken kopan bağlantı (sahip 2026-12-18): baştan "HLS mi?" denemesi ya da bozuk sayma yok,
+            // 2 sn sonra kaldığı yerden yeniden bağlanılır
+            if (reached && !isReject(httpCode(error)) && error.errorCode in 1000..3999 && reconnects < MAX_RECONNECTS) {
+                handler.removeCallbacks(watchdog)
+                handler.postDelayed({ if (player != null && channels.getOrNull(index) == ch) reconnect("Bağlantı koptu, kaldığı yerden yeniden bağlanılıyor…") }, 2000)
+                return
+            }
             // Uzantısı olmayan adresler çoğu zaman HLS'dir: bir de öyle dene
             if (!triedAsHls && !isReject(httpCode(error)) && !ArchiveSource.isArchive(cur) && !cur.contains(".m3u8", ignoreCase = true)) {
                 triedAsHls = true
@@ -600,12 +672,14 @@ class PlayerActivity : ComponentActivity() {
         override fun onPlaybackStateChanged(state: Int) {
             if (state == Player.STATE_BUFFERING) armWatchdog()
             if (state == Player.STATE_READY) {
+                reached = true
+                retried = false
                 rejectTries = 0
                 channels.getOrNull(index)?.let { c -> agents(c).getOrNull(uaIndex)?.takeIf { uaIndex > 0 }?.let { getSharedPreferences("player", MODE_PRIVATE).edit().putString("ua", it).apply() } }
                 handler.removeCallbacks(watchdog)
                 handler.postDelayed(hideInfo, 2500)
                 // Açıldı: daha önce bozuk işaretlendiyse temizle
-                channels.getOrNull(index)?.allUrls?.getOrNull(altIndex)?.let { store.markBroken(it, false) }
+                channels.getOrNull(index)?.allUrls?.getOrNull(altIndex)?.let { if (store.isBroken(it)) store.markBroken(it, false) }
             }
         }
     }
@@ -626,11 +700,21 @@ class PlayerActivity : ComponentActivity() {
         if (!sticky) handler.postDelayed(hideInfo, 4000)
     }
 
+    // Netflix gibi (sahip 2026-12-19): film durmuşken 30 dk tuşa basılmazsa uygulama kapanır; oynarken kapanmaz
+    private val idle by lazy {
+        com.iptvplayer.app.IdleExit.Watcher(this) { player?.let { it.isPlaying || (it.playWhenReady && it.playbackState == Player.STATE_BUFFERING) } == true }
+    }
+    override fun onResume() { super.onResume(); com.iptvplayer.app.IdleExit.touch(); idle.resume() }
+    override fun onPause() { idle.pause(); super.onPause() }
+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean { com.iptvplayer.app.IdleExit.touch(); return super.dispatchGenericMotionEvent(ev) }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        com.iptvplayer.app.IdleExit.touch()
         // Geri: oynatıcıdan doğrudan çık
         if (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_ESCAPE) {
             // Önerilen videolar açıksa Geri önce şeridi kapatır
-            if (cs.visible && cs.suggest.shown) { if (event.action == KeyEvent.ACTION_UP) { cs.suggest.hide(); cs.touch() }; return true }
+            if (cs.visible && cs.suggest.focused) { if (event.action == KeyEvent.ACTION_UP) { cs.focus(Zone.BOTTOM); cs.touch() }; return true }
+            if (cs.visible && cs.suggest.shown) { if (event.action == KeyEvent.ACTION_UP) { cs.suggest.hide(); cs.visible = false }; return true }
             if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) finish()
             return true
         }
@@ -649,8 +733,9 @@ class PlayerActivity : ComponentActivity() {
                     KeyEvent.KEYCODE_DPAD_RIGHT -> { actions.seekBy(10_000); return true }
                     KeyEvent.KEYCODE_DPAD_UP -> { if (cs.live && !dubMode) play(index + 1) else showControls(); return true }
                     KeyEvent.KEYCODE_DPAD_DOWN -> {
+                        // Film izlerken aşağı (sahip 2026-12-18): Hız seçili gelir, 3 kez sağ → Sonraki, bir daha aşağı → öneriler
                         if (cs.live && !dubMode) play(index - 1)
-                        else { showControls(); if (cs.suggest.items.isNotEmpty()) cs.suggest.shown = true }
+                        else showControls(Zone.BOTTOM)
                         return true
                     }
                     KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> { showControls(); return true }
@@ -664,6 +749,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        com.iptvplayer.app.IdleExit.touch()
         if (::gestures.isInitialized && gestures.onTouchEvent(ev)) return true
         return super.dispatchTouchEvent(ev)
     }
@@ -680,6 +766,10 @@ class PlayerActivity : ComponentActivity() {
         @Volatile var iptvMatch: ((Channel) -> Channel?)? = null
         /** Önerilen videolar (MainViewModel kurar; arka iş parçacığında çağrılır). */
         @Volatile var suggest: ((Channel) -> List<Pair<String, List<Channel>>>)? = null
+        /** Bölümün ait olduğu dizinin bütün bölümleri, sırayla (MainViewModel kurar). */
+        @Volatile var episodeList: ((Channel) -> List<Channel>?)? = null
+        private const val MAX_RECONNECTS = 6
+        private val EPISODE_NAME = Regex("(?i)^\\d+\\.\\s*Bölüm|\\bS\\d{1,2}\\s*E\\d{1,4}\\b")
 
         fun start(context: Context, list0: List<Channel>, index: Int, dub: Boolean = false) {
             // Sahip 2026-12-15: film bizim IPTV'de varsa YouTube'a/platforma gitmeden IPTV'den açılır; yalnız bizde olmayan YouTube'dan

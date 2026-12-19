@@ -94,6 +94,7 @@ android {
             it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2/")
             it.maxHeapSize = "2g"
             it.forkEvery = 1  // her test temiz bir süreçte (ekran görüntüleri birbirine karışmasın)
+            it.testLogging { exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
         }
     }
 }

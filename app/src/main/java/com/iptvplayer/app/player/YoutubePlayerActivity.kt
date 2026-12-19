@@ -37,6 +37,8 @@ class YoutubePlayerActivity : ComponentActivity() {
     private var videoId = ""
     private val sg = SuggestState()
     private lateinit var sgView: androidx.compose.ui.platform.ComposeView
+    @Volatile private var ytPlaying = true
+    private val idle by lazy { com.iptvplayer.app.IdleExit.Watcher(this) { ytPlaying } }
 
     @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -131,6 +133,7 @@ function onYouTubeIframeAPIReady(){
   player=new YT.Player('p',{videoId:'$id',playerVars:{autoplay:1,playsinline:1,rel:0,modestbranding:1,fs:0,controls:1,
     origin:'https://f-iptv.app',widget_referrer:'https://f-iptv.app'},
     events:{onReady:function(e){e.target.playVideo()},
+            onStateChange:function(e){Android.onState(e.data)},
             onError:function(e){Android.onError(e.data)}}});
 }
 function seekBy(s){ if(player&&player.getCurrentTime){ player.seekTo(Math.max(0,player.getCurrentTime()+s),true); } }
@@ -154,6 +157,10 @@ function toggle(){ if(!player)return; if(player.getPlayerState()==1) player.paus
     }
 
     inner class Bridge {
+        /** YouTube durum kodu: 1 oynuyor, 3 yükleniyor; diğerleri durmuş (30 dk kapanma sayacı işler). */
+        @JavascriptInterface
+        fun onState(state: Int) { ytPlaying = state == 1 || state == 3 }
+
         @JavascriptInterface
         fun onError(code: Int) {
             runOnUiThread {
@@ -167,6 +174,7 @@ function toggle(){ if(!player)return; if(player.getPlayerState()==1) player.paus
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        com.iptvplayer.app.IdleExit.touch()
         if (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_ESCAPE) {
             if (sg.shown) { if (event.action == KeyEvent.ACTION_UP) closeSuggestions(); return true }
             if (event.action == KeyEvent.ACTION_UP) finish()
@@ -189,8 +197,9 @@ function toggle(){ if(!player)return; if(player.getPlayerState()==1) player.paus
         return super.dispatchKeyEvent(event)
     }
 
-    override fun onPause() { super.onPause(); web.onPause() }
-    override fun onResume() { super.onResume(); web.onResume() }
+    override fun onPause() { idle.pause(); super.onPause(); web.onPause() }
+    override fun onResume() { super.onResume(); web.onResume(); com.iptvplayer.app.IdleExit.touch(); idle.resume() }
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean { com.iptvplayer.app.IdleExit.touch(); return super.dispatchTouchEvent(ev) }
     override fun onDestroy() {
         if (::web.isInitialized) { web.loadUrl("about:blank"); web.destroy() }
         super.onDestroy()

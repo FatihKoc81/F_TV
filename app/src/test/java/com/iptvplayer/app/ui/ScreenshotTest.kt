@@ -37,6 +37,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
+import androidx.compose.ui.unit.dp
 
 /**
  * Uygulama ekranlarının görüntüsünü app/build/shots/ klasörüne PNG olarak kaydeder.
@@ -347,7 +348,7 @@ class TvHomeShot : ScreenshotBase() {
 @Config(sdk = [34], qualifiers = "w960dp-h540dp-land-xhdpi")
 class PlayerControlsShot {
     @get:Rule
-    val rule = androidx.compose.ui.test.junit4.createComposeRule()
+    val rule = androidx.compose.ui.test.junit4.createAndroidComposeRule<androidx.activity.ComponentActivity>()
 
     @Test
     fun controls() {
@@ -371,6 +372,35 @@ class PlayerControlsShot {
         val bmp = rule.onRoot().captureToImageCompat()
         File("build/shots").mkdirs()
         File("build/shots/16-oynatici.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    /** Öneri şeridi (sahip 2026-12-18): sıralar sıkı, aşağı inince TV ekranına (960×540 dp) 3 sıra sığar; şerit ekranın en çok %36'sı. */
+    @Test
+    fun suggestionPanel() {
+        val w = 960.dp; val h = 540.dp
+        val row = com.iptvplayer.app.player.suggestRowHeight(com.iptvplayer.app.player.suggestCardWidth(w, h))
+        org.junit.Assert.assertTrue("3 sıra sığmalı: ${row * 3}", row * 3 + 12.dp <= h)
+        org.junit.Assert.assertTrue("şerit ince olmalı", com.iptvplayer.app.player.suggestPanelHeight(w, h) <= h * 0.36f)
+        val s = com.iptvplayer.app.player.SuggestState().apply {
+            items = listOf("Önerilen videolar", "En yüksek puanlı filmler", "Dram").map { t ->
+                t to (1..8).map { com.iptvplayer.app.data.Channel(name = "$t film $it (2001)", url = "http://x/$t/$it", year = 2001, score = 8.5, group = "Dram") }
+            }
+            shown = true
+        }
+        rule.setContent {
+            androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0xFF203040))) {
+                com.iptvplayer.app.player.SuggestionPanel(s, onPlay = {}, onExit = {},
+                    modifier = androidx.compose.ui.Modifier.align(androidx.compose.ui.Alignment.BottomCenter))
+            }
+        }
+        rule.mainClock.advanceTimeBy(1000); rule.waitForIdle()
+        shot("16b-oynatici-oneriler")
+    }
+
+    private fun shot(name: String) {
+        val bmp = rule.onRoot().captureToImageCompat()
+        File("build/shots").mkdirs()
+        File("build/shots/$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
     private fun androidx.compose.ui.test.SemanticsNodeInteraction.captureToImageCompat(): Bitmap {

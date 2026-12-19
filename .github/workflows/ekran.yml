@@ -21,7 +21,7 @@ jobs:
       - name: TV ana sayfa görüntüsü
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon testFtvDebugUnitTest --tests '*TvHomeShot*' || true
+          ./gradlew --no-daemon testFtvDebugUnitTest --tests '*TvHomeShot*' --tests '*PlayerControlsShot*' || true
           ls app/build/shots
       - name: Dala gönder
         run: |

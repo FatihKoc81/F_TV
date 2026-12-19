@@ -218,7 +218,9 @@ object XtreamSource {
             }
         } ?: return emptyList()
         seasons.forEach { (season, list) ->
-            for (i in 0 until list.length()) {
+            // Bölümler numara sırasıyla (bazı paneller sondan başa veriyor; Sonraki bölüm doğru bölümü açsın)
+            val order = (0 until list.length()).sortedBy { list.optJSONObject(it)?.optString("episode_num")?.toIntOrNull() ?: (it + 1) }
+            for (i in order) {
                 val e = list.getJSONObject(i)
                 val ext = e.optString("container_extension").ifBlank { "mp4" }
                 val num = e.optString("episode_num").ifBlank { "${i + 1}" }

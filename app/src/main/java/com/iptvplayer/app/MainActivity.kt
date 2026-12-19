@@ -18,9 +18,14 @@ class MainActivity : ComponentActivity() {
 
     private var lastBackAt = 0L
     private var appStarted = false
+    private val idle by lazy { IdleExit.Watcher(this) { false } }
+
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean { IdleExit.touch(); return super.dispatchTouchEvent(ev) }
+    override fun dispatchGenericMotionEvent(ev: android.view.MotionEvent): Boolean { IdleExit.touch(); return super.dispatchGenericMotionEvent(ev) }
 
     /** Geri tuşu her yerde aynı çalışsın (arama kutusu, menüler, TV kumandası): bir önceki ekrana döner. */
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        IdleExit.touch()
         if (!appStarted) return super.dispatchKeyEvent(event)
         if (event.keyCode == android.view.KeyEvent.KEYCODE_BACK || event.keyCode == android.view.KeyEvent.KEYCODE_ESCAPE) {
             if (event.action == android.view.KeyEvent.ACTION_UP && !event.isCanceled) {
@@ -68,11 +73,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         super.onPause()
+        idle.pause()
         if (appStarted) vm.onPause()
     }
 
     override fun onResume() {
         super.onResume()
+        IdleExit.touch()
+        idle.resume()
         if (appStarted) vm.onResume()
     }
 
