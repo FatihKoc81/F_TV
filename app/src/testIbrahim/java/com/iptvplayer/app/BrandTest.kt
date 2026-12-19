@@ -27,4 +27,17 @@ class BrandTest {
             Channel(name = "TR: Eşref Tek", url = "xtream-series://42"))
         assertEquals("xtream-series://42", Brand.pinRows(rows, all)[0].second[0].url)
     }
+
+    @Test
+    fun bigCatalogIsFast() {
+        // Donma (2026-12-19): 200 bin adlık katalogda pinRows ana iş parçacığını kilitlemesin
+        val all = List(200_000) { f("Film Adı Uzunca Bir Başlık $it") } + Channel(name = "EŞREF TEK", url = "xtream-series://7")
+        val rows = listOf("Aksiyon" to listOf(f("A"), f("B")))
+        Brand.pinRows(rows, all)
+        val t0 = System.nanoTime()
+        val out = Brand.pinRows(rows, all)
+        val ms = (System.nanoTime() - t0) / 1_000_000
+        assertEquals("xtream-series://7", out[0].second[0].url)
+        org.junit.Assert.assertTrue("pinRows $ms ms sürdü", ms < 300)
+    }
 }

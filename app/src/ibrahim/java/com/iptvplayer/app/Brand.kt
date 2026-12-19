@@ -21,17 +21,36 @@ object Brand {
     )
 
     // Türkçe harfler sadeleşir: "Esref Tek" / "EŞREF TEK" de eşleşir
-    private fun key(n: String) = n.lowercase(java.util.Locale("tr"))
-        .map { when (it) { 'ş' -> 's'; 'ü' -> 'u'; 'ğ' -> 'g'; 'ı' -> 'i'; 'ö' -> 'o'; 'ç' -> 'c'; 'â' -> 'a'; 'î' -> 'i'; else -> it } }
-        .filter { it.isLetterOrDigit() }.joinToString("")
+    private fun key(n: String): String {
+        val sb = StringBuilder(n.length)
+        for (c0 in n) {
+            val c = when (c0) { 'I' -> 'ı'; 'İ' -> 'i'; else -> c0.lowercaseChar() }
+            val m = when (c) { 'ş' -> 's'; 'ü' -> 'u'; 'ğ' -> 'g'; 'ı' -> 'i'; 'ö' -> 'o'; 'ç' -> 'c'; 'â' -> 'a'; 'î' -> 'i'; else -> c }
+            if (m.isLetterOrDigit()) sb.append(m)
+        }
+        return sb.toString()
+    }
+    private val PIN_KEY = key(PIN_TITLE)
+
+    // Donma (sahip 2026-12-19, TV'de 5+ sn): ana sayfa her çizildiğinde 100 binlik katalogdaki her ad harf harf dönüştürülüyordu.
+    // Artık önce ucuz ön eleme ("tek" geçmeyen ad atlanır), katalog sonucu da aynı liste için bir kez hesaplanır.
+    private fun isPin(c: Channel) = c.name.contains("tek", ignoreCase = true) && key(c.name).contains(PIN_KEY)
+
+    private fun best(same: List<Channel>): Channel? =
+        same.firstOrNull { !com.iptvplayer.app.data.StreamSource.isStream(it.url) && !com.iptvplayer.app.data.FreeSource.isFree(it.url) }
+            ?: same.firstOrNull { it.url.startsWith("primevideo://") } ?: same.firstOrNull()
+
+    @Volatile private var cacheFor: List<Channel>? = null
+    @Volatile private var cacheSame: List<Channel> = emptyList()
+    private fun matchesIn(all: List<Channel>): List<Channel> {
+        if (all === cacheFor) return cacheSame
+        val same = all.filter(::isPin)
+        cacheSame = same; cacheFor = all
+        return same
+    }
 
     /** Uygulama içinde açılan Eşref Tek (IPTV dizisi, arşiv, YouTube) önce; yoksa platform kaydı (yönlendirme açıksa açılır). */
-    fun pick(all: List<Channel>): Channel {
-        val k = key(PIN_TITLE)
-        val same = all.filter { key(it.name).contains(k) }
-        return same.firstOrNull { !com.iptvplayer.app.data.StreamSource.isStream(it.url) && !com.iptvplayer.app.data.FreeSource.isFree(it.url) }
-            ?: same.firstOrNull { it.url.startsWith("primevideo://") } ?: same.firstOrNull() ?: fallback
-    }
+    fun pick(all: List<Channel>): Channel = best(matchesIn(all)) ?: fallback
 
     /**
      * KİLİT (sahip 2026-12-15: "nereye yazarsan yaz bir kilit koy; her ne olursa olsun açılan versiyonu hep Aksiyon'da ilk sırada"):
@@ -39,13 +58,12 @@ object Brand {
      */
     fun pinRows(rows: List<Pair<String, List<Channel>>>, all: List<Channel>): List<Pair<String, List<Channel>>> {
         if (rows.none { isPinRow(it.first) }) return rows
-        val show = pick(all + rows.flatMap { it.second })
-        val pinKey = key(PIN_TITLE)
+        val show = best(matchesIn(all) + rows.flatMap { it.second }.filter(::isPin)) ?: fallback
         return rows.map { (g, l) ->
             if (!isPinRow(g)) g to l
             else if (l.firstOrNull()?.url == show.url) g to l
             else {
-                val rest = l.filterNot { key(it.name).contains(pinKey) }
+                val rest = l.filterNot(::isPin)
                 g to (listOf(show) + rest.drop(1))
             }
         }
