@@ -932,7 +932,8 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
     // Sırada en çok 20 kart; sonuncudan sağa basınca seçici "Tümü"ne geçer (sahip isteği 2026-11-30)
     // Afişsiz kart yok (sahip 2026-12-19, kalıcı kural; NoPoster)
     val pv = NoPoster.version
-    val shown = remember(list, pv) { list.withPosters().let { if (onAll != null) it.take(ROW_LIMIT) else it } }
+    // Sahip 2026-12-20: afişi düzgün olmayan (yatay/kare resimli) hiçbir sırada görünmez
+    val shown = remember(list, pv) { list.goodPosters().let { if (onAll != null) it.take(ROW_LIMIT) else it } }
     val allFocus = remember { FocusRequester() }
     // Sağdaki iki kartın geniş resmi önceden indirilir: kart açılınca resim hazır olur
     val ctx = LocalContext.current
@@ -1026,8 +1027,15 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
                         // Geçiş (sahip videosu 2026-12-12, gri boş kart): afiş hep altta kalır, geniş resim yüklenince üstüne yumuşakça biner
                         // AsyncImage (alt kompozisyonsuz): yüzlerce kartta SubcomposeAsyncImage TV'yi yavaşlatıyordu (donma, 2026-12-16)
                         var failed by remember(c.logo) { mutableStateOf(c.logo == null) }
-                        if (!failed) coil.compose.AsyncImage(model = c.logo, contentDescription = null, contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(), onError = { failed = true; NoPoster.mark(c) })
+                        // Sahip 2026-12-20 ("yazının yarısı, kafanın yarısı görünmüyor"): afiş kırpılmaz, tamamı görünür;
+                        // kenarlardaki boşluğu aynı afişin karartılmış hâli doldurur
+                        if (!failed) {
+                            coil.compose.AsyncImage(model = c.logo, contentDescription = null, contentScale = ContentScale.Crop, alpha = 0.35f,
+                                modifier = Modifier.fillMaxSize())
+                            coil.compose.AsyncImage(model = c.logo, contentDescription = null, contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize(), onError = { failed = true; NoPoster.mark(c) },
+                                onSuccess = { r -> NoPoster.measured(c, r.result.drawable.intrinsicWidth, r.result.drawable.intrinsicHeight) })
+                        }
                         else Box(Modifier.fillMaxSize().padding(8.dp), contentAlignment = Alignment.Center) {
                                 Text(displayTitle(c), color = Color.White, fontWeight = FontWeight.Black, textAlign = TextAlign.Center, maxLines = 4) }
                         if (expanded && c.backdrop != null) coil.compose.AsyncImage(
