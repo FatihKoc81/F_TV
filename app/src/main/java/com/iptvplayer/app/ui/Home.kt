@@ -914,6 +914,7 @@ private fun SteamyRow(vm: MainViewModel, wide: Boolean, pad: Dp, open: (Channel)
     ExpandRow(STEAMY_TITLE, vm.steamyFilms, wide, pad, onAll = { vm.openAll(STEAMY_TITLE, vm.steamyFilms) }, onOpen = open)
 
 /** TV ana sayfa TOP 1000 sırası (sahip 2026-12-20): ekranda 6 geniş (yatay resimli) kart, solda "TOP 1000", sağda "TÜMÜ". */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun TopWideRow(list: List<Channel>, pad: Dp, rowHeight: Dp, firstFocus: FocusRequester, firstReady: androidx.compose.runtime.MutableState<Boolean>,
                        onFocus: () -> Unit, onAll: () -> Unit, onOpen: (Channel) -> Unit) {
