@@ -543,6 +543,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * IPTV adları ve kategorileri sadeleşir (sahip 2026-12-12): "Backrooms | 2026 | 6.7 | NF" -> "Backrooms" (yıl 2026, puan 6.7);
      * "Film • TR ⇒ Aksiyon Filmleri" -> "Aksiyon Filmleri".
      */
+    private fun is3d(c: Channel) = listOfNotNull(c.name, c.originalName, c.group).any { RX_3D.containsMatchIn(it) }
+    /** Aynı filmin 2D kaydı varsa 3D (SBS) kopyası düşer; yalnız 3D varsa kalır (oynatıcı sol yarıyı yayar). */
+    private fun drop3d(list: List<Channel>): List<Channel> {
+        if (list.none(::is3d)) return list
+        val twoD = list.filterNot(::is3d).mapTo(HashSet()) { normTitle(it.name) }
+        return list.filterNot { is3d(it) && normTitle(it.name.replace(RX_3D, " ")) in twoD }
+    }
+
     private fun tidyIptv(c: Channel): Channel {
         val parts = c.name.split('|').map { it.trim() }.filter { it.isNotEmpty() }
         var year = c.year; var score = c.score; val rest = ArrayList<String>()
@@ -675,6 +683,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val sS = shown.filter { it.kind == "show" }
             // Sevişme ağırlıklı filmler tür sıralarında ve en yüksek puanlılarda en sona (sahip 2026-12-12)
             val ready = interleave(if (inApp) yt.filter { !isBroken(it) && filmRecentEnough(it) } else emptyList(), sF.filter { recentEnough(it) && filmRecentEnough(it) })
+            // 3D yan yana kopyası olan film 2D hâliyle gösterilir (sahip 2026-12-19, Aquaman ekranda iki kez)
+            val iF = drop3d(iF)
             val iFr = iF.filter(::filmRecentEnough)
             // Sahip 2026-12-15: bizim IPTV'de olan film YouTube/platform kaydıyla gösterilmez, IPTV'den açılır
             val idx = HashMap<String, Channel>()
@@ -1350,6 +1360,7 @@ private val RX_YEAR = Regex("^(19|20)\\d{2}$")
 private val RX_SCORE = Regex("^\\d{1,2}([.,]\\d)?$")
 private val RX_YEAR_SUFFIX = Regex("\\s*\\((19|20)\\d{2}\\)\\s*$")
 private val RX_YEAR_ANY = Regex("\\(?\\b(19|20)\\d{2}\\b\\)?")
+private val RX_3D = Regex("(?i)(?<![a-z0-9])(3d|h-?sbs|half[- ]?sbs|sbs)(?![a-z0-9])")
 private val RX_TAGS = Regex("(?i)\\b(tr|türkçe|dublaj|altyazı|altyazılı|hd|fhd|uhd|4k|1080p|720p)\\b")
 private val RX_SEASON_TAIL = Regex("(?i)\\bS\\d{1,2}\\s*$")
 private val RX_GROUP_YEAR = Regex("^(\\d{4})'")
