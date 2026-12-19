@@ -175,6 +175,7 @@ class PlayerActivity : ComponentActivity() {
     override fun onDestroy() {
         super.onDestroy()
         handler.removeCallbacks(ticker)
+        handler.removeCallbacks(sbsCheck)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -464,6 +465,67 @@ class PlayerActivity : ComponentActivity() {
         return true
     }
 
+    // ---- 3D yan yana (SBS) film (sahip 2026-12-19, Aquaman ekranda iki kez): adında 3D/SBS geçen ya da görüntünün iki yarısı
+    // aynı çıkan filmde sol yarı tam ekrana yayılır; bulunan adres hatırlanır
+    private var sbs = false
+    private var sbsVotes = 0
+    private var sbsMisses = 0
+    private val sbsPrefs by lazy { getSharedPreferences("sbs", MODE_PRIVATE) }
+
+    private fun applySbs(on: Boolean) {
+        if (on && playerView.videoSurfaceView !is android.view.TextureView) {
+            val pl = player ?: return
+            val tv = layoutInflater.inflate(com.iptvplayer.app.R.layout.player_texture, null) as PlayerView
+            tv.resizeMode = playerView.resizeMode
+            val parent = playerView.parent as android.view.ViewGroup
+            val at = parent.indexOfChild(playerView)
+            parent.removeView(playerView)
+            parent.addView(tv, at, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            PlayerView.switchTargetView(pl, playerView, tv)
+            playerView = tv
+        }
+        sbs = on
+        val v = playerView.videoSurfaceView ?: return
+        v.pivotX = 0f
+        v.scaleX = if (on) 2f else 1f
+    }
+
+    private fun startSbsCheck(ch: Channel) {
+        handler.removeCallbacks(sbsCheck)
+        sbsVotes = 0; sbsMisses = 0
+        if (sbs) applySbs(false)
+        if (ch.kind == "live") return
+        val named = listOfNotNull(ch.name, ch.originalName, ch.group, ch.url).any { RX_3D.containsMatchIn(it) }
+        if (named || sbsPrefs.getBoolean(ch.url, false)) { applySbs(true); return }
+        handler.postDelayed(sbsCheck, 8_000)
+    }
+
+    /** Oynayan karenin sol ve sağ yarısı neredeyse aynıysa (3D yan yana) iki ölçümde onaylanınca düzeltilir. */
+    private val sbsCheck = object : Runnable {
+        override fun run() {
+            if (android.os.Build.VERSION.SDK_INT < 24 || sbs || sbsVotes >= 2 || sbsMisses >= 3) return
+            val p = player ?: return
+            val sv = playerView.videoSurfaceView as? android.view.SurfaceView ?: return
+            if (!p.isPlaying || p.videoSize.width <= 0) { handler.postDelayed(this, 10_000); return }
+            val ch = channels.getOrNull(index) ?: return
+            val bmp = android.graphics.Bitmap.createBitmap(64, 36, android.graphics.Bitmap.Config.ARGB_8888)
+            runCatching {
+                android.view.PixelCopy.request(sv, bmp, { r ->
+                    if (r == android.view.PixelCopy.SUCCESS && channels.getOrNull(index) == ch) {
+                        when (halvesAlike(bmp)) {
+                            true -> sbsVotes++
+                            false -> sbsMisses++
+                            null -> {}
+                        }
+                        if (sbsVotes >= 2) { sbsPrefs.edit().putBoolean(ch.url, true).apply(); applySbs(true) }
+                        else if (sbsMisses < 3) handler.postDelayed(this, 12_000)
+                    }
+                    bmp.recycle()
+                }, handler)
+            }
+        }
+    }
+
     private var lastSave = 0L
     /** Film açılana dek başlanacak konum (ms); film oynamaya başlayınca sıfırlanır. */
     private var pendingStart = 0L
@@ -498,6 +560,7 @@ class PlayerActivity : ComponentActivity() {
         // Önceki filmin sunucu bağlantısı hemen kapansın (sağlayıcı açık bağlantıyı tutunca film bir daha açılmıyordu)
         player?.stop(); player?.clearMediaItems()
         val cur = channels[index]
+        startSbsCheck(cur)
         store.addRecentChannel(cur, if (isEpisode(cur)) runCatching { seriesOf?.invoke(cur) }.getOrNull() ?: store.recentSeries(cur.url) else null)
         // Kaldığı yer (sahip 2026-12-19 "baştan aldı"): ilk açılışta HLS denemesi / sunucu reddi gibi yeniden hazırlıklarda
         // konum kayboluyordu; film gerçekten oynayana dek her prepare aynı yerden başlatır
@@ -847,6 +910,22 @@ class PlayerActivity : ComponentActivity() {
         @Volatile var seriesOf: ((Channel) -> Channel?)? = null
         private const val MAX_RECONNECTS = 6
         private const val EMPTY_MS = 120_000L
+        private val RX_3D = Regex("(?i)(?<![a-z0-9])(3d|h-?sbs|half[- ]?sbs|sbs)(?![a-z0-9])")
+
+        /** Sol ve sağ yarı aynı mı (3D yan yana)? Karanlık/düz karede karar verilmez (null). */
+        internal fun halvesAlike(bmp: android.graphics.Bitmap): Boolean? {
+            val w = bmp.width / 2; val h = bmp.height
+            fun lum(x: Int, y: Int): Int { val c = bmp.getPixel(x, y); return ((c shr 16 and 255) * 3 + (c shr 8 and 255) * 6 + (c and 255)) / 10 }
+            var sum = 0.0; var sum2 = 0.0; var diff = 0.0; var n = 0
+            for (y in 0 until h) for (x in 0 until w) {
+                val a = lum(x, y); val b = lum(x + w, y)
+                sum += a; sum2 += a.toDouble() * a; diff += abs(a - b); n++
+            }
+            val mean = sum / n
+            val std = kotlin.math.sqrt((sum2 / n - mean * mean).coerceAtLeast(0.0))
+            if (std < 14) return null
+            return diff / n < std * 0.3
+        }
         /** IPTV kaydının yerine geçtiği katalog kaydı (boş çıkarsa ikisi de gizlenir). */
         private val originOf = java.util.concurrent.ConcurrentHashMap<String, String>()
         private val EPISODE_NAME = Regex("(?i)^\\d+\\.\\s*Bölüm|\\bS\\d{1,2}\\s*E\\d{1,4}\\b")
