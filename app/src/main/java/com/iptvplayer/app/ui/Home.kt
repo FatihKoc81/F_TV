@@ -928,7 +928,9 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
     val snapRow = LocalRowSnap.current
     var rowCoords by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
     // Sırada en çok 20 kart; sonuncudan sağa basınca seçici "Tümü"ne geçer (sahip isteği 2026-11-30)
-    val shown = if (onAll != null) list.take(ROW_LIMIT) else list
+    // Afişsiz kart yok (sahip 2026-12-19, kalıcı kural; NoPoster)
+    val pv = NoPoster.version
+    val shown = remember(list, pv) { list.withPosters().let { if (onAll != null) it.take(ROW_LIMIT) else it } }
     val allFocus = remember { FocusRequester() }
     // Sağdaki iki kartın geniş resmi önceden indirilir: kart açılınca resim hazır olur
     val ctx = LocalContext.current
@@ -977,7 +979,9 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
             verticalAlignment = Alignment.Bottom) {
             itemsIndexed(shown) { i, c ->
                 if (i == 0 && firstReady != null) androidx.compose.runtime.DisposableEffect(Unit) { firstReady.value = true; onDispose { firstReady.value = false } }
-                val expanded = wide && focused == i
+                // Sahip 2026-12-19 ("bastığın zaman görüntü değişiyor, büyük ekranda tamamını göstermiyor"): seçilen kart genişleyip
+                // geniş (kırpılmış) resme geçmez; afişin tamamı kalır, kart yalnız büyür ve beyaz çerçeve alır (tvCard)
+                val expanded = false
                 // TV: kartlar yuvarlak köşeli, ince çerçeveli; seçilen kart genişler (sahibin tasarımı 2026-11-30)
                 val poster = if (wide) tvPoster else h * 2 / 3
                 // Geçiş (sahip videosu 2026-12-12): genişleme ve kaydırma aynı süre ve eğriyle, birlikte akar
@@ -993,7 +997,7 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
                                     val info = rowState.layoutInfo
                                     val item = info.visibleItemsInfo.firstOrNull { v -> v.index == i }
                                     if (item == null) { rowState.scrollToItem(i); return@launch }
-                                    val full = with(density) { (h * 16 / 9).toPx() }
+                                    val full = with(density) { w.toPx() }
                                     val end = info.viewportEndOffset - info.afterContentPadding
                                     val start = info.viewportStartOffset + info.beforeContentPadding
                                     // soldaki genişlemiş kart eski hâline dönerken bu kart sola kayar: hedef konum ona göre
@@ -1021,7 +1025,7 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
                         // AsyncImage (alt kompozisyonsuz): yüzlerce kartta SubcomposeAsyncImage TV'yi yavaşlatıyordu (donma, 2026-12-16)
                         var failed by remember(c.logo) { mutableStateOf(c.logo == null) }
                         if (!failed) coil.compose.AsyncImage(model = c.logo, contentDescription = null, contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(), onError = { failed = true })
+                            modifier = Modifier.fillMaxSize(), onError = { failed = true; NoPoster.mark(c) })
                         else Box(Modifier.fillMaxSize().padding(8.dp), contentAlignment = Alignment.Center) {
                                 Text(displayTitle(c), color = Color.White, fontWeight = FontWeight.Black, textAlign = TextAlign.Center, maxLines = 4) }
                         if (expanded && c.backdrop != null) coil.compose.AsyncImage(
@@ -1445,7 +1449,7 @@ private fun SearchOverlay(vm: MainViewModel, wide: Boolean) {
         if (vm.searchQuery.trim().length >= 2 && results.isEmpty()) Text("Sonuç yok", color = Muted)
         LazyVerticalGrid(GridCells.Adaptive(if (wide) 150.dp else 104.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
-            itemsIndexed(results, key = { _, c -> c.url }) { i, c ->
+            itemsIndexed(results.withPosters(), key = { _, c -> c.url }) { i, c ->
                 Box(if (i == 0) Modifier.focusRequester(firstResult) else Modifier) {
                     if (c.isVod) PosterCard(c, false, { vm.searchOpen = false; vm.showDetails(c) }, {})
                     else ChannelCard(c, false, { PlayerActivity.start(context, listOf(c), 0) }, {})
@@ -1747,11 +1751,12 @@ private fun PhoneDetails(vm: MainViewModel, c: Channel) {
                         modifier = Modifier.padding(start = 20.dp, top = 12.dp, bottom = 10.dp))
                 }
             }
-            items(similar.chunked(3)) { row ->
+            items(similar.filter { !it.logo.isNullOrBlank() }.withPosters().chunked(3)) { row ->
                 Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     row.forEach { s ->
                         Box(Modifier.weight(1f).aspectRatio(0.7f).clip(RoundedCornerShape(6.dp)).background(SurfaceColor).clickable { vm.showDetails(s) }) {
                             SubcomposeAsyncImage(model = s.logo ?: s.backdrop, contentDescription = s.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
+                                onError = { NoPoster.mark(s) },
                                 error = { Box(Modifier.fillMaxSize().padding(6.dp), contentAlignment = Alignment.Center) { Text(displayTitle(s), color = Color.White, textAlign = TextAlign.Center) } })
                         }
                     }

@@ -15,6 +15,11 @@
   `Updater` İBRAHİM'de `BuildConfig.RELEASE_PREFIX` ("ibrahim-") ile sürüm listesinden kendi sürümünü seçer.
 - Görev adları: `testFtvDebugUnitTest`, `assembleFtvRelease`, `assembleIbrahimRelease`. Metinlerde "F TV" yerine `BuildConfig.APP_NAME`.
 
+## KALICI KURAL (sahip 2026-12-19) — F TV ve İBRAHİM
+- Afişi (resmi) olmayan, yalnız yazıyla görünen film/dizi kartı hiçbir listede gösterilmez; afiş yüklenemezse de kart kaldırılır
+  (`ui/NoPoster.kt`: `withPosters()`, `NoPoster.mark`). Canlı kanallar etkilenmez.
+- Sıradaki seçili kart genişleyip geniş (kırpılmış) resme geçmez; afişin tamamı kalır (`ExpandRow`, `expanded = false`).
+
 ## KALICI KURALLAR (sahip 2026-12-15: "Ne olursa olsun bunlar değişmesin") — F TV ve İBRAHİM
 - Animasyon filmleri YALNIZ Animasyon sırasında ve Animasyon kategorisinde görünür; Aile, Komedi vb. hiçbir sırada görünmez.
   Kod: `MainViewModel.animationOnly` — `genreRows` sonunda ve `homeGenres` her atamada (kayıtlı ana sayfa dahil) çalışır.
