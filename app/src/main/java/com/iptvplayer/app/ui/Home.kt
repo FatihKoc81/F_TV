@@ -1318,10 +1318,26 @@ private fun SearchOverlay(vm: MainViewModel, wide: Boolean) {
     val searchFocus = androidx.compose.ui.platform.LocalFocusManager.current
     val firstResult = remember { FocusRequester() }
     var voiceDone by remember { mutableIntStateOf(0) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val episodeAsk = remember(vm.searchQuery) { com.iptvplayer.app.data.EpisodeQuery.parse(vm.searchQuery.trim()) }
+    var episodeBusy by remember { mutableStateOf(false) }
+    // "Tuzlu Kahve 9. bölüm" (sahip 2026-12-19): dizinin o bölümü doğrudan açılır
+    suspend fun openEpisode(): Boolean {
+        val eq = com.iptvplayer.app.data.EpisodeQuery.parse(vm.searchQuery.trim()) ?: return false
+        if (episodeBusy) return true
+        episodeBusy = true
+        val found = try { vm.findEpisode(vm.searchQuery.trim()) } finally { episodeBusy = false }
+        if (found == null) { vm.message = "${eq.title} ${eq.episode}. bölüm bulunamadı; bulunan sonuçlar aşağıda."; return false }
+        val (eps, i) = found
+        vm.searchOpen = false
+        PlayerActivity.start(context, eps, i, dub = vm.shouldAutoDub(eps[i]))
+        return true
+    }
     LaunchedEffect(voiceDone) {
         if (voiceDone == 0) return@LaunchedEffect
         keyboard?.hide()
         searchFocus.clearFocus()
+        if (openEpisode()) return@LaunchedEffect
         delay(300)
         runCatching { firstResult.requestFocus() }
     }
@@ -1393,6 +1409,11 @@ private fun SearchOverlay(vm: MainViewModel, wide: Boolean) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(vm.searchQuery, { vm.searchQuery = it }, singleLine = true, modifier = Modifier.weight(1f).focusRequester(fr),
                 shape = RoundedCornerShape(16.dp),
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = {
+                    keyboard?.hide()
+                    scope.launch { if (!openEpisode()) { searchFocus.clearFocus(); delay(300); runCatching { firstResult.requestFocus() } } }
+                }),
                 placeholder = { Text(if (listening) "Dinliyorum… şimdi söyle" else "Film, dizi ya da kanal ara… ya da 🎤 ile söyle") },
                 leadingIcon = { Icon(Icons.Rounded.Search, null) })
             Spacer(Modifier.width(8.dp))
@@ -1404,6 +1425,17 @@ private fun SearchOverlay(vm: MainViewModel, wide: Boolean) {
             IconButton(onClick = { vm.searchOpen = false }) { Icon(Icons.Rounded.Close, "Kapat", tint = Color.White) }
         }
         Spacer(Modifier.height(12.dp))
+        episodeAsk?.let { eq ->
+            Row(
+                Modifier.padding(bottom = 10.dp).tvCard(outline = false, shape = CircleShape) { scope.launch { openEpisode() } }
+                    .background(Color.White, CircleShape).padding(horizontal = 18.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Rounded.PlayArrow, null, tint = Color.Black); Spacer(Modifier.width(8.dp))
+                Text(if (episodeBusy) "Bölüm aranıyor…" else "${eq.title} · ${eq.season?.let { "$it. sezon " } ?: ""}${eq.episode}. bölümü aç",
+                    color = Color.Black, fontWeight = FontWeight.Bold)
+            }
+        }
         if (vm.searchQuery.trim().length >= 2 && results.isEmpty()) Text("Sonuç yok", color = Muted)
         LazyVerticalGrid(GridCells.Adaptive(if (wide) 150.dp else 104.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 24.dp)) {

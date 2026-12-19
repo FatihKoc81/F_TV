@@ -700,7 +700,16 @@ class PlayerActivity : ComponentActivity() {
         if (!sticky) handler.postDelayed(hideInfo, 4000)
     }
 
+    // Netflix gibi (sahip 2026-12-19): film durmuşken 30 dk tuşa basılmazsa uygulama kapanır; oynarken kapanmaz
+    private val idle by lazy {
+        com.iptvplayer.app.IdleExit.Watcher(this) { player?.let { it.isPlaying || (it.playWhenReady && it.playbackState == Player.STATE_BUFFERING) } == true }
+    }
+    override fun onResume() { super.onResume(); com.iptvplayer.app.IdleExit.touch(); idle.resume() }
+    override fun onPause() { idle.pause(); super.onPause() }
+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean { com.iptvplayer.app.IdleExit.touch(); return super.dispatchGenericMotionEvent(ev) }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        com.iptvplayer.app.IdleExit.touch()
         // Geri: oynatıcıdan doğrudan çık
         if (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_ESCAPE) {
             // Önerilen videolar açıksa Geri önce şeridi kapatır
@@ -740,6 +749,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        com.iptvplayer.app.IdleExit.touch()
         if (::gestures.isInitialized && gestures.onTouchEvent(ev)) return true
         return super.dispatchTouchEvent(ev)
     }
