@@ -31,7 +31,8 @@ jobs:
         run: |
           echo "N=$(( ${{ github.run_number }} + 30 ))" >> "$GITHUB_ENV"
           # main → F TV; ibrahim dalı → İBRAHİM (sahip 2026-12-14: F TV değişiklikleri İBRAHİM'e kendiliğinden gitmez)
-          if [ "${{ github.ref }}" = "refs/heads/ibrahim" ]; then
+          # claude/ibrahim-* deneme dalları da İBRAHİM olarak derlenip test edilir (yayınlanmaz)
+          if [ "${{ github.ref }}" = "refs/heads/ibrahim" ] || [[ "${{ github.ref }}" == refs/heads/claude/ibrahim-* ]]; then
             echo "FLAVOR=ibrahim" >> "$GITHUB_ENV"; echo "Flavor=Ibrahim" >> "$GITHUB_ENV"; echo "APK=IBRAHIM.apk" >> "$GITHUB_ENV"
             echo "TAG_PREFIX=ibrahim-" >> "$GITHUB_ENV"; echo "TITLE=İBRAHİM" >> "$GITHUB_ENV"; echo "LATEST=false" >> "$GITHUB_ENV"
           else
