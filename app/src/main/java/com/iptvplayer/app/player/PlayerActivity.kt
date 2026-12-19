@@ -757,12 +757,10 @@ class PlayerActivity : ComponentActivity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         com.iptvplayer.app.IdleExit.touch()
-        // Geri: oynatıcıdan doğrudan çık
+        // Geri: oynatıcıdan doğrudan çık (sahip 2026-12-19: geri, öneri şeridindeyken Hız düğmesini seçiyordu; artık her zaman çıkar,
+        // kaldığı yer onStop'ta kaydedilir)
         if (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_ESCAPE) {
-            // Önerilen videolar açıksa Geri önce şeridi kapatır
-            if (cs.visible && cs.suggest.focused) { if (event.action == KeyEvent.ACTION_UP) { cs.focus(Zone.BOTTOM); cs.touch() }; return true }
-            if (cs.visible && cs.suggest.shown) { if (event.action == KeyEvent.ACTION_UP) { cs.suggest.hide(); cs.visible = false }; return true }
-            if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) finish()
+            if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) { savePosition(); finish() }
             return true
         }
         if (event.action == KeyEvent.ACTION_DOWN) {

@@ -176,7 +176,7 @@ function toggle(){ if(!player)return; if(player.getPlayerState()==1) player.paus
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         com.iptvplayer.app.IdleExit.touch()
         if (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_ESCAPE) {
-            if (sg.shown) { if (event.action == KeyEvent.ACTION_UP) closeSuggestions(); return true }
+            // Geri her zaman çıkar (sahip 2026-12-19)
             if (event.action == KeyEvent.ACTION_UP) finish()
             return true
         }
