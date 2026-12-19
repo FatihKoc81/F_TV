@@ -922,15 +922,12 @@ private fun TopWideRow(list: List<Channel>, pad: Dp, rowHeight: Dp, firstFocus: 
     val pv = NoPoster.version
     val shown = remember(list, pv) { list.withPosters().filter { it.backdrop != null }.take(ROW_LIMIT) }
     val gap = 10.dp
-    val labelW = 96.dp
+    val labelW = 28.dp // sahip 2026-12-20: yazılar aşağı doğru, az yer kaplasın
     val cardW = (screenW - pad * 2 - labelW * 2 - gap * 7) / 6
     val shape = RoundedCornerShape(12.dp)
     Row(Modifier.fillMaxWidth().padding(horizontal = pad, vertical = 3.dp).height(rowHeight), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.width(labelW).fillMaxHeight().clip(shape).background(Accent1), contentAlignment = Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("TOP", color = Color.White, fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleMedium)
-                Text("1000", color = Color.White, fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleLarge)
-            }
+            VerticalLabel("TOP 1000")
         }
         Spacer(Modifier.width(gap))
         androidx.compose.foundation.lazy.LazyRow(Modifier.weight(1f).fillMaxHeight(), horizontalArrangement = Arrangement.spacedBy(gap),
@@ -957,12 +954,20 @@ private fun TopWideRow(list: List<Channel>, pad: Dp, rowHeight: Dp, firstFocus: 
         Box(Modifier.width(labelW).fillMaxHeight().tvCard(outline = false, shape = shape, onClick = onAll)
             .border(1.5.dp, Accent1, shape).background(Brush.verticalGradient(listOf(Color(0xFF2A0A0E), Color(0xFF111111)))),
             contentAlignment = Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(Icons.Rounded.GridView, null, tint = Color.White, modifier = Modifier.size(26.dp))
-                Text("TÜMÜ", color = Color.White, fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleMedium)
-            }
+            VerticalLabel("TÜMÜ")
         }
     }
+}
+
+/** Yukarıdan aşağı okunan (90° döndürülmüş) dar etiket. */
+@Composable
+private fun VerticalLabel(text: String) {
+    Text(text, color = Color.White, fontWeight = FontWeight.Black, maxLines = 1, softWrap = false,
+        style = MaterialTheme.typography.labelLarge.copy(letterSpacing = 1.sp),
+        modifier = Modifier.layout { m, c ->
+            val p = m.measure(androidx.compose.ui.unit.Constraints())
+            layout(p.height, p.width) { p.placeWithLayer(-(p.width - p.height) / 2, (p.width - p.height) / 2) { rotationZ = 90f } }
+        })
 }
 
 /** Kart sırası: TV'de odaklanan kart yataya genişler, altında bilgisi görünür. */
