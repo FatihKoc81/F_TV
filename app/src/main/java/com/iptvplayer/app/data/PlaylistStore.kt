@@ -192,21 +192,65 @@ class PlaylistStore(private val context: Context) {
                 referrer = o.optString("r").ifBlank { null }, language = o.optString("lang").ifBlank { null },
                 year = o.optInt("y", 0).takeIf { it > 0 },
                 alternatives = o.optJSONArray("alt")?.let { a -> List(a.length()) { a.getString(it) } } ?: emptyList(),
+                kind = o.optString("k").ifBlank { null },
             )
         }
     }.getOrDefault(emptyList()).filterNot { Adult.isAdult(it) }
 
-    fun addRecentChannel(c: Channel) {
+    /** Son izlenen bölümün dizisi (İzlemeye devam et'ten açınca bölüm listesi yeniden yüklenir). */
+    fun recentSeries(url: String): Channel? = runCatching {
+        val arr = JSONArray(prefs.getString("recent_ch", "[]"))
+        (0 until arr.length()).map { arr.getJSONObject(it) }.firstOrNull { it.optString("u") == url && it.optString("su").isNotBlank() }
+            ?.let { Channel(name = it.getString("sn"), url = it.getString("su"), logo = it.optString("sl").ifBlank { null }, kind = "series",
+                language = it.optString("lang").ifBlank { null }) }
+    }.getOrNull()
+
+    /** series: bölümse ait olduğu dizi; kartta "Dizi · 9. Bölüm" ve dizinin afişi görünür (sahip 2026-12-19). */
+    fun addRecentChannel(c: Channel, series: Channel? = null) {
         if (Adult.isAdult(c)) return // özel kanallar geçmişe yazılmaz
         addRecent(c.url)
-        val list = (listOf(c) + recentChannels().filter { it.url != c.url }).take(20)
-        val arr = JSONArray()
-        list.forEach {
-            arr.put(JSONObject().put("n", it.name).put("u", it.url).put("l", it.logo ?: "").put("g", it.group)
-                .put("ua", it.userAgent ?: "").put("r", it.referrer ?: "").put("lang", it.language ?: "")
-                .put("y", it.year ?: 0).put("alt", JSONArray(it.alternatives)))
-        }
+        val old = runCatching { JSONArray(prefs.getString("recent_ch", "[]")) }.getOrDefault(JSONArray())
+        val oldObjs = (0 until old.length()).map { old.getJSONObject(it) }
+        val prevSeries = oldObjs.firstOrNull { it.optString("u") == c.url && it.optString("su").isNotBlank() }
+        val shown = if (series != null && !c.name.startsWith(series.name)) c.copy(name = "${series.name} · ${c.name}", logo = c.logo ?: series.logo) else c
+        val head = JSONObject().put("n", shown.name).put("u", c.url).put("l", shown.logo ?: "").put("g", c.group)
+            .put("ua", c.userAgent ?: "").put("r", c.referrer ?: "").put("lang", c.language ?: "")
+            .put("y", c.year ?: 0).put("alt", JSONArray(c.alternatives)).put("k", c.kind ?: "")
+        if (series != null) head.put("su", series.url).put("sn", series.name).put("sl", series.logo ?: "")
+        else if (prevSeries != null) head.put("su", prevSeries.optString("su")).put("sn", prevSeries.optString("sn")).put("sl", prevSeries.optString("sl"))
+            .put("n", prevSeries.optString("n")).put("l", prevSeries.optString("l"))
+        val arr = JSONArray().put(head)
+        oldObjs.filter { it.optString("u") != c.url }.take(19).forEach { arr.put(it) }
         prefs.edit().putString("recent_ch", arr.toString()).apply()
+    }
+
+    // ---- İzleme konumu (sahip 2026-12-19: "İzlemeye devam et" baştan açıyordu): kaldığı saniyeden devam
+    private fun positions(): JSONObject = runCatching { JSONObject(prefs.getString("watch_pos", "{}")!!) }.getOrDefault(JSONObject())
+
+    fun savePosition(url: String, posMs: Long, durMs: Long) {
+        val all = positions()
+        all.put(url, JSONArray().put(posMs).put(durMs).put(System.currentTimeMillis()))
+        if (all.length() > 300) {
+            val keys = all.keys().asSequence().toList().sortedBy { all.optJSONArray(it)?.optLong(2) ?: 0L }
+            keys.take(all.length() - 300).forEach { all.remove(it) }
+        }
+        prefs.edit().putString("watch_pos", all.toString()).apply()
+    }
+
+    /** Film/bölüm bitti: bir dahakine baştan başlar. */
+    fun markFinished(url: String) {
+        val all = positions()
+        all.put(url, JSONArray().put(-1L).put(0L).put(System.currentTimeMillis()))
+        prefs.edit().putString("watch_pos", all.toString()).apply()
+    }
+
+    /** Kaldığı yer (ms); kayıt yoksa ya da bittiyse 0. */
+    fun resumePosition(url: String): Long = positions().optJSONArray(url)?.optLong(0)?.takeIf { it > 0 } ?: 0L
+
+    /** İzlenme oranı 0..1 (bitti 1, kayıt yok null). */
+    fun watchedFraction(url: String): Float? = positions().optJSONArray(url)?.let { a ->
+        val pos = a.optLong(0); val dur = a.optLong(1)
+        when { pos < 0 -> 1f; dur > 0 -> (pos.toFloat() / dur).coerceIn(0f, 1f); else -> null }
     }
 
     // ---- Listem (favori film/dizi/kanallar, tam bilgiyle)

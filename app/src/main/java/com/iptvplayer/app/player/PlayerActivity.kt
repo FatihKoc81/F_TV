@@ -162,6 +162,7 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        savePosition()
         player?.let { if (!it.isCurrentMediaItemLive) resumeMs = it.currentPosition }
         stopDub()
         handler.removeCallbacks(watchdog)
@@ -320,6 +321,8 @@ class PlayerActivity : ComponentActivity() {
                 cs.position = p.currentPosition
                 cs.duration = p.duration.coerceAtLeast(0)
                 checkStall(p)
+                if ((p.isPlaying && System.currentTimeMillis() - lastSave > 5_000) ||
+                    (p.playbackState == Player.STATE_ENDED && System.currentTimeMillis() - lastSave > 2_000)) savePosition()
             }
             handler.postDelayed(this, 400)
         }
@@ -431,7 +434,22 @@ class PlayerActivity : ComponentActivity() {
     private fun isEpisode(ch: Channel): Boolean = ch.kind != "live" && (ch.group == "Bölümler" || ch.group.endsWith(". Sezon") ||
         EPISODE_NAME.containsMatchIn(ch.name) || ch.url.contains("/series/"))
 
+    // İzlemeye devam et (sahip 2026-12-19): film/bölümün kaldığı yer kaydedilir, yeniden açınca oradan sürer
+    private var lastSave = 0L
+    private fun savePosition() {
+        val p = player ?: return
+        val ch = channels.getOrNull(index) ?: return
+        if (ch.kind == "live" || p.isCurrentMediaItemLive) return
+        val dur = p.duration
+        if (dur <= 0 || dur == androidx.media3.common.C.TIME_UNSET) return
+        val pos = p.currentPosition
+        lastSave = System.currentTimeMillis()
+        if (p.playbackState == Player.STATE_ENDED || pos >= dur - minOf(60_000L, dur / 20)) store.markFinished(ch.url)
+        else if (pos > 10_000) store.savePosition(ch.url, pos, dur)
+    }
+
     private fun play(i: Int) {
+        savePosition()
         val n = channels.size
         index = ((i % n) + n) % n
         updateTitle()
@@ -447,8 +465,14 @@ class PlayerActivity : ComponentActivity() {
         lastPos = -1L
         // Önceki filmin sunucu bağlantısı hemen kapansın (sağlayıcı açık bağlantıyı tutunca film bir daha açılmıyordu)
         player?.stop(); player?.clearMediaItems()
-        store.addRecentChannel(channels[index])
-        prepare(channels[index], forceHls = false)
+        val cur = channels[index]
+        store.addRecentChannel(cur, if (isEpisode(cur)) runCatching { seriesOf?.invoke(cur) }.getOrNull() ?: store.recentSeries(cur.url) else null)
+        prepare(cur, forceHls = false)
+        if (cur.kind != "live") store.resumePosition(cur.url).takeIf { it > 0 }?.let { at ->
+            if (ArchiveSource.isArchive(cur.url) && resolved[cur.url] == null) resumeAfterResolve = at else player?.seekTo(at)
+            val s = at / 1000
+            showInfo("Kaldığın yerden: " + (if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)))
+        }
         loadSuggestions()
     }
 
@@ -768,6 +792,8 @@ class PlayerActivity : ComponentActivity() {
         @Volatile var suggest: ((Channel) -> List<Pair<String, List<Channel>>>)? = null
         /** Bölümün ait olduğu dizinin bütün bölümleri, sırayla (MainViewModel kurar). */
         @Volatile var episodeList: ((Channel) -> List<Channel>?)? = null
+        /** Bölümün dizisi (MainViewModel kurar): İzlemeye devam et kartında dizi adı ve afişi. */
+        @Volatile var seriesOf: ((Channel) -> Channel?)? = null
         private const val MAX_RECONNECTS = 6
         private val EPISODE_NAME = Regex("(?i)^\\d+\\.\\s*Bölüm|\\bS\\d{1,2}\\s*E\\d{1,4}\\b")
 

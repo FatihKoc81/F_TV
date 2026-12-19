@@ -652,11 +652,13 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
         }
         // Güncelleme kartı ilk sıranın altında: büyük film ve ilk sıra ekrana sığsın
         vm.update?.let { u -> item { Box(Modifier.padding(horizontal = pad)) { UpdateCard(u.versionName, u.notes, vm.updateProgress) { vm.downloadAndInstall() } } } }
-        val recentFilms = vm.recentChannels.filter { it.isVod && !it.isSeries && !it.url.startsWith(ArchiveSource.SCHEME) }
+        // İzlemeye devam et (sahip 2026-12-19): dizi bölümleri de görünür; açınca kaldığı saniyeden sürer
+        val recentFilms = vm.continueWatching()
         if (kind == Tab.HOME && recentFilms.isNotEmpty()) item {
+            val rowScope = androidx.compose.runtime.rememberCoroutineScope()
             ExpandRow("İzlemeye devam et", recentFilms, wide, pad) { c ->
-                if (c.url.startsWith(ArchiveSource.SCHEME) || c.url.startsWith("https://archive.org")) open(c)
-                else PlayerActivity.start(context, listOf(c), 0)
+                if (c.url.startsWith(ArchiveSource.SCHEME)) open(c)
+                else rowScope.launch { val (q, qi) = vm.continueQueue(c); PlayerActivity.start(context, q, qi) }
             }
         }
         if (kind != Tab.SERIES) {
