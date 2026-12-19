@@ -32,6 +32,8 @@ import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.Replay10
 import androidx.compose.material.icons.outlined.SkipNext
+import androidx.compose.material.icons.outlined.SkipPrevious
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.ThumbDown
 import androidx.compose.material.icons.outlined.ThumbUp
@@ -115,6 +117,10 @@ class ControlsState {
     val suggest = SuggestState()
     /** Dizi bölümü oynuyor: sağ altta her zaman "Sonraki bölüm" (sahip 2026-12-18) */
     var isEpisode by mutableStateOf(false)
+    /** "Sonraki bölüm" basılı tutulunca yukarı açılan bölüm listesi (sahip 2026-12-20): (ad, sezon) */
+    var epOpen by mutableStateOf(false)
+    var epItems by mutableStateOf<List<Pair<String, String>>>(emptyList())
+    var epCurrent by mutableStateOf(0)
     /** Kumanda seçicisinin gideceği bölge; her istekte sayaç artar */
     var focusZone by mutableStateOf(Zone.MID)
     var focusTick by mutableStateOf(0)
@@ -138,6 +144,8 @@ interface ControlsActions {
     fun tracks()
     fun setBrightness(f: Float)
     fun playSuggestion(c: com.iptvplayer.app.data.Channel) {}
+    fun episodes() {}
+    fun playEpisode(i: Int) {}
 }
 
 private fun fmt(ms: Long): String {
@@ -169,6 +177,8 @@ fun PlayerControls(st: ControlsState, act: ControlsActions) {
     // Film izlerken aşağı → Hız seçili, 3 kez sağ → Sonraki, bir daha aşağı → önerilen filmler.
     var zone by remember { mutableStateOf(Zone.MID) }
     var bottomIdx by remember { mutableStateOf(0) }
+    // Aşağı tuşu (sahip 2026-12-20): film de dizi de olsa tek basışta Hız seçili gelir, öneriler altta görünür ama seçilmez
+    val speedIdx = if (!st.live && st.isEpisode) 1 else 0
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     fun go(z: Zone, i: Int = bottomIdx) {
         val req = when (z) { Zone.TOP -> topFocus; Zone.MID -> playFocus; Zone.SEEK -> seekFocus; Zone.BOTTOM -> bottomReqs[i.coerceIn(0, 3)] }
@@ -176,8 +186,8 @@ fun PlayerControls(st: ControlsState, act: ControlsActions) {
     }
 
     // Oynarken 4 sn dokunulmazsa gizle
-    LaunchedEffect(st.visible, st.lastInteraction, st.playing, st.suggest.focused) {
-        if (st.visible && st.playing && !st.suggest.focused) {
+    LaunchedEffect(st.visible, st.lastInteraction, st.playing, st.suggest.focused, st.epOpen) {
+        if (st.visible && st.playing && !st.suggest.focused && !st.epOpen) {
             delay(4000)
             if (System.currentTimeMillis() - st.lastInteraction >= 3900) st.visible = false
         }
@@ -185,7 +195,7 @@ fun PlayerControls(st: ControlsState, act: ControlsActions) {
     LaunchedEffect(st.seekTick) { if (st.seekSide != 0) { delay(700); st.seekSide = 0 } }
     LaunchedEffect(st.visible, st.focusTick) {
         if (st.visible) {
-            if (st.focusZone == Zone.BOTTOM) bottomIdx = 0
+            if (st.focusZone == Zone.BOTTOM) bottomIdx = speedIdx
             go(st.focusZone, bottomIdx)
         } else st.suggest.hide()
     }
@@ -233,13 +243,17 @@ fun PlayerControls(st: ControlsState, act: ControlsActions) {
             // Sahibin örneği (2026-12-15, Netflix oynatıcısı birebir): yerleşim ekran yüksekliğine oranlı (örnek 2000×900 px);
             // üstte geri + ad, ortada üç puan düğmesi, sağda kilit; solda parlaklık simgesi %30, çubuk %38-66;
             // ortada 10 sn geri (%28) / duraklat / 10 sn ileri (%72); ilerleme çubuğu %85, en altta seçenekler %93,5 (sahip 2026-12-15: "biraz aşağı")
-            val bottomCount = if (st.live) (if (st.hasNext) 3 else 2) else (if (st.hasNext) 4 else 3)
+            val bottomCount = when {
+                st.live -> if (st.hasNext) 3 else 2
+                st.isEpisode -> 4
+                else -> if (st.hasNext) 4 else 3
+            }
             BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer {
                     // Öneriler açıkken kontroller yalnız şeridin yüksekliği kadar yukarı kayar (sahip 2026-12-18: "çok boşluk var")
                     translationY = -suggestShift * (suggestPanelHeight(maxWidth, maxHeight).toPx() - size.height * 0.02f).coerceAtLeast(0f)
                 }.background(Color.Black.copy(alpha = 0.55f))
                 .onPreviewKeyEvent { e ->
-                    if (e.type != KeyEventType.KeyDown || st.suggest.focused) return@onPreviewKeyEvent false
+                    if (e.type != KeyEventType.KeyDown || st.suggest.focused || st.epOpen) return@onPreviewKeyEvent false
                     st.touch()
                     when (e.key) {
                         Key.DirectionUp -> {
@@ -253,9 +267,9 @@ fun PlayerControls(st: ControlsState, act: ControlsActions) {
                         Key.DirectionDown -> {
                             when (zone) {
                                 Zone.TOP -> go(Zone.MID)
-                                Zone.MID -> { bottomIdx = 0; go(Zone.BOTTOM, 0) }
-                                Zone.SEEK -> go(Zone.BOTTOM)
-                                Zone.BOTTOM -> if (!st.live && st.suggest.items.isNotEmpty()) st.suggest.enter()
+                                Zone.MID, Zone.SEEK -> { bottomIdx = speedIdx; go(Zone.BOTTOM, speedIdx) }
+                                // Basılı tutunca (tekrarlanan tuş) önerilere kendiliğinden geçmesin
+                                Zone.BOTTOM -> if (e.nativeKeyEvent.repeatCount == 0 && !st.live && st.suggest.items.isNotEmpty()) st.suggest.enter()
                             }; true
                         }
                         Key.DirectionLeft, Key.DirectionRight -> if (zone == Zone.BOTTOM) {
@@ -363,15 +377,28 @@ fun PlayerControls(st: ControlsState, act: ControlsActions) {
                 Row(Modifier.fillMaxWidth().offset(y = H * 0.935f - px(40f)).height(px(80f)).padding(horizontal = w * 0.1f)
                     .onFocusChanged { if (it.hasFocus) zone = Zone.BOTTOM },
                     horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    // Sıra: Hız (filmde), Seslendirme ve Alt Yazı, Sığdır, Sonraki — kumandada soldan sağa 0, 1, 2, 3
-                    val o = if (st.live) 0 else 1
-                    if (!st.live) BottomOption(Icons.Outlined.Speed, "Hız (${if (st.speed % 1f == 0f) st.speed.toInt().toString() else st.speed.toString()}x)", u,
-                        bottomReqs[0], { bottomIdx = 0 }) { act.cycleSpeed(); st.touch() }
-                    BottomOption(Icons.AutoMirrored.Outlined.Chat, "Seslendirme ve Alt Yazı", u, bottomReqs[o], { bottomIdx = o }) { act.tracks(); st.touch() }
-                    BottomOption(Icons.Outlined.AspectRatio, if (st.zoom) "Doldur" else "Sığdır", u, bottomReqs[o + 1], { bottomIdx = o + 1 }) { act.toggleZoom(); st.touch() }
-                    if (st.hasNext) BottomOption(Icons.Outlined.SkipNext, when { st.live -> "Sonraki kanal"; st.isEpisode -> "Sonraki bölüm"; else -> "Sonraki" }, u,
-                        bottomReqs[o + 2], { bottomIdx = o + 2 }) { act.next(); st.touch() }
+                    // Film: Hız, Seslendirme ve Alt Yazı, Sığdır, Sonraki — Dizi (sahip 2026-12-20): Önceki bölüm, Hız, Sığdır, Sonraki bölüm
+                    // (dizide seslendirme ve alt yazı detay sayfasında) — kumandada soldan sağa 0, 1, 2, 3
+                    val speedLabel = "Hız (${if (st.speed % 1f == 0f) st.speed.toInt().toString() else st.speed.toString()}x)"
+                    if (!st.live && st.isEpisode) {
+                        BottomOption(Icons.Outlined.SkipPrevious, "Önceki bölüm", u, bottomReqs[0], { bottomIdx = 0 }) { act.prev(); st.touch() }
+                        BottomOption(Icons.Outlined.Speed, speedLabel, u, bottomReqs[1], { bottomIdx = 1 }) { act.cycleSpeed(); st.touch() }
+                        BottomOption(Icons.Outlined.AspectRatio, if (st.zoom) "Doldur" else "Sığdır", u, bottomReqs[2], { bottomIdx = 2 }) { act.toggleZoom(); st.touch() }
+                        // Basılı tutunca yukarı doğru bölüm listesi açılır
+                        BottomOption(Icons.Outlined.SkipNext, "Sonraki bölüm", u, bottomReqs[3], { bottomIdx = 3 },
+                            onLongClick = { act.episodes(); st.touch() }) { act.next(); st.touch() }
+                    } else {
+                        val o = if (st.live) 0 else 1
+                        if (!st.live) BottomOption(Icons.Outlined.Speed, speedLabel, u, bottomReqs[0], { bottomIdx = 0 }) { act.cycleSpeed(); st.touch() }
+                        BottomOption(Icons.AutoMirrored.Outlined.Chat, "Seslendirme ve Alt Yazı", u, bottomReqs[o], { bottomIdx = o }) { act.tracks(); st.touch() }
+                        BottomOption(Icons.Outlined.AspectRatio, if (st.zoom) "Doldur" else "Sığdır", u, bottomReqs[o + 1], { bottomIdx = o + 1 }) { act.toggleZoom(); st.touch() }
+                        if (st.hasNext) BottomOption(Icons.Outlined.SkipNext, if (st.live) "Sonraki kanal" else "Sonraki", u,
+                            bottomReqs[o + 2], { bottomIdx = o + 2 }) { act.next(); st.touch() }
+                    }
                 }
+                // Bölüm listesi: Sonraki bölüm düğmesinin üstünde, yukarı doğru açılır
+                if (st.epOpen && st.epItems.isNotEmpty()) EpisodePopup(st, act, u,
+                    Modifier.align(Alignment.BottomEnd).padding(end = w * 0.06f, bottom = H - (H * 0.935f - px(50f))))
             }
         }
         if (!st.locked) SuggestionPanel(st.suggest, onPlay = { act.playSuggestion(it) },
@@ -395,9 +422,9 @@ private fun Remaining(st: ControlsState, size: androidx.compose.ui.unit.TextUnit
 
 @Composable
 private fun BottomOption(icon: ImageVector, label: String, u: androidx.compose.ui.unit.Dp, req: FocusRequester,
-                         onFocus: () -> Unit, onClick: () -> Unit) {
+                         onFocus: () -> Unit, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
     val density = androidx.compose.ui.platform.LocalDensity.current
-    Row(Modifier.focusRequester(req).onFocusChanged { if (it.isFocused) onFocus() }.tvCard(outline = false, shape = RoundedCornerShape(u * 16f), onClick = onClick).padding(horizontal = u * 16f, vertical = u * 10f),
+    Row(Modifier.focusRequester(req).onFocusChanged { if (it.isFocused) onFocus() }.tvCard(outline = false, shape = RoundedCornerShape(u * 16f), onLongClick = onLongClick, onClick = onClick).padding(horizontal = u * 16f, vertical = u * 10f),
         verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, label, tint = Color.White, modifier = Modifier.size(u * 44f))
         Spacer(Modifier.width(u * 16f))
@@ -464,5 +491,45 @@ private fun SeekBar(st: ControlsState, act: ControlsActions, u: androidx.compose
         Box(Modifier.offset(x = thumb / 2).width(track).height(h).background(Color(0xFF6E6E6E)))
         Box(Modifier.offset(x = thumb / 2).width(track * frac).height(h).background(Color(0xFFE50914)))
         Box(Modifier.offset(x = track * frac).size(thumb).clip(CircleShape).background(Color(0xFFE50914)))
+    }
+}
+
+/** "Sonraki bölüm" basılı tutulunca açılan bölüm listesi (sahip 2026-12-20); oynayan bölüm seçili gelir. */
+@Composable
+private fun EpisodePopup(st: ControlsState, act: ControlsActions, u: androidx.compose.ui.unit.Dp, modifier: Modifier) {
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val list = st.epItems
+    val reqs = remember(list) { List(list.size) { FocusRequester() } }
+    val state = androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(list, st.epCurrent) {
+        val k = st.epCurrent.coerceIn(0, list.size - 1)
+        runCatching { state.scrollToItem((k - 2).coerceAtLeast(0)) }
+        repeat(10) { runCatching { reqs[k].requestFocus() }; androidx.compose.runtime.withFrameNanos { } }
+    }
+    Column(modifier.width(u * 620f).heightIn(max = u * 560f).clip(RoundedCornerShape(u * 20f))
+        .background(Color(0xF0141414)).padding(vertical = u * 12f)
+        .onPreviewKeyEvent { e -> st.touch(); if (e.type == KeyEventType.KeyDown && (e.key == Key.DirectionLeft || e.key == Key.DirectionRight)) true else false }) {
+        Text("Bölümler", color = Color.White, fontWeight = FontWeight.Bold, fontSize = with(density) { (u * 34f).toSp() },
+            modifier = Modifier.padding(horizontal = u * 24f, vertical = u * 8f))
+        androidx.compose.foundation.lazy.LazyColumn(state = state) {
+            items(list.size) { i ->
+                val (name, season) = list[i]
+                val cur = i == st.epCurrent
+                Row(Modifier.fillMaxWidth().padding(horizontal = u * 10f, vertical = u * 3f).focusRequester(reqs[i])
+                    .tvCard(outline = false, shape = RoundedCornerShape(u * 12f)) { act.playEpisode(i) }
+                    .background(if (cur) Color.White.copy(alpha = 0.14f) else Color.Transparent).padding(horizontal = u * 14f, vertical = u * 10f),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    if (cur) Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(u * 34f))
+                    else Spacer(Modifier.width(u * 34f))
+                    Spacer(Modifier.width(u * 12f))
+                    Column {
+                        Text(name, color = Color.White, fontWeight = if (cur) FontWeight.Bold else FontWeight.Medium, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis, fontSize = with(density) { (u * 30f).toSp() })
+                        if (season.isNotBlank() && season != "Bölümler") Text(season, color = Color.White.copy(alpha = 0.6f), maxLines = 1,
+                            fontSize = with(density) { (u * 24f).toSp() })
+                    }
+                }
+            }
+        }
     }
 }

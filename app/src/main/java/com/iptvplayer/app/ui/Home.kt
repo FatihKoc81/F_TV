@@ -106,6 +106,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -1219,6 +1220,21 @@ private fun DetailsOverlay(vm: MainViewModel, c: Channel, wide: Boolean) {
                 }
                 Spacer(Modifier.width(8.dp))
                 action(Icons.Rounded.Close, "Kapat") { vm.details = null }
+            }
+            // Dizide seslendirme ve alt yazı burada, oynatıcının altında değil (sahip 2026-12-20)
+            if (c.isSeries) {
+                var trackLabel by remember { mutableStateOf(com.iptvplayer.app.player.TrackPrefs.label(context)) }
+                Spacer(Modifier.height(6.dp))
+                Row(Modifier.padding(vertical = 2.dp).tvCard(outline = false, shape = RoundedCornerShape(10.dp)) {
+                        touched = true
+                        com.iptvplayer.app.player.TrackPrefs.showDialog(context) { trackLabel = com.iptvplayer.app.player.TrackPrefs.label(context) }
+                    }.padding(horizontal = 14.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.AutoMirrored.Outlined.Chat, null, tint = Color.White, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(12.dp))
+                    Column {
+                        Text("Seslendirme ve Alt Yazı", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Text(trackLabel, color = Muted, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
             }
         }
     }

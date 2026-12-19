@@ -33,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
@@ -68,8 +69,10 @@ class SuggestState {
     var row by mutableStateOf(0)
     /** Şeride girmek için istek sayacı (her artışta ilk sıraya odak). */
     var enterTick by mutableStateOf(0)
-    fun enter() { shown = true; row = 0; enterTick++ }
-    fun hide() { shown = false; focused = false; row = 0 }
+    /** Kartlar yalnız kumandayla bilerek inilince seçilebilir (sahip 2026-12-20: aşağıya basınca bazen doğrudan film seçiliyordu) */
+    var active by mutableStateOf(false)
+    fun enter() { shown = true; active = true; row = 0; enterTick++ }
+    fun hide() { shown = false; focused = false; active = false; row = 0 }
 }
 
 // Ölçüler (sahip 2026-12-18): sıralar arası boşluk az, aşağı inince ekrana tam 3 sıra sığar; ilk sıra alt şeritte ince durur
@@ -138,7 +141,7 @@ fun SuggestionPanel(s: SuggestState, onPlay: (Channel) -> Unit, onExit: () -> Un
                 .onPreviewKeyEvent {
                     if (it.type != KeyEventType.KeyDown || !s.focused) return@onPreviewKeyEvent false
                     when (it.key) {
-                        Key.DirectionUp -> { if (s.row == 0) onExit() else focusRow(s.row - 1); true }
+                        Key.DirectionUp -> { if (s.row == 0) { s.active = false; onExit() } else focusRow(s.row - 1); true }
                         Key.DirectionDown -> { if (s.row < rows.size - 1) focusRow(s.row + 1); true }
                         else -> false
                     }
@@ -157,7 +160,7 @@ fun SuggestionPanel(s: SuggestState, onPlay: (Channel) -> Unit, onExit: () -> Un
                             LazyRow(state = rowState, contentPadding = PaddingValues(horizontal = 48.dp, vertical = CARD_PAD_V),
                                 horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                                 itemsIndexed(list, key = { _, c -> c.url }) { i, c ->
-                                    SuggestCard(c, cardW, reqs[r][i],
+                                    SuggestCard(c, cardW, s.active, reqs[r][i],
                                         onFocused = { s.row = r; if (r < lastIn.size) lastIn[r] = i }) { onPlay(c) }
                                 }
                             }
@@ -172,10 +175,11 @@ fun SuggestionPanel(s: SuggestState, onPlay: (Channel) -> Unit, onExit: () -> Un
 }
 
 @Composable
-private fun SuggestCard(c: Channel, cardW: Dp, req: FocusRequester, onFocused: () -> Unit, onClick: () -> Unit) {
+private fun SuggestCard(c: Channel, cardW: Dp, active: Boolean, req: FocusRequester, onFocused: () -> Unit, onClick: () -> Unit) {
     Column(Modifier.width(cardW)) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)
             .focusRequester(req)
+            .focusProperties { canFocus = active }
             .onFocusChanged { f -> if (f.isFocused) onFocused() }
             .tvCard(outline = true, shape = RoundedCornerShape(10.dp), onClick = onClick)
             .background(Color(0xFF202024))) {
