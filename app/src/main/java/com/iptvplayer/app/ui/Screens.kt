@@ -538,6 +538,10 @@ private fun ChannelGrid(list: List<Channel>, vm: MainViewModel, play: (Int) -> U
         return
     }
     BoxWithConstraints(modifier.fillMaxSize()) {
+    // Afişsiz film/dizi kartı yok (sahip 2026-12-19, kalıcı kural; NoPoster)
+    // Oynatma sırası değişmesin diye asıl sıra numaraları korunur
+    val pv = NoPoster.version
+    val keep = remember(list, pv) { if (list.all(NoPoster::ok)) null else list.indices.filter { NoPoster.ok(list[it]) } }
     val vod = list.firstOrNull()?.isVod == true
     // TV (sahip 2026-12-14): ekrana 3 sıra film sığar; sütun sayısı kart yüksekliğinden
     val cols = if (vod && maxWidth >= 720.dp) {
@@ -552,8 +556,10 @@ private fun ChannelGrid(list: List<Channel>, vm: MainViewModel, play: (Int) -> U
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        itemsIndexed(list, key = { i, c -> "$i|${c.url}" }) { i, c ->
-            if (i == 0) {
+        items(keep?.size ?: list.size, key = { k -> (keep?.get(k) ?: k).let { i -> "$i|${list[i].url}" } }) { k ->
+            val i = keep?.get(k) ?: k
+            val c = list[i]
+            if (k == 0) {
                 // Üst bardan aşağı basınca seçici ilk kanala gelir (sahip isteği 2026-11-30)
                 val first = LocalFirstItemFocus.current
                 androidx.compose.runtime.DisposableEffect(Unit) { first.second.value = true; onDispose { first.second.value = false } }
@@ -800,6 +806,7 @@ internal fun PosterCard(c: Channel, favorite: Boolean, onClick: () -> Unit, onLo
         val title = M3uParser.cleanName(c.name).replace(Regex("\\s*\\(\\d{4}\\)$"), "")
         SubcomposeAsyncImage(
             model = c.logo, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
+            onError = { NoPoster.mark(c) },
             error = { Box(Modifier.fillMaxSize().padding(10.dp), contentAlignment = Alignment.Center) {
                 Text(title, fontWeight = FontWeight.Black, color = Color.White, textAlign = TextAlign.Center, maxLines = 4) } },
         )
