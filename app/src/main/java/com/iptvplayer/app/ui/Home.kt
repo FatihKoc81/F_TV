@@ -641,7 +641,12 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
             }) {
             // TV (sahibin tasarımı 2026-12-12): başlıksız, kartlar doğrudan tanıtım kartının altında; 2026-12-14: sıra 2dp yukarı, büyük film üste ve alta 5dp eşit
             androidx.compose.runtime.CompositionLocalProvider(LocalRowSnap provides snapTop) {
-            ExpandRow("En yüksek puanlı 1000 film", vm.topFilms, wide, pad, numbered = !(wide && kind == Tab.HOME), firstFocus = rowFocus, firstReady = rowReady,
+            // Sahip 2026-12-20: TV ana sayfada büyük filmin altında 6 geniş kart; başında "TOP 1000", sonunda "TÜMÜ"
+            if (wide && kind == Tab.HOME) TopWideRow(vm.topFilms, pad,
+                rowHeight = (screenH - 4.dp - (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp - 24.dp) / HERO_RATIO_TV - 2.dp - 4.dp).coerceAtLeast(48.dp),
+                firstFocus = rowFocus, firstReady = rowReady, onFocus = { snapTop(null) },
+                onAll = { vm.openAll("En yüksek puanlı filmler", vm.topFilms) }, onOpen = open)
+            else ExpandRow("En yüksek puanlı 1000 film", vm.topFilms, wide, pad, numbered = !(wide && kind == Tab.HOME), firstFocus = rowFocus, firstReady = rowReady,
                 // Sahip 2026-12-15: üstte 1.5 cm, altta yarım cm boşluk vardı; afişler büyür, ekranda en çok 13 film.
                 // Büyük karta dokunulmaz: sıra-kart arası 2dp (8dp aralık - 6dp), sıranın dikey payı 3+3dp, altta 2dp
                 // Sahip 2026-12-15 (2): büyük kart yarım cm yukarı (üst pay 8→4dp), afişler ekranın altına kadar iner ve büyür
@@ -907,6 +912,57 @@ private const val STEAMY_TITLE = "Tutkulu filmler"
 @Composable
 private fun SteamyRow(vm: MainViewModel, wide: Boolean, pad: Dp, open: (Channel) -> Unit) =
     ExpandRow(STEAMY_TITLE, vm.steamyFilms, wide, pad, onAll = { vm.openAll(STEAMY_TITLE, vm.steamyFilms) }, onOpen = open)
+
+/** TV ana sayfa TOP 1000 sırası (sahip 2026-12-20): ekranda 6 geniş (yatay resimli) kart, solda "TOP 1000", sağda "TÜMÜ". */
+@Composable
+private fun TopWideRow(list: List<Channel>, pad: Dp, rowHeight: Dp, firstFocus: FocusRequester, firstReady: androidx.compose.runtime.MutableState<Boolean>,
+                       onFocus: () -> Unit, onAll: () -> Unit, onOpen: (Channel) -> Unit) {
+    val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
+    val pv = NoPoster.version
+    val shown = remember(list, pv) { list.withPosters().filter { it.backdrop != null }.take(ROW_LIMIT) }
+    val gap = 10.dp
+    val labelW = 96.dp
+    val cardW = (screenW - pad * 2 - labelW * 2 - gap * 7) / 6
+    val shape = RoundedCornerShape(12.dp)
+    Row(Modifier.fillMaxWidth().padding(horizontal = pad, vertical = 3.dp).height(rowHeight), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.width(labelW).fillMaxHeight().clip(shape).background(Accent1), contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("TOP", color = Color.White, fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleMedium)
+                Text("1000", color = Color.White, fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleLarge)
+            }
+        }
+        Spacer(Modifier.width(gap))
+        androidx.compose.foundation.lazy.LazyRow(Modifier.weight(1f).fillMaxHeight(), horizontalArrangement = Arrangement.spacedBy(gap),
+            verticalAlignment = Alignment.CenterVertically) {
+            itemsIndexed(shown, key = { _, c -> c.url }) { i, c ->
+                if (i == 0) androidx.compose.runtime.DisposableEffect(Unit) { firstReady.value = true; onDispose { firstReady.value = false } }
+                Box(Modifier.width(cardW).fillMaxHeight()
+                    .then(if (i == 0) Modifier.focusRequester(firstFocus).focusProperties { left = FocusRequester.Cancel } else Modifier)
+                    .onFocusChanged { if (it.isFocused) onFocus() }
+                    .tvCard(outline = false, shape = shape) { onOpen(c) }
+                    .border(1.dp, Color.White.copy(alpha = 0.3f), shape)
+                    .background(SurfaceColor)) {
+                    coil.compose.AsyncImage(model = c.backdrop, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.45f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.9f))))
+                    Text(displayTitle(c), color = Color.White, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.labelLarge, modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = 8.dp, vertical = 5.dp))
+                    Text("${i + 1}", color = Color.White, fontWeight = FontWeight.Black, style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.align(Alignment.TopStart).clip(RoundedCornerShape(topStart = 12.dp, bottomEnd = 10.dp))
+                            .background(Accent1).padding(horizontal = 8.dp, vertical = 1.dp))
+                }
+            }
+        }
+        Spacer(Modifier.width(gap))
+        Box(Modifier.width(labelW).fillMaxHeight().tvCard(outline = false, shape = shape, onClick = onAll)
+            .border(1.5.dp, Accent1, shape).background(Brush.verticalGradient(listOf(Color(0xFF2A0A0E), Color(0xFF111111)))),
+            contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(Icons.Rounded.GridView, null, tint = Color.White, modifier = Modifier.size(26.dp))
+                Text("TÜMÜ", color = Color.White, fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleMedium)
+            }
+        }
+    }
+}
 
 /** Kart sırası: TV'de odaklanan kart yataya genişler, altında bilgisi görünür. */
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
