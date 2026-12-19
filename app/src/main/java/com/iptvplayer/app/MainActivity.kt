@@ -177,6 +177,7 @@ class MainActivity : ComponentActivity() {
     private fun startApp() {
         appStarted = true
         FreezeWatch.start(this)
+        com.iptvplayer.app.ui.NoPoster.init(this)
         FreezeWatch.takeLast(this)?.let { text ->
             window.decorView.postDelayed({
                 if (isFinishing) return@postDelayed

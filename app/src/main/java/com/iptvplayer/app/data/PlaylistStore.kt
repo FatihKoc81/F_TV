@@ -224,6 +224,11 @@ class PlaylistStore(private val context: Context) {
         prefs.edit().putString("recent_ch", arr.toString()).apply()
     }
 
+    // ---- Boş filmler (sahip 2026-12-19: film birkaç saniyede bitiyor, sağlayıcıda dosya boş): kalıcı olarak gizlenir
+    private val emptyPrefs = context.getSharedPreferences("empty_vod", Context.MODE_PRIVATE)
+    fun emptyVod(): Set<String> = emptyPrefs.getStringSet("u", emptySet())!!.toSet()
+    fun markEmptyVod(urls: Collection<String>) { emptyPrefs.edit().putStringSet("u", emptyVod() + urls).apply() }
+
     // ---- İzleme konumu (sahip 2026-12-19: "İzlemeye devam et" baştan açıyordu): kaldığı saniyeden devam
     // Ayrı küçük dosya (2026-12-19): sık yazılan konum büyük ayar dosyasını her seferinde yeniden yazdırmasın
     private val posPrefs = context.getSharedPreferences("watch_pos", Context.MODE_PRIVATE)
