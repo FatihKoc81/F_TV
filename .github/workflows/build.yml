@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   # Açılış testi (sahip 2026-12-20: "güncelledim açılmıyor, bir daha asla olmasın"): yayından önce aşağıdaki
-  # "acilis-testi" işi çalışır; geçmezse sürüm yayınlanmaz. (Elle deneme için ayrıca acilis.yml var.)
+  # "acilis-testi" işi çalışır; geçmezse sürüm yayınlanmaz.
   build:
     runs-on: ubuntu-latest
     steps:
