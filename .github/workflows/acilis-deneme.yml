@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ref: ["8fcbdfb", "23481e2"]
+        ref: ["8fcbdfbefeeb8f9146f55f2fc995ae111ea7ae01", "23481e299bd676af920bdac99f33977a2c70c596"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
