@@ -1,0 +1,48 @@
+name: Açılış denemesi (geçici)
+on:
+  push:
+    branches: [claude/acilis-testi]
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        case: ["330>337", "337", "330"]
+    steps:
+      - uses: actions/checkout@v4
+      - name: APK'ları indir
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          mkdir -p apk
+          gh release download v1.0.337 -p F-TV.apk -O apk/new337.apk -R ${{ github.repository }}
+          gh release download v1.0.330 -p F-TV.apk -O apk/old330.apk -R ${{ github.repository }}
+          case "${{ matrix.case }}" in
+            "330>337") echo "NEW=apk/new337.apk" >> $GITHUB_ENV; echo "OLD=apk/old330.apk" >> $GITHUB_ENV;;
+            "337") echo "NEW=apk/new337.apk" >> $GITHUB_ENV; echo "OLD=" >> $GITHUB_ENV;;
+            "330") echo "NEW=apk/old330.apk" >> $GITHUB_ENV; echo "OLD=" >> $GITHUB_ENV;;
+          esac
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Android TV öykünücüsünde aç
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          target: android-tv
+          arch: x86
+          profile: tv_1080p
+          ram-size: 2048M
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash tools/launch-smoke.sh "$NEW" com.iptvplayer.app "$OLD" smoke-out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: acilis-${{ strategy.job-index }}
+          path: smoke-out
