@@ -1,8 +1,12 @@
 name: APK Derle
 
+# TEK KAYNAK (sahip 2026-12-21: "İki uygulamaya da hep aynı güncellemeleri yap. Tek fark Eşref."):
+# main'e her gönderimde F TV ve İBRAHİM aynı koddan birlikte derlenir, ikisi de açılış testinden geçer ve yayınlanır.
+# İBRAHİM'in tek farkı app/src/ibrahim/.../Brand.kt (Aksiyon sırasının ilk içeriği Eşref). "ibrahim" dalı yalnız
+# main'in aynasıdır, her gönderimde main'e eşitlenir; ona ayrıca değişiklik yapılmaz.
 on:
   push:
-    branches: [main, ibrahim]
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -15,10 +19,21 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Açılış testi (sahip 2026-12-20: "güncelledim açılmıyor, bir daha asla olmasın"): yayından önce aşağıdaki
-  # "acilis-testi" işi çalışır; geçmezse sürüm yayınlanmaz.
-  build:
+  apk:
+    name: ${{ matrix.title }}
     runs-on: ubuntu-latest
+    timeout-minutes: 80
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { flavor: ftv, Flavor: Ftv, apk: F-TV.apk, prefix: "", title: "F TV", latest: true }
+          - { flavor: ibrahim, Flavor: Ibrahim, apk: IBRAHIM.apk, prefix: "ibrahim-", title: "İBRAHİM", latest: false }
+    env:
+      FLAVOR: ${{ matrix.flavor }}
+      Flavor: ${{ matrix.Flavor }}
+      APK: ${{ matrix.apk }}
+      TAG_PREFIX: ${{ matrix.prefix }}
     steps:
       - uses: actions/checkout@v4
 
@@ -32,15 +47,7 @@ jobs:
       - name: Sürüm numarası (GitLab'daki 1.0.30'un üstünden devam)
         run: |
           echo "N=$(( ${{ github.run_number }} + 30 ))" >> "$GITHUB_ENV"
-          # main → F TV; ibrahim dalı → İBRAHİM (sahip 2026-12-14: F TV değişiklikleri İBRAHİM'e kendiliğinden gitmez)
-          # claude/ibrahim-* deneme dalları da İBRAHİM olarak derlenip test edilir (yayınlanmaz)
-          if [ "${{ github.ref }}" = "refs/heads/ibrahim" ] || [[ "${{ github.ref }}" == refs/heads/claude/ibrahim-* ]]; then
-            echo "FLAVOR=ibrahim" >> "$GITHUB_ENV"; echo "Flavor=Ibrahim" >> "$GITHUB_ENV"; echo "APK=IBRAHIM.apk" >> "$GITHUB_ENV"
-            echo "TAG_PREFIX=ibrahim-" >> "$GITHUB_ENV"; echo "TITLE=İBRAHİM" >> "$GITHUB_ENV"; echo "LATEST=false" >> "$GITHUB_ENV"
-          else
-            echo "FLAVOR=ftv" >> "$GITHUB_ENV"; echo "Flavor=Ftv" >> "$GITHUB_ENV"; echo "APK=F-TV.apk" >> "$GITHUB_ENV"
-            echo "TAG_PREFIX=" >> "$GITHUB_ENV"; echo "TITLE=F TV" >> "$GITHUB_ENV"; echo "LATEST=true" >> "$GITHUB_ENV"
-          fi
+          [ "$FLAVOR" = ibrahim ] && echo "PKG=com.iptvplayer.ibrahim" >> "$GITHUB_ENV" || echo "PKG=com.iptvplayer.app" >> "$GITHUB_ENV"
 
       - name: Gizli imzalama anahtarını hazırla
         env:
@@ -62,66 +69,30 @@ jobs:
           ./gradlew --no-daemon test${Flavor}DebugUnitTest assemble${Flavor}Release assemble${Flavor}Debug -PversionCode=$N -PupdateRepo=${{ github.repository }}
           APK_PATH=$(find app/build/outputs/apk/$FLAVOR/release -maxdepth 1 -type f -name '*.apk' -print -quit)
           if [ -z "$APK_PATH" ]; then echo "Release APK bulunamadı: $FLAVOR"; find app/build/outputs/apk -type f -print; exit 1; fi
-          cp "$APK_PATH" "$APK"
+          mkdir -p apk && cp "$APK_PATH" "apk/$APK"
           DBG_PATH=$(find app/build/outputs/apk/$FLAVOR/debug -maxdepth 1 -type f -name '*.apk' -print -quit)
-          mkdir -p smoke-apk && cp "$DBG_PATH" smoke-apk/debug.apk
+          cp "$DBG_PATH" apk/debug.apk
           rm -rf app/keystore
 
       - name: APK'yı Actions çıktısı olarak yükle
         uses: actions/upload-artifact@v4
         with:
-          name: IPTV-Player
-          path: ${{ env.APK }}
+          name: ${{ matrix.flavor }}-apk
+          path: apk/${{ matrix.apk }}
 
-      - name: Açılış testi için hata ayıklanabilir APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: acilis-debug
-          path: smoke-apk/debug.apk
-          retention-days: 3
-
-      - name: Ortam değerlerini sonraki işlere aktar
-        id: env
-        run: |
-          for k in N FLAVOR APK TAG_PREFIX TITLE LATEST; do echo "$k=${!k}" >> "$GITHUB_OUTPUT"; done
-    outputs:
-      N: ${{ steps.env.outputs.N }}
-      FLAVOR: ${{ steps.env.outputs.FLAVOR }}
-      APK: ${{ steps.env.outputs.APK }}
-      TAG_PREFIX: ${{ steps.env.outputs.TAG_PREFIX }}
-      TITLE: ${{ steps.env.outputs.TITLE }}
-      LATEST: ${{ steps.env.outputs.LATEST }}
-
-  # AÇILIŞ KAPISI (sahip 2026-12-20: "Hiçbir güncellemeden sonra açılmama olayı asla bir daha olmasın").
-  # Yeni APK, Android TV öykünücüsünde şu an yayındaki sürümün ÜSTÜNE kurulup açılır ve dolu IPTV listesiyle denenir.
-  # Çöker, donar, ilk ekrana gelmez ya da eskisinin üstüne kurulamazsa (imza / sürüm numarası) sürüm YAYINLANMAZ;
-  # uygulamanın güncelleme kartı yalnız yayınlanan sürümleri gördüğü için bozuk sürüm TV'ye hiç ulaşmaz.
-  # Bu iş kaldırılmaz, atlanmaz, "continue-on-error" yapılmaz.
-  acilis-testi:
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/download-artifact@v4
-        with: { name: IPTV-Player, path: apk }
-
-      - uses: actions/download-artifact@v4
-        with: { name: acilis-debug, path: apk }
-
+      # AÇILIŞ KAPISI (sahip 2026-12-20: "Hiçbir güncellemeden sonra açılmama olayı asla bir daha olmasın").
+      # Yeni APK, Android TV öykünücüsünde şu an yayındaki sürümün ÜSTÜNE kurulup açılır ve dolu IPTV listesiyle denenir.
+      # Çöker, donar, ilk ekrana gelmez ya da eskisinin üstüne kurulamazsa (imza / sürüm numarası) sürüm YAYINLANMAZ;
+      # uygulamanın güncelleme kartı yalnız yayınlanan sürümleri gördüğü için bozuk sürüm TV'ye hiç ulaşmaz.
+      # Bu adım kaldırılmaz, atlanmaz, "continue-on-error" yapılmaz.
       - name: Şu an yayındaki sürümü indir (güncelleme yolu)
         env:
           GH_TOKEN: ${{ github.token }}
-          PREFIX: ${{ needs.build.outputs.TAG_PREFIX }}
-          APK: ${{ needs.build.outputs.APK }}
         run: |
-          TAG=$(gh api "repos/${{ github.repository }}/releases?per_page=50" --jq "[.[] | select(.draft|not) | select(.tag_name|test(\"^${PREFIX}v1[.]0[.][0-9]+$\")) | select(.assets|map(.name)|index(\"$APK\"))][0].tag_name")
+          TAG=$(gh api "repos/${{ github.repository }}/releases?per_page=50" --jq "[.[] | select(.draft|not) | select(.tag_name|test(\"^${TAG_PREFIX}v1[.]0[.][0-9]+$\")) | select(.assets|map(.name)|index(\"$APK\"))][0].tag_name")
           if [ -n "$TAG" ] && [ "$TAG" != null ]; then
             gh release download "$TAG" -p "$APK" -O apk/onceki.apk -R ${{ github.repository }} && echo "Önceki sürüm: $TAG"
           else echo "Önceki yayın yok, yalnız temiz kurulum denenir"; fi
-          # Paket adı burada belirlenir (iş çıktısı olarak taşınamıyor: imza takma adına benzediği için GitHub gizliyor)
-          [ "${{ needs.build.outputs.FLAVOR }}" = ibrahim ] && echo "PKG=com.iptvplayer.ibrahim" >> "$GITHUB_ENV" || echo "PKG=com.iptvplayer.app" >> "$GITHUB_ENV"
           mkdir -p www && python3 -I tools/smoke-catalog.py paketler/stream.json.gz www/liste.m3u
           (python3 -m http.server 8099 -d www >/dev/null 2>&1 &)
 
@@ -131,7 +102,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Android TV'de güncelle ve aç
+      - name: Android TV'de güncelle ve aç (açılış testi)
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 30
@@ -141,32 +112,35 @@ jobs:
           ram-size: 2048M
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: bash tools/smoke-all.sh "apk/${{ needs.build.outputs.APK }}" "$PKG" "$( [ -f apk/onceki.apk ] && echo apk/onceki.apk )" apk/debug.apk www/liste.m3u
+          script: bash tools/smoke-all.sh "apk/$APK" "$PKG" "$( [ -f apk/onceki.apk ] && echo apk/onceki.apk )" apk/debug.apk www/liste.m3u
 
       - name: Test kayıtları
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: acilis-testi-kayitlari
+          name: acilis-testi-${{ matrix.flavor }}
           path: smoke-out
           retention-days: 14
 
-  release:
-    needs: [build, acilis-testi]
-    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ibrahim')
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with: { name: IPTV-Player, path: . }
-
       - name: Release oluştur (telefondan kolay indirme)
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ needs.build.outputs.TAG_PREFIX }}v1.0.${{ needs.build.outputs.N }}
+          tag_name: ${{ matrix.prefix }}v1.0.${{ env.N }}
           target_commitish: ${{ github.sha }}
-          name: ${{ needs.build.outputs.TITLE }} 1.0.${{ needs.build.outputs.N }}
-          files: ${{ needs.build.outputs.APK }}
-          make_latest: ${{ needs.build.outputs.LATEST }}
+          name: ${{ matrix.title }} 1.0.${{ env.N }}
+          files: apk/${{ matrix.apk }}
+          make_latest: ${{ matrix.latest }}
           body: |
-            Telefona veya Android TV'ye kurmak için **${{ needs.build.outputs.APK }}** dosyasını indirin.
+            Telefona veya Android TV'ye kurmak için **${{ matrix.apk }}** dosyasını indirin.
             Bu sürüm Android TV öykünücüsünde önceki sürümün üstüne kurulup açılış testinden geçti.
+
+  # "ibrahim" dalı main'in aynası (sahip 2026-12-21): eski oturumlar oraya bakarsa da aynı kodu görür
+  ibrahim-aynasi:
+    needs: apk
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: git push --force origin HEAD:refs/heads/ibrahim

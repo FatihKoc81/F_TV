@@ -1,19 +1,31 @@
 # CLAUDE.md
 
+> Depo haritası (hangi iş hangi depoda; F TV ≠ F-SPEED): https://github.com/FatihKoc81/APEX/blob/main/docs/DEPO-HARITASI.md
+
 ## DOĞRUDAN UYGULAMA (sahip kararı 2026-12-02, tüm depolar için kalıcı)
 
 - Testlerden geçen her değişiklik doğrudan varsayılan dala (`main`) birleştirilir ve gönderilir.
 - "Birleştireyim mi?", "main'e alayım mı?" gibi onay soruları sorulmaz; PR açılmaz (sahip ayrıca isterse açılır).
 - Testler/derleme geçmezse birleştirilmez; hata düzeltilir, tekrar test edilir.
 
-## İBRAHİM (sahip 2026-12-14)
-- F TV'nin aynısı, ürün çeşidi `ibrahim` (`app/build.gradle.kts`): paket `com.iptvplayer.ibrahim`, ad "İBRAHİM", F TV ile yan yana kurulur.
-- Ayrı hat (sahip 2026-12-14): İBRAHİM yalnız `ibrahim` dalından derlenir (sürüm `ibrahim-v1.0.N`, latest değil, `IBRAHIM.apk`);
-  main yalnız F TV'yi (`v1.0.N`, `F-TV.apk`) yayınlar. F TV değişiklikleri İBRAHİM'e GİTMEZ; sahip özellikle "İBRAHİM'e de" derse
-  main `ibrahim` dalına birleştirilir. Yalnız İBRAHİM'e özel değişiklik doğrudan `ibrahim` dalına yapılır.
-- İBRAHİM'e özel: `app/src/ibrahim/.../Brand.kt` — Aksiyon sırasının ilk filmi yerine Eşref Tek dizisi (F TV'de `app/src/ftv` no-op).
-  `Updater` İBRAHİM'de `BuildConfig.RELEASE_PREFIX` ("ibrahim-") ile sürüm listesinden kendi sürümünü seçer.
-- Görev adları: `testFtvDebugUnitTest`, `assembleFtvRelease`, `assembleIbrahimRelease`. Metinlerde "F TV" yerine `BuildConfig.APP_NAME`.
+## İBRAHİM = F TV, TEK FARK EŞREF (sahip 2026-12-21, kalıcı; eski 2026-12-14 "ayrı hat" kuralının yerine)
+- Sahibin sözü: "İbrahim'de Aksiyon sırasının ilk içeriği Eşref Tek kuralını asla değiştirme. Geri kalan her şey birebir aynı
+  olsun bundan sonra. Sorma. İki uygulamaya da hep aynı güncellemeleri yap. Tek fark Eşref."
+- Tek kaynak `main`. Her değişiklik yalnız `main`'e yapılır; `build.yml` her gönderimde F TV (`v1.0.N`, `F-TV.apk`) ve İBRAHİM
+  (`ibrahim-v1.0.N`, `IBRAHIM.apk`) sürümlerini AYNI koddan birlikte derler, ikisini de açılış testinden geçirip yayınlar. Sormadan.
+- `ibrahim` dalı yalnız aynadır: her başarılı main derlemesinden sonra main'e zorla eşitlenir. Oraya ayrıca değişiklik yapma.
+- İki uygulama arasındaki TEK fark: `app/src/ibrahim/.../Brand.kt` (Aksiyon sırasının ilk içeriği Eşref; testi `app/src/testIbrahim`).
+  F TV'de `app/src/ftv/.../Brand.kt` hiçbir şey yapmaz. Bunun dışında hiçbir İBRAHİM'e özel kod, ayar ya da dal eklenmez.
+- Ürün çeşidi `ibrahim`: paket `com.iptvplayer.ibrahim`, ad "İBRAHİM", F TV ile yan yana kurulur. Metinlerde "F TV" yerine
+  `BuildConfig.APP_NAME`. `Updater` İBRAHİM'de `BuildConfig.RELEASE_PREFIX` ("ibrahim-") ile kendi sürümünü seçer.
+- Görev adları: `testFtvDebugUnitTest`, `testIbrahimDebugUnitTest`, `assembleFtvRelease`, `assembleIbrahimRelease`.
+
+## AÇILIŞ KAPISI (sahip 2026-12-20: "Hiçbir güncellemeden sonra açılmama olayı asla bir daha olmasın") — kalıcı
+- `build.yml`: her sürüm yayından önce Android TV öykünücüsünde (`tools/smoke-all.sh`) şu an yayındaki sürümün üstüne kurulur ve
+  açılır, sonra aynı kodun debug APK'sı 12.000 filmlik sahte IPTV listesiyle açılır. Geçmezse yayınlanmaz. Bu adım kaldırılmaz,
+  atlanmaz, `continue-on-error` yapılmaz; imza anahtarı ve artan versionCode bu testle denetlenir.
+- Uygulamada hata ekranı yok; başarısız açılıştan sonra `StartupGuard` yeniden kurulabilen verileri kendiliğinden temizler
+  (hesap, listeler, Listem, kaldığı yer silinmez).
 
 ## KALICI KURAL (sahip 2026-12-19) — F TV ve İBRAHİM
 - Afişi (resmi) olmayan, yalnız yazıyla görünen film/dizi kartı hiçbir listede gösterilmez; afiş yüklenemezse de kart kaldırılır
@@ -28,6 +40,5 @@
 ## KALICI KURALLAR (sahip 2026-12-15: "Ne olursa olsun bunlar değişmesin") — F TV ve İBRAHİM
 - Animasyon filmleri YALNIZ Animasyon sırasında ve Animasyon kategorisinde görünür; Aile, Komedi vb. hiçbir sırada görünmez.
   Kod: `MainViewModel.animationOnly` — `genreRows` sonunda ve `homeGenres` her atamada (kayıtlı ana sayfa dahil) çalışır.
-- İBRAHİM'de Aksiyon sırasının ilk kartı her zaman Eşref Tek'dır (`app/src/ibrahim/.../Brand.kt` `pinRows`); `homeGenres`
-  her atamada ve Kategoriler sayfasında uygulanır. Bu iki kural hiçbir değişiklikle kaldırılmaz/atlanmaz; main → ibrahim
-  birleştirmelerinde de korunur.
+- İBRAHİM'de Aksiyon sırasının ilk kartı her zaman Eşref'tir (`app/src/ibrahim/.../Brand.kt` `pinRows`); `homeGenres`
+  her atamada ve Kategoriler sayfasında uygulanır. Bu iki kural hiçbir değişiklikle kaldırılmaz/atlanmaz.
