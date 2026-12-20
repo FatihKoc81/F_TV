@@ -75,10 +75,13 @@ if ! echo "$RES" | grep -q "Success"; then
   exit 1
 fi
 
+# Dolu katalog (yalnız hata ayıklanabilir APK'da): sahibin TV'sindeki gibi binlerce film/bölüm
+if [ -n "${INJECT_M3U:-}" ]; then bash "$(dirname "$0")/smoke-inject.sh" "$PKG" "$INJECT_M3U" || fail "Test listesi yerleştirilemedi"; fi
+
 log "1. açılış (güncellemeden hemen sonra)"
 launch
 first_frame acilis1 && {
-  watch_app acilis1-bekleme 45
+  watch_app acilis1-bekleme ${WAIT1:-45}
   [ "$FAIL" = 0 ] && { keys KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_RIGHT KEYCODE_DPAD_RIGHT KEYCODE_DPAD_RIGHT \
       KEYCODE_DPAD_DOWN KEYCODE_DPAD_RIGHT KEYCODE_DPAD_UP KEYCODE_DPAD_UP; watch_app acilis1-kumanda 25; }
 }

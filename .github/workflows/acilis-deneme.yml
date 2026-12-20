@@ -7,31 +7,32 @@ permissions:
 jobs:
   smoke:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        case: ["337"]
+        ref: ["8fcbdfb", "23481e2"]
     steps:
       - uses: actions/checkout@v4
-      - name: APK'ları indir
-        env: { GH_TOKEN: "${{ github.token }}" }
+      - uses: actions/checkout@v4
+        with: { ref: "${{ matrix.ref }}", path: src, fetch-depth: 0 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Debug APK
+        run: cd src && chmod +x gradlew && ./gradlew --no-daemon assembleFtvDebug -PversionCode=999 && cp $(find app/build/outputs/apk/ftv/debug -name '*.apk' | head -1) ../dbg.apk
+      - name: Test listesi
         run: |
-          mkdir -p apk
-          gh release download v1.0.337 -p F-TV.apk -O apk/new337.apk -R ${{ github.repository }}
-          gh release download v1.0.330 -p F-TV.apk -O apk/old330.apk -R ${{ github.repository }}
-          case "${{ matrix.case }}" in
-            "330>337") echo "NEW=apk/new337.apk" >> $GITHUB_ENV; echo "OLD=apk/old330.apk" >> $GITHUB_ENV;;
-            "337") echo "NEW=apk/new337.apk" >> $GITHUB_ENV; echo "OLD=" >> $GITHUB_ENV;;
-            "330") echo "NEW=apk/old330.apk" >> $GITHUB_ENV; echo "OLD=" >> $GITHUB_ENV;;
-          esac
+          mkdir -p www && python3 -I tools/smoke-catalog.py paketler/stream.json.gz www/liste.m3u
+          (python3 -m http.server 8099 -d www >/dev/null 2>&1 &)
       - name: KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Android TV öykünücüsünde aç
+      - name: Android TV öykünücüsünde dolu katalogla aç
         uses: reactivecircus/android-emulator-runner@v2
+        env: { INJECT_M3U: www/liste.m3u, WAIT1: "90" }
         with:
           api-level: 30
           target: android-tv
@@ -40,9 +41,4 @@ jobs:
           ram-size: 2048M
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: bash tools/launch-smoke.sh "$NEW" com.iptvplayer.app "$OLD" smoke-out
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: acilis-${{ strategy.job-index }}
-          path: smoke-out
+          script: bash tools/launch-smoke.sh dbg.apk com.iptvplayer.app "" smoke-out
