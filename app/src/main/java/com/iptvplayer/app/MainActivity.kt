@@ -104,14 +104,17 @@ class MainActivity : ComponentActivity() {
             }
             previous?.uncaughtException(t, e)
         }
+        // Sırada kalan raporlar (açılışta çökme dahil) hata ekranından önce gönderilir (sahip 2026-12-20: rapor gelmiyordu)
+        Reporter.flush(this)
         val last = crashPrefs.getString("last", null)
         if (last != null) { showCrash(last, crashPrefs); return }
         // Açılış kaydı (sahip 2026-12-14, TV: "çıkınca tekrar giremiyorum", hata ekranı da çıkmıyor): önceki açılış ilk kareye
         // ulaşamadıysa (donma / sistemin öldürmesi) bir sonraki açılışta aşaması ve bellek durumu gösterilir
         val stuck = crashPrefs.getString("boot", null)
         if (stuck != null) {
+            // Ekran yok (sahip 2026-12-20): kayıt rapor olarak gider, uygulama normal açılır
             crashPrefs.edit().remove("boot").commit()
-            showCrash("Son açılış ilk ekrana ulaşamadı (donma ya da sistem kapattı).\n$stuck", crashPrefs); return
+            Reporter.report(this, "donma", "Son açılış ilk ekrana ulaşamadı (donma ya da sistem kapattı).\n$stuck")
         }
         bootStep(crashPrefs, "onCreate")
         startApp()
@@ -152,7 +155,7 @@ class MainActivity : ComponentActivity() {
             orientation = android.widget.LinearLayout.VERTICAL; setPadding(pad, pad, pad, pad); setBackgroundColor(0xFF101418.toInt())
         }
         root.addView(android.widget.TextView(this).apply {
-            this.text = "${BuildConfig.APP_NAME} son açılışta hata verdi. Bu ekranın fotoğrafını gönder."; textSize = 20f; setTextColor(0xFFFFFFFF.toInt())
+            this.text = "${BuildConfig.APP_NAME} son açılışta hata verdi. Hata kaydı otomatik gönderildi; \"Devam et\" ile açabilirsin."; textSize = 20f; setTextColor(0xFFFFFFFF.toInt())
         })
         fun btn(label: String, action: () -> Unit) = android.widget.Button(this).apply {
             this.text = label; isFocusable = true; setOnClickListener { action() }

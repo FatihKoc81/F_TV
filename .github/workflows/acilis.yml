@@ -54,6 +54,12 @@ jobs:
           heap-size: 192M
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           script: bash tools/acilis-testi.sh
+      - name: Rapor alıcısı çalışıyor mu
+        if: always()
+        run: |
+          # Geçersiz rapor: alıcı kaydetmeden 400 döner; 400 gelmesi alıcının ayakta olduğunu gösterir
+          code=$(curl -s -o /dev/null -w "%{http_code}" -X POST https://ftv-rapor.fatihkoc7.workers.dev/r -H 'Content-Type: application/json' --data '{"app":"ftv","kind":"deneme"}')
+          echo "Rapor alıcısı yanıtı: $code"
       - name: Sonuç dosyaları
         if: always()
         uses: actions/upload-artifact@v4

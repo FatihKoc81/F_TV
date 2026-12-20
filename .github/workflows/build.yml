@@ -15,7 +15,14 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Açılış testi (sahip 2026-12-20: "güncelledim açılmıyor, bir daha asla olmasın"): APK emülatörde açılmazsa yayınlanmaz
+  acilis:
+    if: github.event_name != 'pull_request'
+    uses: ./.github/workflows/acilis.yml
+
   build:
+    needs: acilis
+    if: always() && (needs.acilis.result == 'success' || needs.acilis.result == 'skipped')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
