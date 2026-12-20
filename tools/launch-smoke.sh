@@ -37,6 +37,9 @@ watch_app() {
   done
   adb logcat -d > "$OUT/$name-logcat.txt" || true
   adb exec-out screencap -p > "$OUT/$name.png" 2>/dev/null || true
+  # Ekrandaki yazılar (günlükte görünsün: ana sayfa gerçekten açıldı mı)
+  adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 && adb shell cat /sdcard/ui.xml 2>/dev/null \
+    | grep -o 'text="[^"]\+"' | sed 's/text=//' | head -40 | tr '\n' ' ' | sed "s/^/[ekran:$name] /"; echo
   grep -nE -A40 "FATAL EXCEPTION|ANR in $PKG|FTV-donma" "$OUT/$name-logcat.txt" | head -120 || true
 }
 
