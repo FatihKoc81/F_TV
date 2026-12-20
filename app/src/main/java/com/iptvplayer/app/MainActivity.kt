@@ -78,6 +78,12 @@ class MainActivity : ComponentActivity() {
         if (appStarted) vm.onPause()
     }
 
+    override fun onStop() {
+        super.onStop()
+        // Arka plana geçti / çıkıldı: sonraki açılışta başarısız açılış sayılmaz
+        if (appStarted && !isChangingConfigurations) StartupGuard.leftNormally(getSharedPreferences("crash", MODE_PRIVATE))
+    }
+
     override fun onResume() {
         super.onResume()
         IdleExit.touch()
@@ -104,15 +110,12 @@ class MainActivity : ComponentActivity() {
             }
             previous?.uncaughtException(t, e)
         }
-        val last = crashPrefs.getString("last", null)
-        if (last != null) { showCrash(last, crashPrefs); return }
-        // Açılış kaydı (sahip 2026-12-14, TV: "çıkınca tekrar giremiyorum", hata ekranı da çıkmıyor): önceki açılış ilk kareye
-        // ulaşamadıysa (donma / sistemin öldürmesi) bir sonraki açılışta aşaması ve bellek durumu gösterilir
-        val stuck = crashPrefs.getString("boot", null)
-        if (stuck != null) {
-            crashPrefs.edit().remove("boot").commit()
-            showCrash("Son açılış ilk ekrana ulaşamadı (donma ya da sistem kapattı).\n$stuck", crashPrefs); return
-        }
+        // Sırada kalan raporlar (açılışta çökme dahil) gönderilir (sahip 2026-12-20: rapor gelmiyordu)
+        Reporter.flush(this)
+        // Hata ekranı yok (sahip 2026-12-20, TV'de "F TV açılmıyor", ekranda yalnız "1.0.337"). Açılış koruması: önceki açılış
+        // çöktüyse / donduysa / sistem kapattıysa kayıt rapor olarak gider, yeniden kurulabilen veriler kendiliğinden temizlenir
+        // ve uygulama normal açılır (StartupGuard). Hesap, listeler, Listem ve kaldığı yer silinmez.
+        runCatching { StartupGuard.begin(this, crashPrefs) }
         bootStep(crashPrefs, "onCreate")
         startApp()
         window.decorView.viewTreeObserver.addOnDrawListener(object : android.view.ViewTreeObserver.OnDrawListener {
@@ -121,6 +124,7 @@ class MainActivity : ComponentActivity() {
                 if (done) return
                 done = true
                 window.decorView.post { crashPrefs.edit().remove("boot").apply(); android.util.Log.i("FTV-acilis", "ilk kare ${memInfo()}") }
+                window.decorView.postDelayed({ StartupGuard.healthy(crashPrefs); android.util.Log.i("FTV-acilis", "saglam ${memInfo()}") }, StartupGuard.HEALTHY_MS)
             }
         })
     }
@@ -144,38 +148,6 @@ class MainActivity : ComponentActivity() {
         com.iptvplayer.app.ui.TvFocus.reset()
         // TV: uygulamadan Geri ile çıkılınca süreç de kapanır; sonraki açılış güncelleme sonrası gibi temiz başlar
         if (isFinishing && !isChangingConfigurations && appStarted) android.os.Process.killProcess(android.os.Process.myPid())
-    }
-
-    private fun showCrash(text: String, crashPrefs: android.content.SharedPreferences) {
-        val pad = (24 * resources.displayMetrics.density).toInt()
-        val root = android.widget.LinearLayout(this).apply {
-            orientation = android.widget.LinearLayout.VERTICAL; setPadding(pad, pad, pad, pad); setBackgroundColor(0xFF101418.toInt())
-        }
-        root.addView(android.widget.TextView(this).apply {
-            this.text = "${BuildConfig.APP_NAME} son açılışta hata verdi. Bu ekranın fotoğrafını gönder."; textSize = 20f; setTextColor(0xFFFFFFFF.toInt())
-        })
-        fun btn(label: String, action: () -> Unit) = android.widget.Button(this).apply {
-            this.text = label; isFocusable = true; setOnClickListener { action() }
-        }
-        val row = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.HORIZONTAL }
-        val cont = btn("Devam et") { crashPrefs.edit().remove("last").commit(); recreate() }
-        row.addView(cont)
-        row.addView(btn("Verileri sıfırla ve aç") {
-            crashPrefs.edit().remove("last").commit()
-            runCatching { java.io.File(filesDir.parentFile, "shared_prefs").listFiles()?.forEach { if (it.name != "crash.xml") it.delete() } }
-            runCatching { filesDir.listFiles()?.forEach { it.deleteRecursively() } }
-            runCatching { cacheDir.deleteRecursively() }
-            val i = packageManager.getLaunchIntentForPackage(packageName)
-            finishAffinity(); if (i != null) startActivity(i); Runtime.getRuntime().exit(0)
-        })
-        root.addView(row)
-        root.addView(android.widget.ScrollView(this).apply {
-            addView(android.widget.TextView(this@MainActivity).apply {
-                this.text = text; textSize = 12f; setTextColor(0xFFFFB86B.toInt()); setTextIsSelectable(true)
-            })
-        })
-        setContentView(root)
-        cont.requestFocus()
     }
 
     private fun startApp() {

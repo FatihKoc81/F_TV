@@ -38,6 +38,7 @@ object FreezeWatch {
                             val time = java.text.SimpleDateFormat("dd.MM HH:mm:ss", java.util.Locale("tr")).format(java.util.Date())
                             // Ekranda pencere yok (sahip 2026-12-19): rapor doğrudan alıcıya gider
                             Reporter.report(app, "donma", "Sürüm $v · $time · ${LIMIT_MS / 1000}+ sn donma\n$trace")
+                            android.util.Log.w("FTV-donma", "${LIMIT_MS / 1000}+ sn donma\n$trace")
                         }
                     }
                 } else recorded = false
