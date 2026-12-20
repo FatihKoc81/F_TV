@@ -106,8 +106,9 @@ class MainActivity : ComponentActivity() {
         }
         // Sırada kalan raporlar (açılışta çökme dahil) hata ekranından önce gönderilir (sahip 2026-12-20: rapor gelmiyordu)
         Reporter.flush(this)
-        val last = crashPrefs.getString("last", null)
-        if (last != null) { showCrash(last, crashPrefs); return }
+        // Hata ekranı yok (sahip 2026-12-20, TV'de "F TV açılmıyor", ekranda yalnız "1.0.337"): önceki çökme zaten rapor
+        // sırasında; kayıt silinir ve uygulama normal açılır (Geri ile çıkılınca ekran her açılışta geri geliyordu)
+        if (crashPrefs.getString("last", null) != null) crashPrefs.edit().remove("last").commit()
         // Açılış kaydı (sahip 2026-12-14, TV: "çıkınca tekrar giremiyorum", hata ekranı da çıkmıyor): önceki açılış ilk kareye
         // ulaşamadıysa (donma / sistemin öldürmesi) bir sonraki açılışta aşaması ve bellek durumu gösterilir
         val stuck = crashPrefs.getString("boot", null)
