@@ -3,11 +3,20 @@
 # 75 sn beklenir, kumanda tuşlarına basılır; çökme, donma (ANR) ya da uygulamanın kendi hata ekranı varsa test düşer.
 set -u
 PKG="${PKG:-com.iptvplayer.app}"
-APK="$(ls app/build/outputs/apk/*/debug/*.apk | head -1)"
+APK="${NEW_APK:-$(ls app/build/outputs/apk/*/debug/*.apk | head -1)}"
 mkdir -p acilis
-adb install -r "$APK" || { echo "Kurulamadı"; exit 1; }
 adb shell wm size 1920x1080
 adb shell wm density 240
+# Güncelleme denemesi: önce eski sürüm kurulup açılır (veriler oluşur), sonra yenisi üstüne kurulur
+if [ -n "${OLD_APK:-}" ]; then
+  adb install "$OLD_APK" || { echo "Eski sürüm kurulamadı"; exit 1; }
+  adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
+  sleep 70
+  for k in 20 22 22 21 19; do adb shell input keyevent $k; sleep 2; done
+  adb exec-out screencap -p > acilis/0-eski.png || true
+  adb shell am force-stop "$PKG"
+fi
+adb install -r "$APK" || { echo "Kurulamadı"; exit 1; }
 adb logcat -c
 adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || adb shell am start -n "$PKG/com.iptvplayer.app.MainActivity"
 sleep 75

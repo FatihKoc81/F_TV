@@ -3,6 +3,13 @@ name: Açılış testi
 # Emülatörde (TV boyutu) uygulama açılır; çökerse/donarsa düşer (sahip 2026-12-20).
 on:
   workflow_dispatch:
+    inputs:
+      old_apk:
+        description: Önce kurulacak eski sürümün APK adresi (güncelleme denemesi)
+        required: false
+      new_apk:
+        description: Denenecek APK adresi (boşsa depodan derlenir)
+        required: false
   workflow_call:
   push:
     branches: ['claude/**']
@@ -31,6 +38,11 @@ jobs:
           else
             ./gradlew --no-daemon assembleFtvDebug; echo "PKG=com.iptvplayer.app" >> "$GITHUB_ENV"
           fi
+      - name: Hazır APK'lar
+        if: inputs.new_apk != '' || inputs.old_apk != ''
+        run: |
+          if [ -n "${{ inputs.old_apk }}" ]; then curl -fsSL "${{ inputs.old_apk }}" -o old.apk && echo "OLD_APK=$PWD/old.apk" >> "$GITHUB_ENV"; fi
+          if [ -n "${{ inputs.new_apk }}" ]; then curl -fsSL "${{ inputs.new_apk }}" -o new.apk && echo "NEW_APK=$PWD/new.apk" >> "$GITHUB_ENV"; fi
       - name: Emülatörde aç
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -38,6 +50,8 @@ jobs:
           arch: x86_64
           target: google_apis
           disable-animations: true
+          ram-size: 2048M
+          heap-size: 192M
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           script: bash tools/acilis-testi.sh
       - name: Sonuç dosyaları
