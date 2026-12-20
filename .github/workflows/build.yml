@@ -89,7 +89,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG=$(gh api "repos/${{ github.repository }}/releases?per_page=50" --jq "[.[] | select(.draft|not) | select(.tag_name|test(\"^${TAG_PREFIX}v1[.]0[.][0-9]+$\")) | select(.assets|map(.name)|index(\"$APK\"))][0].tag_name")
+          TAG=$(gh api "repos/${{ github.repository }}/releases?per_page=50" --jq "[.[] | select(.draft|not) | select(.tag_name|test(\"^${TAG_PREFIX}v1[.]0[.][0-9]+$\")) | select(.assets|map(.name)|index(\"$APK\"))] | sort_by(.created_at) | last | .tag_name")
           if [ -n "$TAG" ] && [ "$TAG" != null ]; then
             gh release download "$TAG" -p "$APK" -O apk/onceki.apk -R ${{ github.repository }} && echo "Önceki sürüm: $TAG"
           else echo "Önceki yayın yok, yalnız temiz kurulum denenir"; fi
