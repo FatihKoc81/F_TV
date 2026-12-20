@@ -27,11 +27,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { flavor: ftv, Flavor: Ftv, apk: F-TV.apk, prefix: "", title: "F TV", latest: true }
-          - { flavor: ibrahim, Flavor: Ibrahim, apk: IBRAHIM.apk, prefix: "ibrahim-", title: "İBRAHİM", latest: false }
+          - { flavor: ftv, task: Ftv, apk: F-TV.apk, prefix: "", title: "F TV", latest: true }
+          - { flavor: ibrahim, task: Ibrahim, apk: IBRAHIM.apk, prefix: "ibrahim-", title: "İBRAHİM", latest: false }
     env:
       FLAVOR: ${{ matrix.flavor }}
-      Flavor: ${{ matrix.Flavor }}
+      GRADLE_FLAVOR: ${{ matrix.task }}
       APK: ${{ matrix.apk }}
       TAG_PREFIX: ${{ matrix.prefix }}
     steps:
@@ -66,7 +66,7 @@ jobs:
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon test${Flavor}DebugUnitTest assemble${Flavor}Release assemble${Flavor}Debug -PversionCode=$N -PupdateRepo=${{ github.repository }}
+          ./gradlew --no-daemon test${GRADLE_FLAVOR}DebugUnitTest assemble${GRADLE_FLAVOR}Release assemble${GRADLE_FLAVOR}Debug -PversionCode=$N -PupdateRepo=${{ github.repository }}
           APK_PATH=$(find app/build/outputs/apk/$FLAVOR/release -maxdepth 1 -type f -name '*.apk' -print -quit)
           if [ -z "$APK_PATH" ]; then echo "Release APK bulunamadı: $FLAVOR"; find app/build/outputs/apk -type f -print; exit 1; fi
           mkdir -p apk && cp "$APK_PATH" "apk/$APK"
