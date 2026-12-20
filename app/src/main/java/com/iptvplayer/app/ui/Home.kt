@@ -920,7 +920,8 @@ private fun TopWideRow(list: List<Channel>, pad: Dp, rowHeight: Dp, firstFocus: 
                        onFocus: () -> Unit, onAll: () -> Unit, onOpen: (Channel) -> Unit) {
     val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
     val pv = NoPoster.version
-    val shown = remember(list, pv) { list.withPosters().filter { it.backdrop != null }.take(ROW_LIMIT) }
+    // Açılış koruması (2026-12-20): aynı adres iki kez gelirse sıra çökmesin (kimlikler benzersiz olmalı)
+    val shown = remember(list, pv) { list.withPosters().filter { it.backdrop != null }.distinctBy { it.url }.take(ROW_LIMIT) }
     val gap = 10.dp
     val labelW = 28.dp // sahip 2026-12-20: yazılar aşağı doğru, az yer kaplasın
     val cardW = (screenW - pad * 2 - labelW * 2 - gap * 7) / 6
@@ -1536,7 +1537,7 @@ private fun SearchOverlay(vm: MainViewModel, wide: Boolean) {
         if (vm.searchQuery.trim().length >= 2 && results.isEmpty()) Text("Sonuç yok", color = Muted)
         LazyVerticalGrid(GridCells.Adaptive(if (wide) 150.dp else 104.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
-            itemsIndexed(results.withPosters(), key = { _, c -> c.url }) { i, c ->
+            itemsIndexed(results.withPosters().distinctBy { it.url }, key = { _, c -> c.url }) { i, c ->
                 Box(if (i == 0) Modifier.focusRequester(firstResult) else Modifier) {
                     if (c.isVod) PosterCard(c, false, { vm.searchOpen = false; vm.showDetails(c) }, {})
                     else ChannelCard(c, false, { PlayerActivity.start(context, listOf(c), 0) }, {})

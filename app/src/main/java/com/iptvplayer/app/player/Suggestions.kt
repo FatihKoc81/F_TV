@@ -159,7 +159,7 @@ fun SuggestionPanel(s: SuggestState, onPlay: (Channel) -> Unit, onExit: () -> Un
                             androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides rowSpec) {
                             LazyRow(state = rowState, contentPadding = PaddingValues(horizontal = 48.dp, vertical = CARD_PAD_V),
                                 horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                                itemsIndexed(list, key = { _, c -> c.url }) { i, c ->
+                                itemsIndexed(list, key = { i, c -> c.url + "#" + i }) { i, c ->  // kimlik her zaman benzersiz (aynı adres iki kez gelse de çökmez)
                                     SuggestCard(c, cardW, s.active, reqs[r][i],
                                         onFocused = { s.row = r; if (r < lastIn.size) lastIn[r] = i }) { onPlay(c) }
                                 }

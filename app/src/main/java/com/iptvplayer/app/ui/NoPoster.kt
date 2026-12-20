@@ -18,27 +18,49 @@ object NoPoster {
      * film-dizi ana sayfada hiç görünmez; "Tümü" sayfasında ilk 20'den sonra gelir. Resmin oranı ilk yüklemede ölçülür, saklanır.
      */
     private val wide = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
-    private var prefs: android.content.SharedPreferences? = null
+    @Volatile private var prefs: android.content.SharedPreferences? = null
     @Volatile private var loaded = false
 
     fun init(context: android.content.Context) {
         if (loaded) return
         loaded = true
         empty.addAll(com.iptvplayer.app.data.PlaylistStore(context).emptyVod())
-        prefs = context.applicationContext.getSharedPreferences("posters", android.content.Context.MODE_PRIVATE).also {
-            wide.addAll(it.getStringSet("wide", emptySet()).orEmpty())
-        }
+        val app = context.applicationContext
+        // Açılış koruması (2026-12-20): kayıtlı liste ana iş parçacığını bekletmeden arkada okunur; bozuksa silinir
+        Thread({
+            runCatching {
+                val p = app.getSharedPreferences("posters", android.content.Context.MODE_PRIVATE)
+                val saved = runCatching { p.getStringSet("wide", emptySet()).orEmpty() }.getOrElse { p.edit().clear().commit(); emptySet() }
+                prefs = p
+                if (saved.size > MAX_SAVED) p.edit().remove("wide").commit() else wide.addAll(saved)
+                main.post { version++ }
+            }
+        }, "afis-oranlari").apply { isDaemon = true }.start()
         version++
     }
 
     fun isWide(c: Channel): Boolean = c.isVod && c.url in wide
 
-    /** Afiş yüklenince oranına bakılır: genişlik / yükseklik 0,8'den büyükse (dik afiş değilse) kötü afiş sayılır. */
+    private const val MAX_SAVED = 4000
+    private val main by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
+    @Volatile private var pending = false
+
+    /**
+     * Afiş yüklenince oranına bakılır: genişlik / yükseklik 0,8'den büyükse (dik afiş değilse) kötü afiş sayılır.
+     * Açılış koruması (2026-12-20): her resimde tüm sıralar yeniden hesaplanıp liste diske yazılmaz; değişiklikler
+     * 3 saniyede bir toplu uygulanır (yüzlerce resim yüklenirken TV donmasın).
+     */
     fun measured(c: Channel, w: Int, h: Int) {
         if (!c.isVod || w <= 0 || h <= 0 || w.toFloat() / h <= 0.8f) return
-        if (wide.add(c.url)) {
-            prefs?.let { p -> p.edit().putStringSet("wide", HashSet(wide)).apply() }
-            version++
+        if (wide.add(c.url) && !pending) {
+            pending = true
+            main.postDelayed({
+                pending = false
+                version++
+                val copy = HashSet(wide)
+                if (copy.size <= MAX_SAVED) Thread({ runCatching { prefs?.edit()?.putStringSet("wide", copy)?.commit() } }, "afis-kayit")
+                    .apply { isDaemon = true }.start()
+            }, 3000)
         }
     }
 
