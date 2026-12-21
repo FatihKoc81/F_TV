@@ -10,6 +10,12 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      - name: Check out exact verified 353 source
+        run: |
+          cp play/capture-store-353.py "$RUNNER_TEMP/capture-store-353.py"
+          git fetch --depth=1 origin 3b9570b951b3c854285d64f3ada8cf04a5ce30ef
+          git checkout --force --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 3b9570b951b3c854285d64f3ada8cf04a5ce30ef
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -35,7 +41,7 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save
-          script: bash play/smoke-entry.sh && python3 play/capture-store-353.py
+          script: bash play/smoke-entry.sh && python3 "$RUNNER_TEMP/capture-store-353.py"
       - uses: actions/upload-artifact@v4
         with:
           name: F-TV-353-real-store-screenshots
