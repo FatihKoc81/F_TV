@@ -1,0 +1,52 @@
+name: Capture F TV Play listing graphics
+on:
+  push:
+    branches: [verify/ftv-play-listing-352]
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+          accept-android-sdk-licenses: false
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Verify exact app source and prepare images
+        run: |
+          git diff --exit-code b0db66d01faf88219fa2bc0859ff9f227cb5f94a -- play
+          bash ./gradlew --no-daemon -p play assembleDebug
+          python3 -m venv "$RUNNER_TEMP/ftv-graphics"
+          "$RUNNER_TEMP/ftv-graphics/bin/pip" install --disable-pip-version-check Pillow==11.3.0
+          "$RUNNER_TEMP/ftv-graphics/bin/python" listing-preview/graphics.py
+      - name: Enable runner KVM access
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save
+          script: bash listing-preview/capture.sh
+      - name: Validate Play image dimensions
+        run: "$RUNNER_TEMP/ftv-graphics/bin/python" listing-preview/graphics.py --verify
+      - uses: actions/upload-artifact@v4
+        with:
+          name: F-TV-Play-store-images-352
+          path: listing-images/
+          if-no-files-found: error
+          retention-days: 7

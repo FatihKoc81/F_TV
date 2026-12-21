@@ -1,0 +1,51 @@
+import pathlib, re, struct, subprocess, time, xml.etree.ElementTree as ET
+from PIL import Image
+from io import BytesIO
+OUT = pathlib.Path('listing-images')
+OUT.mkdir(exist_ok=True)
+def adb(*args):
+    return subprocess.check_output(['adb', *args], timeout=25)
+def tap(node):
+    x1,y1,x2,y2 = map(int,re.findall(r'\d+',node.attrib['bounds']))
+    adb('shell','input','tap',str((x1+x2)//2),str((y1+y2)//2))
+def ui():
+    adb('shell','uiautomator','dump','/data/local/tmp/ftvlisting.xml')
+    return ET.fromstring(adb('shell','cat','/data/local/tmp/ftvlisting.xml'))
+def get(predicate, wait=35):
+    end=time.monotonic()+wait
+    while time.monotonic()<end:
+        try:
+            for n in ui().iter('node'):
+                if predicate(n.attrib): return n
+        except (subprocess.SubprocessError, ET.ParseError):
+            pass
+        time.sleep(1)
+    raise RuntimeError('Expected app UI not found')
+def label(n):
+    return n.get('text','') or n.get('content-desc','')
+def capture(name):
+    png = adb('exec-out','screencap','-p')
+    assert png[:8] == bytes.fromhex('89504e470d0a1a0a') and struct.unpack('>II',png[16:24]) == (1080,1920)
+    (OUT / name).write_bytes(png)
+get(lambda n: label(n).casefold() == 'gizlilik politikası')
+capture('01_F_TV_kurulum.png')
+tap(get(lambda n:n.get('class','')=='android.widget.EditText'))
+adb('shell','input','text','https://raw.githubusercontent.com/FatihKoc81/F_TV/verify/ftv-play-listing-352/listing-preview/ftv-demo.m3u')
+adb('shell','input','keyevent','KEYCODE_BACK')
+tap(get(lambda n:'m3u listesi' in label(n).casefold()))
+demo=get(lambda n:'F TV Demo' in label(n))
+capture('02_F_TV_M3U_listesi.png')
+tap(demo)
+end=time.monotonic()+18
+while time.monotonic()<end:
+    png=adb('exec-out','screencap','-p')
+    img=Image.open(BytesIO(png)).convert('RGB')
+    thumb=img.resize((108,192))
+    colored=sum(1 for (r,g,b) in list(thumb.getdata())[108*50:] if r<115 and g>130 and 110<b<235 and g>r+50)
+    if colored>=50:
+        assert img.size==(1080,1920)
+        (OUT/'03_F_TV_demo_oynatici.png').write_bytes(png)
+        break
+    time.sleep(1)
+else:
+    raise RuntimeError('Demo video frame not observed in the actual player')
