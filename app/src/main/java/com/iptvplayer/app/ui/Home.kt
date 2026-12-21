@@ -932,7 +932,7 @@ private fun TopWideRow(list: List<Channel>, pad: Dp, rowHeight: Dp, firstFocus: 
     val shape = RoundedCornerShape(12.dp)
     Row(Modifier.fillMaxWidth().padding(horizontal = pad, vertical = 3.dp).height(rowHeight), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.width(labelW).fillMaxHeight().clip(shape).background(Accent1), contentAlignment = Alignment.Center) {
-            VerticalLabel("TOP 1000")
+            VerticalLabel("TOP1000")
         }
         Spacer(Modifier.width(gap))
         androidx.compose.foundation.lazy.LazyRow(Modifier.weight(1f).fillMaxHeight(), horizontalArrangement = Arrangement.spacedBy(gap),
@@ -959,20 +959,33 @@ private fun TopWideRow(list: List<Channel>, pad: Dp, rowHeight: Dp, firstFocus: 
         Box(Modifier.width(labelW).fillMaxHeight().tvCard(outline = false, shape = shape, onClick = onAll)
             .border(1.5.dp, Accent1, shape).background(Brush.verticalGradient(listOf(Color(0xFF2A0A0E), Color(0xFF111111)))),
             contentAlignment = Alignment.Center) {
-            VerticalLabel("TÜMÜ")
+            VerticalLabel("TÜMÜ>>")
         }
     }
 }
 
-/** Yukarıdan aşağı okunan (90° döndürülmüş) dar etiket. */
+/**
+ * Dik etiket (sahip 2026-12-21: "dik yazı olsun, her harf alt alta normal şekilde görünsün, her harf ayrı ayrı"):
+ * harfler döndürülmez, her biri düz durur ve alt alta dizilir; boyu sıranın yüksekliğine sığacak kadar küçülür.
+ */
 @Composable
 private fun VerticalLabel(text: String) {
-    Text(text, color = Color.White, fontWeight = FontWeight.Black, maxLines = 1, softWrap = false,
-        style = MaterialTheme.typography.labelLarge.copy(letterSpacing = 1.sp),
-        modifier = Modifier.layout { m, c ->
-            val p = m.measure(androidx.compose.ui.unit.Constraints())
-            layout(p.height, p.width) { p.placeWithLayer(-(p.width - p.height) / 2, (p.width - p.height) / 2) { rotationZ = 90f } }
-        })
+    val chars = text.filterNot { it.isWhitespace() }.map { it.toString() }
+    BoxWithConstraints(Modifier.fillMaxHeight().padding(vertical = 2.dp), contentAlignment = Alignment.Center) {
+        // TV'de sıra ~76dp: 7 harf için hücre ~10dp; büyük harf hücreye sığdığı için yazı hücreden biraz büyük tutulur
+        val cell = (maxHeight / chars.size.coerceAtLeast(1)).coerceAtMost(20.dp)
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val size = with(density) { (cell * 1.1f).toSp() }
+        val line = with(density) { cell.toSp() }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            chars.forEach { ch ->
+                Text(ch, color = Color.White, fontWeight = FontWeight.Black, maxLines = 1, softWrap = false, textAlign = TextAlign.Center,
+                    style = TextStyle(fontSize = size, lineHeight = line,
+                        lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(
+                            androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center, androidx.compose.ui.text.style.LineHeightStyle.Trim.Both)))
+            }
+        }
+    }
 }
 
 /** Kart sırası: TV'de odaklanan kart yataya genişler, altında bilgisi görünür. */
