@@ -1,14 +1,21 @@
-plugins { id("com.android.application") version "8.10.1" }
+plugins {
+    id("com.android.application") version "8.10.1"
+    id("org.jetbrains.kotlin.android") version "2.0.21"
+    id("org.jetbrains.kotlin.plugin.compose") version "2.0.21"
+}
 
 android {
-    namespace = "com.iptvplayer.play"
+    namespace = "com.iptvplayer.app"
     compileSdk = 36
     defaultConfig {
         applicationId = "com.fatihkoc.ftvplayer"
         minSdk = 24
         targetSdk = 36
-        versionCode = providers.gradleProperty("ftvVersionCode").orNull?.toInt() ?: 352
-        versionName = providers.gradleProperty("ftvVersionName").orNull ?: "1.0.352"
+        resValue("string", "app_name", "F TV")
+        buildConfigField("String", "APP_NAME", "\"F TV\"")
+        buildConfigField("String", "FLAVOR", "\"ftv\"")
+        versionCode = providers.gradleProperty("ftvVersionCode").orNull?.toInt() ?: 353
+        versionName = providers.gradleProperty("ftvVersionName").orNull ?: "1.0.353"
     }
     val upload = listOf("FTV_PLAY_UPLOAD_KEYSTORE", "FTV_PLAY_UPLOAD_STORE_PASSWORD",
         "FTV_PLAY_UPLOAD_KEY_ALIAS", "FTV_PLAY_UPLOAD_KEY_PASSWORD").map { System.getenv(it) }
@@ -23,6 +30,8 @@ android {
     } else if (providers.gradleProperty("requirePlaySigning").orNull == "true") {
         error("F TV Play release requires the matching upload keystore/signing inputs.")
     }
+    buildFeatures { compose = true; buildConfig = true }
+    kotlinOptions { jvmTarget = "17" }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -30,6 +39,16 @@ android {
 }
 
 dependencies {
+    implementation(platform("androidx.compose:compose-bom:2024.12.01"))
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.foundation:foundation")
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-extended")
+    implementation("androidx.core:core-ktx:1.15.0")
+    implementation("androidx.activity:activity-compose:1.9.3")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
+    implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("androidx.media3:media3-exoplayer:1.6.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.6.1")
     implementation("androidx.media3:media3-exoplayer-dash:1.6.1")
