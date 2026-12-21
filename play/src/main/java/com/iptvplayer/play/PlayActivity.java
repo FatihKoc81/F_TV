@@ -2,6 +2,8 @@ package com.iptvplayer.play;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
 import android.graphics.Insets;
 import android.net.Uri;
 import android.os.Build;
@@ -33,6 +35,7 @@ public final class PlayActivity extends Activity {
     private int playlistRequest;
     private static final int MAX_CHAR_COUNT = 512 * 1024;
     private static final int MAX_ENTRIES = 150;
+    private static final Uri PRIVACY_POLICY = Uri.parse("https://fk-game-gizlilik.bluechipmunk4.chatgpt.site/f-tv/");
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -69,6 +72,11 @@ public final class PlayActivity extends Activity {
         list.setText("M3U listesi aç");
         list.setOnClickListener(view -> openPlaylist(https(address.getText().toString())));
         layout.addView(list);
+        Button privacy = new Button(this);
+        privacy.setText("Gizlilik Politikası");
+        privacy.setFocusable(true);
+        privacy.setOnClickListener(view -> openPrivacyPolicy());
+        layout.addView(privacy);
         status = new TextView(this);
         status.setAccessibilityLiveRegion(TextView.ACCESSIBILITY_LIVE_REGION_POLITE);
         layout.addView(status);
@@ -78,6 +86,20 @@ public final class PlayActivity extends Activity {
         setContentView(layout);
         if (Build.VERSION.SDK_INT >= 30) layout.requestApplyInsets();
         play.requestFocus();
+    }
+
+    private void openPrivacyPolicy() {
+        Intent browser = new Intent(Intent.ACTION_VIEW, PRIVACY_POLICY)
+                .addCategory(Intent.CATEGORY_BROWSABLE);
+        try {
+            startActivity(browser);
+        } catch (ActivityNotFoundException | SecurityException ignored) {
+            new AlertDialog.Builder(this)
+                    .setTitle("Gizlilik Politikası")
+                    .setMessage("Bu cihazda bağlantıyı açan bir tarayıcı bulunamadı. Politikayı başka bir cihazda açabilirsin:\n\n" + PRIVACY_POLICY)
+                    .setPositiveButton("Kapat", null)
+                    .show();
+        }
     }
 
     private static Uri https(String input) {
