@@ -28,6 +28,14 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/ftv-graphics"
           "$RUNNER_TEMP/ftv-graphics/bin/pip" install --disable-pip-version-check Pillow==11.3.0
           "$RUNNER_TEMP/ftv-graphics/bin/python" listing-preview/graphics.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: F-TV-Play-icon-and-feature-352
+          path: |
+            listing-images/F_TV_ikon_512.png
+            listing-images/F_TV_feature_1024x500.png
+          if-no-files-found: error
+          retention-days: 7
       - name: Enable runner KVM access
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

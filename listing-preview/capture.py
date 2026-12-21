@@ -1,4 +1,4 @@
-import pathlib, re, struct, subprocess, time, xml.etree.ElementTree as ET
+import pathlib, re, struct, subprocess, time, unicodedata, xml.etree.ElementTree as ET
 from PIL import Image
 from io import BytesIO
 OUT = pathlib.Path('listing-images')
@@ -23,16 +23,19 @@ def get(predicate, wait=35):
     raise RuntimeError('Expected app UI not found')
 def label(n):
     return n.get('text','') or n.get('content-desc','')
+def normalized(n):
+    return ''.join(ch for ch in unicodedata.normalize('NFKD', label(n).casefold().replace('ı','i')) if not unicodedata.combining(ch))
 def capture(name):
     png = adb('exec-out','screencap','-p')
     assert png[:8] == bytes.fromhex('89504e470d0a1a0a') and struct.unpack('>II',png[16:24]) == (1080,1920)
     (OUT / name).write_bytes(png)
-get(lambda n: label(n).casefold() == 'gizlilik politikası')
+get(lambda n: normalized(n) == 'gizlilik politikasi')
 capture('01_F_TV_kurulum.png')
 tap(get(lambda n:n.get('class','')=='android.widget.EditText'))
 adb('shell','input','text','https://raw.githubusercontent.com/FatihKoc81/F_TV/verify/ftv-play-listing-352/listing-preview/ftv-demo.m3u')
-adb('shell','input','keyevent','KEYCODE_BACK')
-tap(get(lambda n:'m3u listesi' in label(n).casefold()))
+if re.search(r'(mInputShown|mIsInputViewShown)=true', adb('shell','dumpsys','input_method').decode(errors='replace')):
+    adb('shell','input','keyevent','KEYCODE_BACK')
+tap(get(lambda n:'m3u listesi' in normalized(n)))
 demo=get(lambda n:'F TV Demo' in label(n))
 capture('02_F_TV_M3U_listesi.png')
 tap(demo)
