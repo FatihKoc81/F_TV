@@ -33,10 +33,14 @@ def capture(name):
 get(lambda n: normalized(n) == 'gizlilik politikasi')
 capture('01_F_TV_kurulum.png')
 tap(get(lambda n:n.get('class','')=='android.widget.EditText'))
-adb('shell','input','text','https://raw.githubusercontent.com/FatihKoc81/F_TV/verify/ftv-play-listing-352/listing-preview/ftv-demo.m3u')
+source = 'https://raw.githubusercontent.com/FatihKoc81/F_TV/verify/ftv-play-listing-352/d.m3u'
+for i in range(0,len(source),18):
+    adb('shell','input','text',source[i:i+18])
+    time.sleep(.28)
+field=get(lambda n:n.get('class','')=='android.widget.EditText' and n.get('text','')==source, 10)
 if re.search(r'(mInputShown|mIsInputViewShown)=true', adb('shell','dumpsys','input_method').decode(errors='replace')):
     adb('shell','input','keyevent','KEYCODE_BACK')
-field=get(lambda n:n.get('class','')=='android.widget.EditText' and n.get('text','').endswith('/listing-preview/ftv-demo.m3u'), 8)
+field=get(lambda n:n.get('class','')=='android.widget.EditText' and n.get('text','')==source, 8)
 print('Synthetic URL typed:',field.attrib['text'],flush=True)
 capture('02_F_TV_baglanti.png')
 button=get(lambda n: normalized(n) == 'm3u listesi ac' and 'Button' in n.get('class',''), 12)
