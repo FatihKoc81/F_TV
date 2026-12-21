@@ -5,8 +5,8 @@ P = Path('listing-images')
 P.mkdir(exist_ok=True)
 if '--verify' in sys.argv:
     files = {'F_TV_ikon_512.png':(512,512), 'F_TV_feature_1024x500.png':(1024,500),
-             '01_F_TV_kurulum.png':(1080,1920), '02_F_TV_M3U_listesi.png':(1080,1920),
-             '03_F_TV_demo_oynatici.png':(1080,1920)}
+             '01_F_TV_kurulum.png':(1080,1920), '02_F_TV_baglanti.png':(1080,1920), '03_F_TV_M3U_listesi.png':(1080,1920),
+             '04_F_TV_demo_oynatici.png':(1080,1920)}
     for name, size in files.items():
         p=P/name
         with Image.open(p) as im:

@@ -55,6 +55,7 @@ jobs:
         run: |
           "$RUNNER_TEMP/ftv-graphics/bin/python" listing-preview/graphics.py --verify
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: F-TV-Play-store-images-352
           path: listing-images/

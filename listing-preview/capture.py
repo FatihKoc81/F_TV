@@ -20,6 +20,7 @@ def get(predicate, wait=35):
         except (subprocess.SubprocessError, ET.ParseError):
             pass
         time.sleep(1)
+    print('Last UI:', [(n.get('class'), n.get('text'), n.get('content-desc')) for n in ui().iter('node') if n.get('text') or n.get('content-desc')],flush=True)
     raise RuntimeError('Expected app UI not found')
 def label(n):
     return n.get('text','') or n.get('content-desc','')
@@ -35,9 +36,14 @@ tap(get(lambda n:n.get('class','')=='android.widget.EditText'))
 adb('shell','input','text','https://raw.githubusercontent.com/FatihKoc81/F_TV/verify/ftv-play-listing-352/listing-preview/ftv-demo.m3u')
 if re.search(r'(mInputShown|mIsInputViewShown)=true', adb('shell','dumpsys','input_method').decode(errors='replace')):
     adb('shell','input','keyevent','KEYCODE_BACK')
-tap(get(lambda n:'m3u listesi' in normalized(n)))
-demo=get(lambda n:'F TV Demo' in label(n))
-capture('02_F_TV_M3U_listesi.png')
+field=get(lambda n:n.get('class','')=='android.widget.EditText' and n.get('text','').endswith('/listing-preview/ftv-demo.m3u'), 8)
+print('Synthetic URL typed:',field.attrib['text'],flush=True)
+capture('02_F_TV_baglanti.png')
+button=get(lambda n: normalized(n) == 'm3u listesi ac' and 'Button' in n.get('class',''), 12)
+print('Actual list button:', button.attrib,flush=True)
+tap(button)
+demo=get(lambda n:'f tv demo' in normalized(n),22)
+capture('03_F_TV_M3U_listesi.png')
 tap(demo)
 end=time.monotonic()+18
 while time.monotonic()<end:
@@ -47,7 +53,7 @@ while time.monotonic()<end:
     colored=sum(1 for (r,g,b) in list(thumb.getdata())[108*50:] if r<115 and g>130 and 110<b<235 and g>r+50)
     if colored>=50:
         assert img.size==(1080,1920)
-        (OUT/'03_F_TV_demo_oynatici.png').write_bytes(png)
+        (OUT/'04_F_TV_demo_oynatici.png').write_bytes(png)
         break
     time.sleep(1)
 else:
