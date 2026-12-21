@@ -1,6 +1,6 @@
 # F TV · Play adayı
 
-Bu ayrı bir Android telefon/TV mağaza adayıdır; mağazada yayımlanmadı. Play paket adı com.fatihkoc.ftvplayer. GitHub’dan dağıtılan F TV (com.iptvplayer.app) ve İBRAHİM (com.iptvplayer.ibrahim) değişmez. Play uygulaması GitHub APK’sının üzerine kurulmaz; iki F TV sürümü yan yana kurulabilir ve ayarları ayrıdır. Sürüm kodunu Play Console’daki kayıtla doğrula.
+Bu ayrı bir Android telefon/TV mağaza adayıdır; mağazada yayımlanmadı. Play paket adı com.fatihkoc.ftvplayer. GitHub’dan dağıtılan F TV (com.iptvplayer.app) ve İBRAHİM (com.iptvplayer.ibrahim) değişmez. Play uygulaması GitHub APK’sının üzerine kurulmaz; iki F TV sürümü yan yana kurulabilir ve ayarları ayrıdır. Mağaza adayı 1.0.352 (kod 352) ve en az Android 7.0 (API 24) gerektirir; mağaza dışı APK’nın asgari Android sürümü değişmez. Sürüm kodunu Play Console’daki kayıtla doğrula.
 
 Aday yalnız kullanıcının girip izleme hakkına sahip olduğu HTTPS medya bağlantıları ve doğrudan HTTPS yayınları içeren basit M3U listelerini oynatır. Hazır katalog, haricî APK güncellemesi, üçüncü taraf platform kataloğu, kilitli içerik, reklam, analitik veya medya sunucusu yoktur. Xtream hesabı, mevcut GitHub sürümüyle özellik eşitliği, eski ayarların aktarımı veya içerik lisansının doğrulanması bu aday kapsamında değil. Bir URL’yi açınca kullanıcının cihazı o URL’nin sağlayıcısına bağlanır.
 

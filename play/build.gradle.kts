@@ -5,10 +5,10 @@ android {
     compileSdk = 36
     defaultConfig {
         applicationId = "com.fatihkoc.ftvplayer"
-        minSdk = 23
+        minSdk = 24
         targetSdk = 36
-        versionCode = providers.gradleProperty("ftvVersionCode").orNull?.toInt() ?: 351
-        versionName = providers.gradleProperty("ftvVersionName").orNull ?: "1.0.351"
+        versionCode = providers.gradleProperty("ftvVersionCode").orNull?.toInt() ?: 352
+        versionName = providers.gradleProperty("ftvVersionName").orNull ?: "1.0.352"
     }
     val upload = listOf("FTV_PLAY_UPLOAD_KEYSTORE", "FTV_PLAY_UPLOAD_STORE_PASSWORD",
         "FTV_PLAY_UPLOAD_KEY_ALIAS", "FTV_PLAY_UPLOAD_KEY_PASSWORD").map { System.getenv(it) }
