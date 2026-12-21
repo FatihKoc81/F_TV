@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
-adb install -r play/build/outputs/apk/debug/play-debug.apk
+shopt -s nullglob
+apks=(play/build/outputs/apk/debug/*.apk)
+test "${#apks[@]}" -eq 1
+adb install -r "${apks[0]}"
 adb shell wm size 1080x1920
 adb shell wm density 420
 adb shell settings put system accelerometer_rotation 0
