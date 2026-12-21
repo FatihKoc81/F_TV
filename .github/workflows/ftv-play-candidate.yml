@@ -16,10 +16,12 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-36'
+          accept-android-sdk-licenses: false
       - uses: gradle/actions/setup-gradle@v4
       - name: Build unsigned candidate
         run: |
-          sdkmanager "platforms;android-36"
           bash ./gradlew --no-daemon -p play bundleRelease
       - uses: actions/upload-artifact@v4
         with:
