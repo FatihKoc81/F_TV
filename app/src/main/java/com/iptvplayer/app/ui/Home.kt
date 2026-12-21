@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -977,12 +978,14 @@ private fun VerticalLabel(text: String) {
         val density = androidx.compose.ui.platform.LocalDensity.current
         val size = with(density) { (cell * 1.1f).toSp() }
         val line = with(density) { cell.toSp() }
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             chars.forEach { ch ->
-                Text(ch, color = Color.White, fontWeight = FontWeight.Black, maxLines = 1, softWrap = false, textAlign = TextAlign.Center,
-                    style = TextStyle(fontSize = size, lineHeight = line,
-                        lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(
-                            androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center, androidx.compose.ui.text.style.LineHeightStyle.Trim.Both)))
+                // Her harf tam bir hücre: harf hücreden taşsa da yer kaplamaz, son harf kesilmez (1.0.349'da son "0" ve ">" kayboluyordu)
+                Box(Modifier.height(cell).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Text(ch, color = Color.White, fontWeight = FontWeight.Black, maxLines = 1, softWrap = false, textAlign = TextAlign.Center,
+                        style = TextStyle(fontSize = size, lineHeight = line),
+                        modifier = Modifier.wrapContentSize(Alignment.Center, unbounded = true))
+                }
             }
         }
     }
