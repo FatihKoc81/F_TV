@@ -51,7 +51,8 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save
           script: bash listing-preview/capture.sh
       - name: Validate Play image dimensions
-        run: "$RUNNER_TEMP/ftv-graphics/bin/python" listing-preview/graphics.py --verify
+        run: |
+          "$RUNNER_TEMP/ftv-graphics/bin/python" listing-preview/graphics.py --verify
       - uses: actions/upload-artifact@v4
         with:
           name: F-TV-Play-store-images-352
