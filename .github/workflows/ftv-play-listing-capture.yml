@@ -23,6 +23,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Verify exact app source and prepare images
         run: |
+          git fetch --no-tags --depth=1 origin b0db66d01faf88219fa2bc0859ff9f227cb5f94a
           git diff --exit-code b0db66d01faf88219fa2bc0859ff9f227cb5f94a -- play
           bash ./gradlew --no-daemon -p play assembleDebug
           python3 -m venv "$RUNNER_TEMP/ftv-graphics"
