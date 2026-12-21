@@ -23,6 +23,24 @@ jobs:
       - name: Build unsigned candidate
         run: |
           bash ./gradlew --no-daemon -p play bundleRelease
+      - name: Assert independent Play package
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          import xml.etree.ElementTree as ET
+          import zipfile
+          expected = "com.fatihkoc.ftvplayer"
+          base = pathlib.Path("play/build/intermediates")
+          manifests = list(base.glob("merged_manifest/release/**/AndroidManifest.xml"))
+          assert manifests, "Merged release manifest is missing"
+          for manifest in manifests:
+              assert ET.parse(manifest).getroot().attrib["package"] == expected, manifest
+          bundles = list(pathlib.Path("play/build/outputs/bundle/release").glob("*.aab"))
+          assert len(bundles) == 1, bundles
+          with zipfile.ZipFile(bundles[0]) as bundle:
+              assert "base/manifest/AndroidManifest.xml" in bundle.namelist()
+              assert not any(p.startswith("META-INF/") and p.upper().endswith((".RSA", ".DSA", ".EC", ".SF")) for p in bundle.namelist()), "Candidate must remain unsigned"
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: F-TV-Play-Candidate-UNSIGNED

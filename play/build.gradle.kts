@@ -4,7 +4,7 @@ android {
     namespace = "com.iptvplayer.play"
     compileSdk = 36
     defaultConfig {
-        applicationId = "com.iptvplayer.app"
+        applicationId = "com.fatihkoc.ftvplayer"
         minSdk = 23
         targetSdk = 36
         versionCode = providers.gradleProperty("ftvVersionCode").orNull?.toInt() ?: 351
