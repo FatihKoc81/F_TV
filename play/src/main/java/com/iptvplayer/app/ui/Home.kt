@@ -280,6 +280,7 @@ object TvFocus {
     var revealHero: (() -> Boolean)? = null
     var recoverVisible: ((Boolean) -> Boolean)? = null
     var repairBrowseLeaf: ((Boolean) -> Boolean)? = null
+    var debugBrowseState: (() -> String)? = null
 
     fun recoverAfterVertical(down: Boolean) {
         // ComposeView may retain native focus when no Compose leaf is focused.
@@ -544,6 +545,20 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
     // A lazy detach must not cancel the work that restores input focus.
     var verticalJob by remember(kind) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var intendedIndex by remember(kind) { mutableIntStateOf(-1) }
+    var intendedKey by remember(kind) { mutableStateOf<Any?>(null) }
+    val pendingSnap = remember(kind) { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
+    val userMoved = remember { mutableStateOf(false) }
+    fun centerRow(lc: androidx.compose.ui.layout.LayoutCoordinates?) {
+        if (!wide || !userMoved.value || heroHasFocus.value || lc == null || !lc.isAttached) return
+        scrollJob?.cancel()
+        scrollJob = scope.launch {
+            if (!lc.isAttached) return@launch
+            val center = (navPx + listState.layoutInfo.viewportEndOffset) / 2f
+            val distance = lc.positionInRoot().y + lc.size.height / 2f - center
+            if (kotlin.math.abs(distance) > 2f) listState.animateScrollBy(distance,
+                androidx.compose.animation.core.tween(260, easing = androidx.compose.animation.core.LinearOutSlowInEasing))
+        }
+    }
     var verticalEpoch by remember(kind) { mutableIntStateOf(0) }
     var previousGenreIndex by remember(kind) { mutableIntStateOf(-1) }
     fun requester(item: androidx.compose.foundation.lazy.LazyListItemInfo): FocusRequester? =
@@ -573,15 +588,15 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
         val candidates = layout.visibleItemsInfo.filter {
             requester(it) != null && it.offset + it.size > layout.viewportStartOffset && it.offset < layout.viewportEndOffset
         }
-        val anchor = if (intendedIndex >= 0) intendedIndex else previousGenreIndex
+        val goal = intendedKey
+        val anchor = layout.visibleItemsInfo.firstOrNull { goal != null && it.key == goal }?.index
+            ?: if (intendedIndex >= 0) intendedIndex else previousGenreIndex
         val closest = if (anchor < 0) candidates
         else candidates.sortedWith(compareBy<androidx.compose.foundation.lazy.LazyListItemInfo>(
+            { if (goal != null && it.key == goal) 0 else 1 },
             { kotlin.math.abs(it.index - anchor) }, { if (down) -it.index else it.index }))
         for (item in closest) {
-            if (focusVisibleItem(item)) {
-                intendedIndex = -1
-                return true
-            }
+            if (focusVisibleItem(item)) return true
         }
         return false
     }
@@ -593,39 +608,59 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
             wide && intendedIndex >= 0 && !hasBrowseLeaf() &&
                 (verticalJob?.isActive == true || restoreInView(down))
         }
+        val debugState: () -> String = {
+            val visible = listState.layoutInfo.visibleItemsInfo
+            val tracked = visible.filter { requester(it) != null }.map { item ->
+                "${item.index}:${(item.key as? String)?.let(genreLeafTargets::get)?.hasLeaf()}"
+            }
+            "intendedIndex=$intendedIndex intendedKey=$intendedKey previousGenre=$previousGenreIndex " +
+                "focusedGenre=${focusedGenre.value} firstFocused=${firstRowHasFocus.value} heroFocused=${heroHasFocus.value} " +
+                "verticalActive=${verticalJob?.isActive} tracked=$tracked " +
+                "visible=${visible.map { it.index }} registry=${genreLeafTargets.size}"
+        }
         if (wide) {
             TvFocus.recoverVisible = recover
             TvFocus.repairBrowseLeaf = repairLeaf
+            if (com.iptvplayer.app.BuildConfig.DEBUG) TvFocus.debugBrowseState = debugState
         }
         onDispose {
+            if (TvFocus.debugBrowseState === debugState) TvFocus.debugBrowseState = null
             if (TvFocus.recoverVisible === recover) TvFocus.recoverVisible = null
             if (TvFocus.repairBrowseLeaf === repairLeaf) TvFocus.repairBrowseLeaf = null
         }
     }
     fun seekAndFocus(target: Int, down: Boolean, dir: androidx.compose.ui.focus.FocusDirection) {
         intendedIndex = target
+        intendedKey = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == target }?.key
+        pendingSnap.value = null
         scrollJob?.cancel()
         verticalJob?.cancel()
         verticalJob = scope.launch {
-            listState.scrollToItem(target)
-            repeat(4) {
-                androidx.compose.runtime.withFrameNanos { }
-                val entry = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == target }
-                if (entry != null && focusVisibleItem(entry)) {
-                    intendedIndex = -1
-                    return@launch
+            try {
+                listState.scrollToItem(target)
+                repeat(8) {
+                    androidx.compose.runtime.withFrameNanos { }
+                    val items = listState.layoutInfo.visibleItemsInfo
+                    val preferred = intendedKey
+                    val entry = if (preferred == null) items.firstOrNull { it.index == target }
+                        else items.firstOrNull { it.key == preferred }
+                    if (entry != null) {
+                        if (intendedKey == null) intendedKey = entry.key
+                        if (focusVisibleItem(entry)) return@launch
+                    }
                 }
-            }
-            if (!hasBrowseLeaf()) restoreInView(down)
-            else {
-                focusManager.moveFocus(dir)
-                if (hasBrowseLeaf()) intendedIndex = -1
+                if (!hasBrowseLeaf()) restoreInView(down)
+                else focusManager.moveFocus(dir)
+            } finally {
+                if (kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]?.isActive == true) {
+                    val row = pendingSnap.value
+                    pendingSnap.value = null
+                    centerRow(row)
+                }
             }
         }
     }
-    // 2026-12-03 (sahip videosu: açılışta sayfa aşağı kayıp sonra başa sıçrıyordu): kumandaya basılmadan önce gelen
-    // ilk odak (TV bazen ilk sırayı seçiyor) sayfayı kaydırmaz; büyük filme anında (animasyonsuz) dönülür
-    val userMoved = remember { mutableStateOf(false) }
+    // Do not scroll before the viewer has moved the remote.
     var lastVertical by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
     fun atTop() = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
     var rescueJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
@@ -669,7 +704,8 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
             return true
         }
         val layout = listState.layoutInfo
-        val focusedKey = if (firstRowHasFocus.value && kind != Tab.SERIES) "browse_top_films" else focusedGenre.value
+        val focusedKey = if (firstRowHasFocus.value && kind != Tab.SERIES) "browse_top_films"
+            else focusedGenre.value ?: genreLeafTargets.entries.firstOrNull { it.value.hasLeaf() }?.key
         val active = layout.visibleItemsInfo.firstOrNull { it.key == focusedKey }
         val step = if (down) 1 else -1
         val maxIndex = layout.totalItemsCount - 1
@@ -679,9 +715,14 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
             val index = active.index + step
             val key = layout.visibleItemsInfo.firstOrNull { it.index == index }?.key
             val neighbor = layout.visibleItemsInfo.firstOrNull { it.key == key }
-            if (neighbor != null && focusVisibleItem(neighbor)) {
-                intendedIndex = -1
-                return true
+            val entirelyVisible = neighbor != null && neighbor.offset >= layout.viewportStartOffset &&
+                neighbor.offset + neighbor.size <= layout.viewportEndOffset
+            if (entirelyVisible && neighbor != null) {
+                // Do not discard the target on its first focus event; composition
+                // and center-snap may recycle it before Android's next input frame.
+                intendedIndex = index
+                intendedKey = neighbor.key
+                if (focusVisibleItem(neighbor)) return true
             }
             seekAndFocus(index, down, dir)
             return true
@@ -696,19 +737,9 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
     }
     // Sahip 2026-12-16: seçilen sıra ekranın ORTASINA gelir (üst barın altı ile ekran altı arası); tek, yumuşak kaydırma.
     // Konum odak anında taze ölçülür; hızlı basışta yeni kaydırma kalan mesafeyi baştan hesaplar (zıplama yok)
-    val snap: (androidx.compose.ui.layout.LayoutCoordinates?) -> Unit = { lc ->
-        if (wide && userMoved.value && !heroHasFocus.value && lc != null && lc.isAttached) {
-            scrollJob?.cancel()
-            scrollJob = scope.launch {
-                fun delta(): Float {
-                    if (!lc.isAttached) return 0f
-                    val center = (navPx + listState.layoutInfo.viewportEndOffset) / 2f
-                    return lc.positionInRoot().y + lc.size.height / 2f - center
-                }
-                val d = delta()
-                if (kotlin.math.abs(d) > 2f) listState.animateScrollBy(d, androidx.compose.animation.core.tween(260, easing = androidx.compose.animation.core.LinearOutSlowInEasing))
-            }
-        }
+    val snap: (androidx.compose.ui.layout.LayoutCoordinates?) -> Unit = { coordinates ->
+        if (verticalJob?.isActive == true) pendingSnap.value = coordinates
+        else centerRow(coordinates)
     }
     // 2026-12-06 (sahip videosu: açılışta sayfa yine bir sıra aşağı kayıp geri sıçradı): kumandaya basılana kadar odak
     // değişimi ("görünür yap") listeyi hiç kaydırmaz

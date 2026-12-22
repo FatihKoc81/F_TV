@@ -77,7 +77,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             status = "windowFocus=${a.hasWindowFocus()} androidView=${a.currentFocus?.javaClass?.simpleName} " +
                 "uiMode=${a.resources.configuration.uiMode} composeRoot=${TvFocus.anyFocus} " +
                 "nav=${TvFocus.navFocused} hero=${TvFocus.hero != null} firstRow=${TvFocus.firstRowReady()} " +
-                "recovery=${TvFocus.recoverVisible != null}"
+                "recovery=${TvFocus.recoverVisible != null} browse={${TvFocus.debugBrowseState?.invoke()}}"
         }
         return status + " history=" + keyHistory.joinToString(" | ")
     }
