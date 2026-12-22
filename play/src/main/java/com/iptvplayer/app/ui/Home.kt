@@ -528,6 +528,8 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val density = androidx.compose.ui.platform.LocalDensity.current
     val navPx = with(density) { navHeight(wide).toPx() }
+    val screenBottomPx = with(density) { screenH.toPx() }
+    val screenCenterPx = (navPx + screenBottomPx) / 2f
     // Açılışta bazen sayfa kayık açılıyordu (TV ilk odağı bir sıraya verip sonra büyük filme dönünce iki kaydırma yarışıyordu):
     // tek kaydırma işi var, yenisi eskisini iptal eder; büyük film seçiliyken sayfa hep en başta durur
     var scrollJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
@@ -553,8 +555,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
         scrollJob?.cancel()
         scrollJob = scope.launch {
             if (!lc.isAttached) return@launch
-            val center = (navPx + listState.layoutInfo.viewportEndOffset) / 2f
-            val distance = lc.positionInRoot().y + lc.size.height / 2f - center
+            val distance = lc.positionInRoot().y + lc.size.height / 2f - screenCenterPx
             if (kotlin.math.abs(distance) > 2f) listState.animateScrollBy(distance,
                 androidx.compose.animation.core.tween(260, easing = androidx.compose.animation.core.LinearOutSlowInEasing))
         }
@@ -571,9 +572,19 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
     fun hasBrowseLeaf(): Boolean = TvFocus.navFocused || heroHasFocus.value || firstRowHasFocus.value ||
         genreLeafTargets.values.any { it.hasLeaf() }
 
+    fun focusedRowCoordinates(key: Any): androidx.compose.ui.layout.LayoutCoordinates? =
+        (key as? String)?.let(genreLeafTargets::get)?.coordinates()?.takeIf { it.isAttached }
+
+    fun isPhysicalRowVisible(key: Any): Boolean {
+        val coordinates = focusedRowCoordinates(key) ?: return false
+        val top = coordinates.positionInRoot().y
+        val bottom = top + coordinates.size.height
+        return top.isFinite() && top >= navPx - 3f && bottom <= screenBottomPx + 3f
+    }
+
     fun focusVisibleItem(item: androidx.compose.foundation.lazy.LazyListItemInfo): Boolean {
         val row = (item.key as? String)?.let(genreLeafTargets::get)
-        if (row != null) return row.focusVisibleLeaf()
+        if (row != null) return isPhysicalRowVisible(item.key) && row.focusVisibleLeaf()
         val target = requester(item) ?: return false
         runCatching { target.requestFocus() }
         return when (item.index) {
@@ -611,7 +622,9 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
         val debugState: () -> String = {
             val visible = listState.layoutInfo.visibleItemsInfo
             val tracked = visible.filter { requester(it) != null }.map { item ->
-                "${item.index}:${(item.key as? String)?.let(genreLeafTargets::get)?.hasLeaf()}"
+                val coordinate = focusedRowCoordinates(item.key)
+                "${item.index}:${(item.key as? String)?.let(genreLeafTargets::get)?.hasLeaf()}" +
+                    ":${coordinate?.positionInRoot()?.y}+${coordinate?.size?.height}"
             }
             "intendedIndex=$intendedIndex intendedKey=$intendedKey previousGenre=$previousGenreIndex " +
                 "focusedGenre=${focusedGenre.value} firstFocused=${firstRowHasFocus.value} heroFocused=${heroHasFocus.value} " +
@@ -637,7 +650,9 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
         verticalJob?.cancel()
         verticalJob = scope.launch {
             try {
-                listState.scrollToItem(target)
+                if (listState.layoutInfo.visibleItemsInfo.none { it.index == target }) {
+                    listState.scrollToItem(target)
+                }
                 repeat(8) {
                     androidx.compose.runtime.withFrameNanos { }
                     val items = listState.layoutInfo.visibleItemsInfo
@@ -646,7 +661,19 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
                         else items.firstOrNull { it.key == preferred }
                     if (entry != null) {
                         if (intendedKey == null) intendedKey = entry.key
-                        if (focusVisibleItem(entry)) return@launch
+                        val coordinate = focusedRowCoordinates(entry.key)
+                        if (coordinate != null) {
+                            val distance = coordinate.positionInRoot().y + coordinate.size.height / 2f - screenCenterPx
+                            if (distance.isFinite() && kotlin.math.abs(distance) > 4f) {
+                                // Bring the actual composed row above clipping first. Request
+                                // focus only after its physical layout has been updated.
+                                listState.animateScrollBy(distance,
+                                    androidx.compose.animation.core.tween(180, easing = androidx.compose.animation.core.LinearOutSlowInEasing))
+                                androidx.compose.runtime.withFrameNanos { }
+                            }
+                        }
+                        val fresh = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == entry.key }
+                        if (fresh != null && focusVisibleItem(fresh)) return@launch
                     }
                 }
                 if (!hasBrowseLeaf()) restoreInView(down)
@@ -1174,7 +1201,11 @@ private fun VerticalLabel(text: String) {
     }
 }
 
-private class TvRowFocusHandle(val hasLeaf: () -> Boolean, val focusVisibleLeaf: () -> Boolean)
+private class TvRowFocusHandle(
+    val hasLeaf: () -> Boolean,
+    val focusVisibleLeaf: () -> Boolean,
+    val coordinates: () -> androidx.compose.ui.layout.LayoutCoordinates?,
+)
 
 /** Kart sırası: TV'de odaklanan kart yataya genişler, altında bilgisi görünür. */
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
@@ -1246,7 +1277,7 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
                 false
             }
             currentOnRowHandle.value?.invoke(TvRowFocusHandle(
-                { focusedCardKey != null || headerLeafFocused }, requestVisible))
+                { focusedCardKey != null || headerLeafFocused }, requestVisible, { rowCoords }))
         }
         onDispose { if (trackCards) currentOnRowHandle.value?.invoke(null) }
     }
