@@ -15,6 +15,7 @@ import androidx.lifecycle.ViewModelProvider
 import com.iptvplayer.app.data.Channel
 import com.iptvplayer.app.ui.MainViewModel
 import com.iptvplayer.app.ui.NoPoster
+import com.iptvplayer.app.ui.TvFocus
 import java.io.File
 
 /** Android-test APK only. Never bundles a stream, real playlist, or catalog into F TV. */
@@ -67,6 +68,20 @@ class TvPopulatedNavigationFixture : Instrumentation() {
     }
 
     private data class Focus(val bounds: Rect, val label: String)
+    private lateinit var runningActivity: MainActivity
+    private val keyHistory = ArrayDeque<String>()
+    private fun diagnostics(): String {
+        var status = "unset"
+        if (::runningActivity.isInitialized) runOnMainSync {
+            val a = runningActivity
+            status = "windowFocus=${a.hasWindowFocus()} androidView=${a.currentFocus?.javaClass?.simpleName} " +
+                "uiMode=${a.resources.configuration.uiMode} composeRoot=${TvFocus.anyFocus} " +
+                "nav=${TvFocus.navFocused} hero=${TvFocus.hero != null} firstRow=${TvFocus.firstRowReady()} " +
+                "recovery=${TvFocus.recoverVisible != null}"
+        }
+        return status + " history=" + keyHistory.joinToString(" | ")
+    }
+
     private val fixtureCardPattern = Regex("Fixture Film ([0-9]+)-([0-9]+)")
     private data class CardId(val row: Int, val item: Int)
     private data class Scene(val focus: Focus?, val labels: Set<String>, val playButtons: List<Rect> = emptyList(),
@@ -116,7 +131,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             SystemClock.sleep(125)
             result = scene()
         }
-        kotlin.check(check(result)) { "TV scene did not settle ($expectation); actualCard=${card(result)}; focused=${result.focus}; labels=${result.labels.take(20)}" }
+        kotlin.check(check(result)) { "TV scene did not settle ($expectation); actualCard=${card(result)}; focused=${result.focus}; labels=${result.labels.take(20)}; ${diagnostics()}" }
         return result
     }
 
@@ -136,8 +151,15 @@ class TvPopulatedNavigationFixture : Instrumentation() {
     }
 
     private fun key(code: Int): Scene {
+        val before = scene()
+        val description = "key=$code before=${before.focus} id=${card(before)}"
+        if (keyHistory.size == 12) keyHistory.removeFirst()
+        keyHistory.addLast(description)
         sendKeyDownUpSync(code)
-        return settledFocus("settled DPAD key $code")
+        return settledFocus("settled DPAD key $code").also { after ->
+            keyHistory.removeLast()
+            keyHistory.addLast("$description after=${after.focus} id=${card(after)}")
+        }
     }
 
     override fun onStart() {
@@ -145,6 +167,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             check(targetContext.packageManager.hasSystemFeature("android.software.leanback"))
             val activity = startActivitySync(Intent(targetContext, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+            runningActivity = activity
             catalog(activity)
             until { it.labels.any { label -> label.contains("Oynat") } && it.focus != null }
             val heroLabel = { state: Scene -> state.labels.any { it == "Oynat" } }
