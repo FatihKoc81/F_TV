@@ -1,0 +1,69 @@
+name: Sign exact tested F TV Play AAB
+on:
+  push:
+    branches: [release/sign-verified-ftv-play-355]
+    paths: [.github/workflows/ftv-sign-only.yml, play/ci-sign-pinned-aab.sh]
+permissions:
+  actions: read
+  contents: read
+concurrency: sign-verified-ftv-play-355
+env:
+  SOURCE_RUN: "51170336691"
+  SOURCE_SHA: "505a1cb0b91df8855749ee1d5163ceeb343308be"
+  SOURCE_ARTIFACT: "17596085889"
+  SOURCE_ZIP_SHA256: "ccffcca5cf769b47cdc5b8a0702dcb779f6dee275ed3adcf0d37ead5ab1c8f92"
+  SOURCE_AAB_SHA256: "687585955291c1aed737424cdf279f32822096cf87c0cbf64576640ee63d7e02"
+  FTV_UPLOAD_CERT_SHA256: "274BF145E8A7F9E4F6C2A9F94B68769449BE9A91BDFB2D7BB34A56BDE7402B8B"
+jobs:
+  sign:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: play/ci-sign-pinned-aab.sh
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Authenticate exact source run and unsigned bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_RUN" =~ ^[0-9]+$ && "$SOURCE_ARTIFACT" =~ ^[0-9]+$ ]]
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ && "$SOURCE_ZIP_SHA256" =~ ^[0-9a-f]{64}$ && "$SOURCE_AAB_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          work="$RUNNER_TEMP/ftv-sign"
+          mkdir -m 700 "$work"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" |
+            jq -e --arg sha "$SOURCE_SHA" '.head_sha == $sha and .status == "completed" and .conclusion == "success"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$SOURCE_ARTIFACT" |
+            jq -e --argjson run "$SOURCE_RUN" --arg sha "$SOURCE_SHA" --arg digest "sha256:$SOURCE_ZIP_SHA256" \
+              '.workflow_run.id == $run and .workflow_run.head_sha == $sha and .digest == $digest and .expired == false and .name == "F-TV-Play-Candidate-UNSIGNED"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$SOURCE_ARTIFACT/zip" > "$work/source.zip"
+          printf '%s  %s\n' "$SOURCE_ZIP_SHA256" "$work/source.zip" | sha256sum -c -
+          python3 - "$work" <<'PY'
+          import pathlib, sys, zipfile
+          work=pathlib.Path(sys.argv[1])
+          with zipfile.ZipFile(work/"source.zip") as archive:
+              assert archive.namelist()==["FTVPlayCandidate-release.aab"]
+              original=archive.read("FTVPlayCandidate-release.aab")
+              (work/"unsigned.aab").write_bytes(original)
+          with zipfile.ZipFile(work/"unsigned.aab") as bundle:
+              assert "base/manifest/AndroidManifest.xml" in bundle.namelist()
+              assert not any(n.upper().startswith("META-INF/") and n.upper().endswith((".SF",".RSA",".DSA",".EC")) for n in bundle.namelist())
+          PY
+          printf '%s  %s\n' "$SOURCE_AAB_SHA256" "$work/unsigned.aab" | sha256sum -c -
+      - name: Sign using the pinned F TV Play upload certificate
+        env:
+          F_TV_PLAY_UPLOAD_P12_B64: ${{ secrets.F_TV_PLAY_UPLOAD_P12_B64 }}
+          F_TV_PLAY_UPLOAD_PASSWORD: ${{ secrets.F_TV_PLAY_UPLOAD_PASSWORD }}
+        run: bash play/ci-sign-pinned-aab.sh "$RUNNER_TEMP/ftv-sign/unsigned.aab" "$RUNNER_TEMP/ftv-sign/F-TV-1.0.355-PLAY-SIGNED.aab"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: F-TV-1.0.355-PLAY-SIGNED
+          path: ${{ runner.temp }}/ftv-sign/F-TV-1.0.355-PLAY-SIGNED.aab
+          if-no-files-found: error
+          retention-days: 3
