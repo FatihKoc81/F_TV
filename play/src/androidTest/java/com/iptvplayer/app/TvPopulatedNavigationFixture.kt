@@ -14,6 +14,7 @@ import androidx.compose.runtime.MutableState
 import androidx.lifecycle.ViewModelProvider
 import com.iptvplayer.app.data.Channel
 import com.iptvplayer.app.ui.MainViewModel
+import com.iptvplayer.app.ui.NoPoster
 import java.io.File
 
 /** Android-test APK only. Never bundles a stream, real playlist, or catalog into F TV. */
@@ -29,20 +30,26 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             .get(vm) as MutableState<T>
 
     private fun catalog(activity: MainActivity) {
-        val art = File(targetContext.cacheDir, "synthetic-focus-fixture.png")
-        Bitmap.createBitmap(256, 144, Bitmap.Config.ARGB_8888).apply {
-            eraseColor(Color.rgb(88, 20, 33))
-            art.outputStream().use { check(compress(Bitmap.CompressFormat.PNG, 100, it)) }
-            recycle()
+        fun artwork(name: String, width: Int, height: Int): String {
+            val art = File(targetContext.cacheDir, name)
+            Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply {
+                eraseColor(Color.rgb(88, 20, 33))
+                art.outputStream().use { check(compress(Bitmap.CompressFormat.PNG, 100, it)) }
+                recycle()
+            }
+            return android.net.Uri.fromFile(art).toString()
         }
-        val image = android.net.Uri.fromFile(art).toString()
+        // TV rejects measured landscape images as posters; use realistic dimensions
+        // so asynchronous image measurement cannot remove fixture cards mid-key.
+        val poster = artwork("synthetic-focus-poster.png", 144, 216)
+        val backdrop = artwork("synthetic-focus-backdrop.png", 256, 144)
         val items = List(8) { row ->
             val group = "Fixture Sıra ${row + 1}"
             group to List(12) { index ->
                 Channel(
                     name = "Fixture Film ${row + 1}-${index + 1}",
                     url = "https://fixture.invalid/movie/${row + 1}/${index + 1}.mp4",
-                    logo = image, backdrop = image, group = group, genres = listOf(group),
+                    logo = poster, backdrop = backdrop, group = group, genres = listOf(group),
                     kind = "movie", year = 2025, score = 8.1, votes = 40_000
                 )
             }
@@ -175,6 +182,40 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                 }
                 check(heroLabel(state) && state.heroFocused()) { "UP did not recover hero focus" }
             }
+            // Independently exercise the real asynchronous bad-poster path:
+            // invalidate a *preceding* image, not the next expected card.
+            var dynamic = scene()
+            repeat(9) {
+                if ((card(dynamic)?.row ?: 0) < 2) dynamic = key(KeyEvent.KEYCODE_DPAD_DOWN)
+            }
+            var stable = requireNotNull(card(dynamic)) { "No lower card for asynchronous poster regression" }
+            check(stable.row >= 2 && stable.item < 11)
+            if (stable.item == 1) {
+                val second = CardId(stable.row, 2)
+                key(KeyEvent.KEYCODE_DPAD_RIGHT)
+                dynamic = until("find second card before rejecting preceding poster") { card(it) == second }
+                stable = requireNotNull(card(dynamic))
+            }
+            val rejected = CardId(stable.row, stable.item - 1)
+            val rejectedTitle = "Fixture Film ${rejected.row}-${rejected.item}"
+            check(rejectedTitle in dynamic.labels) { "Rejected sample was not visible before refresh: $rejected" }
+            runOnMainSync {
+                NoPoster.measured(Channel(name = rejectedTitle,
+                    url = "https://fixture.invalid/movie/${rejected.row}/${rejected.item}.mp4", kind = "movie"),
+                    256, 144)
+            }
+            until("preceding poster removed asynchronously, current card retained") {
+                rejectedTitle !in it.labels && card(it) == stable
+            }
+            val adjacent = CardId(stable.row, stable.item + 1)
+            key(KeyEvent.KEYCODE_DPAD_RIGHT)
+            until("RIGHT after rejected predecessor $stable → $adjacent") { card(it) == adjacent }
+            key(KeyEvent.KEYCODE_DPAD_LEFT)
+            dynamic = until("LEFT after rejected predecessor $adjacent → $stable") { card(it) == stable }
+            repeat(14) {
+                if (!dynamic.heroFocused()) dynamic = key(KeyEvent.KEYCODE_DPAD_UP)
+            }
+            check(dynamic.heroFocused()) { "UP did not recover after asynchronous poster rejection" }
             // Stress rapid mixed keys separately: exact asynchronous ordering is
             // deliberately not assumed, but the UI must keep focus and recover UP.
             repeat(5) {
@@ -189,7 +230,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             }
             check(stressed.heroFocused()) { "UP did not recover after rapid mixed keys; focus=${stressed.focus}" }
             finish(Activity.RESULT_OK, Bundle().apply {
-                putString("stream", "Populated TV navigation passed: three deep-row/recycled-hero cycles with horizontal navigation.\nRapid mixed keys did not lock focus; UP recovered the hero.\n")
+                putString("stream", "Populated TV navigation passed: three deep-row/recycled-hero cycles with horizontal navigation.\nAsynchronous bad poster removed; exact surviving neighbors remained navigable.\nRapid mixed keys did not lock focus; UP recovered the hero.\n")
             })
         } catch (error: Throwable) {
             finish(Activity.RESULT_CANCELED, Bundle().apply { putString("stream", android.util.Log.getStackTraceString(error)) })

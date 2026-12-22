@@ -536,6 +536,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
     // A lazy detach must not cancel the work that restores input focus.
     var verticalJob by remember(kind) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var intendedIndex by remember(kind) { mutableIntStateOf(-1) }
+    var verticalEpoch by remember(kind) { mutableIntStateOf(0) }
     var previousGenreIndex by remember(kind) { mutableIntStateOf(-1) }
     fun requester(item: androidx.compose.foundation.lazy.LazyListItemInfo): FocusRequester? =
         (item.key as? String)?.let(genreFocusTargets::get)
@@ -628,6 +629,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
         }
     }
     fun vertical(down: Boolean): Boolean {
+        verticalEpoch++
         val dir = if (down) androidx.compose.ui.focus.FocusDirection.Down else androidx.compose.ui.focus.FocusDirection.Up
         // büyük film seçiliyken yukarı: sayfa başta değilse önce başa al
         if (!down && heroHasFocus.value && !atTop()) { scrollTop(); return true }
@@ -790,7 +792,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
                         }
                     }
                     ExpandRow(genreLabel(genre), list, wide, pad, firstFocus = rowEntry,
-                        onAll = { vm.openGenre(genre) }, onRowFocus = { hasFocus ->
+                        onAll = { vm.openGenre(genre) }, verticalEpoch = { verticalEpoch }, onRowFocus = { hasFocus ->
                             if (wide && hasFocus) {
                                 focusedGenre.value = key
                                 listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }?.let { previousGenreIndex = it.index }
@@ -1114,7 +1116,7 @@ private fun VerticalLabel(text: String) {
 @Composable
 private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp, numbered: Boolean = false,
                       firstFocus: FocusRequester? = null, firstReady: androidx.compose.runtime.MutableState<Boolean>? = null,
-                      onAll: (() -> Unit)? = null, showHeader: Boolean = true, topGap: Dp = 0.dp, rowHeight: Dp? = null, onRowFocus: ((Boolean) -> Unit)? = null, onOpen: (Channel) -> Unit) {
+                      onAll: (() -> Unit)? = null, showHeader: Boolean = true, topGap: Dp = 0.dp, rowHeight: Dp? = null, verticalEpoch: (() -> Int)? = null, onRowFocus: ((Boolean) -> Unit)? = null, onOpen: (Channel) -> Unit) {
     var focused by remember(list) { mutableIntStateOf(-1) }
     // TV: ekranda tam 8 kart; sağda ve solda eşit boşluk, kartlar arası eşit aralık (sahip isteği 2026-11-30)
     val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
@@ -1149,25 +1151,44 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
     // A wide catalog row can move on screen while focus changes, so directional
     // geometry alone can select a different card after the previous scroll.
     val trackCards = wide && onRowFocus != null
-    val cardFocus = remember(shown, trackCards, firstReq) {
-        if (trackCards) List(shown.size) { index -> if (index == 0) firstReq else FocusRequester() }
-        else emptyList()
-    }
-    var horizontalJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-    fun stepCard(from: Int, step: Int): Boolean {
-        val target = from + step
-        val requester = cardFocus.getOrNull(target) ?: return false
-        horizontalJob?.cancel()
-        if (rowState.layoutInfo.visibleItemsInfo.any { it.index == target }) {
-            runCatching { requester.requestFocus() }
-            if (focused == target) return true
+    val cardKeys = remember(shown, trackCards) {
+        if (!trackCards) emptyList()
+        else {
+            val occurrences = mutableMapOf<String, Int>()
+            shown.map { c ->
+                val ordinal = occurrences.getOrDefault(c.url, 0)
+                occurrences[c.url] = ordinal + 1
+                "${c.url}#ftv-card-$ordinal"
+            }
         }
+    }
+    val latestCardKeys = androidx.compose.runtime.rememberUpdatedState(cardKeys)
+    val attachedCards = remember { mutableMapOf<String, FocusRequester>() }
+    var focusedCardKey by remember { mutableStateOf<String?>(null) }
+    var horizontalJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    fun stepCard(from: String, step: Int): Boolean {
+        val ids = latestCardKeys.value
+        val fromIndex = ids.indexOf(from)
+        val target = ids.getOrNull(fromIndex + step) ?: return false
+        if (fromIndex < 0) return false
+        val epoch = verticalEpoch?.invoke()
+        horizontalJob?.cancel()
         horizontalJob = rowScope.launch {
-            rowState.scrollToItem(target)
-            androidx.compose.runtime.withFrameNanos { }
-            // A UP/DOWN pressed during an offscreen seek must not pull selection back.
-            if (focused == from || focused == -1 && rowState.layoutInfo.visibleItemsInfo.any { it.index == from }) {
-                runCatching { requester.requestFocus() }
+            repeat(6) {
+                if (verticalEpoch?.invoke() != epoch) return@launch
+                val currentIndex = latestCardKeys.value.indexOf(target)
+                if (currentIndex < 0) return@launch
+                val visible = rowState.layoutInfo.visibleItemsInfo.any { it.key == target }
+                val entry = attachedCards[target]
+                if (!visible || entry == null) {
+                    rowState.scrollToItem(currentIndex)
+                }
+                androidx.compose.runtime.withFrameNanos { }
+                if (verticalEpoch?.invoke() != epoch) return@launch
+                if (rowState.layoutInfo.visibleItemsInfo.any { it.key == target }) {
+                    runCatching { attachedCards[target]?.requestFocus() }
+                    if (focusedCardKey == target) return@launch
+                }
             }
         }
         return true
@@ -1181,9 +1202,8 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
         }.onGloballyPositioned { rowCoords = it }
          .onFocusChanged {
             onRowFocus?.invoke(it.hasFocus)
-            if (!it.hasFocus) horizontalJob?.cancel()
             if (it.hasFocus) snapRow(rowCoords)
-            else if (wide && rowState.firstVisibleItemIndex > 0) rowScope.launch { rowState.scrollToItem(0) }
+            else if (wide && !trackCards && rowState.firstVisibleItemIndex > 0) rowScope.launch { rowState.scrollToItem(0) }
         }.then(if (trackCards) Modifier.focusGroup() else Modifier)) {
         if (showHeader) Row(Modifier.fillMaxWidth().then(if (wide) Modifier.height(ROW_HEADER_TV) else Modifier).padding(start = pad, end = if (wide) pad else pad / 2), verticalAlignment = Alignment.CenterVertically) {
             Text(if (numbered) "🔥 $title" else title, style = if (wide) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
@@ -1212,7 +1232,20 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
                 .focusProperties { if (wide) enter = { if (rowState.firstVisibleItemIndex == 0) firstReq else FocusRequester.Default } },
             contentPadding = PaddingValues(start = if (wide) 6.dp else pad, end = if (wide) 6.dp else pad, top = if (wide && rowHeight != null) 3.dp else 6.dp, bottom = if (wide && rowHeight != null) 1.dp else 6.dp), horizontalArrangement = Arrangement.spacedBy(gap),
             verticalAlignment = Alignment.Bottom) {
-            itemsIndexed(shown) { i, c ->
+            itemsIndexed(shown, key = if (trackCards) ({ i, _ -> cardKeys[i] }) else null) { i, c ->
+                val cardKey = if (trackCards) cardKeys[i] else null
+                val cardEntry = if (cardKey != null) remember(cardKey, i == 0, firstReq) {
+                    if (i == 0) firstReq else FocusRequester()
+                } else null
+                if (cardKey != null && cardEntry != null) {
+                    androidx.compose.runtime.DisposableEffect(cardKey, cardEntry) {
+                        attachedCards[cardKey] = cardEntry
+                        onDispose {
+                            if (attachedCards[cardKey] === cardEntry) attachedCards.remove(cardKey)
+                            if (focusedCardKey == cardKey) focusedCardKey = null
+                        }
+                    }
+                }
                 if (i == 0 && firstReady != null) androidx.compose.runtime.DisposableEffect(Unit) { firstReady.value = true; onDispose { firstReady.value = false } }
                 // Sahip 2026-12-19 ("bastığın zaman görüntü değişiyor, büyük ekranda tamamını göstermiyor"): seçilen kart genişleyip
                 // geniş (kırpılmış) resme geçmez; afişin tamamı kalır, kart yalnız büyür ve beyaz çerçeve alır (tvCard)
@@ -1226,7 +1259,7 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
                     Box(
                         Modifier.width(w).height(h)
                             .onFocusChanged {
-                                if (it.hasFocus) { focused = i; if (wide) rowScope.launch {
+                                if (it.hasFocus) { focused = i; if (cardKey != null) focusedCardKey = cardKey; if (wide) rowScope.launch {
                                     // Sahip 2026-12-15 ("tüm sıra hareket ediyor, etmesin"): sıra yerinde durur; yalnız seçilen kart genişler,
                                     // önceki eski hâline döner. Genişleyen kart ekrandan taşacaksa sıra yalnız taşan kadar kayar.
                                     val info = rowState.layoutInfo
@@ -1244,16 +1277,19 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
                                         over > 0f -> rowState.scrollBy(over)
                                     }
                                 } }
-                                else if (focused == i) focused = -1
+                                else {
+                                    if (focused == i) focused = -1
+                                    if (cardKey != null && focusedCardKey == cardKey) focusedCardKey = null
+                                }
                             }
                             // Başlık gizliyse "Tümünü Gör" yok: oraya geçmeye çalışmak uygulamayı çökertiyordu (1.0.157, son karttan sağa basınca)
 
                             .then(when {
-                                trackCards -> Modifier.focusRequester(cardFocus[i]).onPreviewKeyEvent { event ->
+                                cardKey != null && cardEntry != null -> Modifier.focusRequester(cardEntry).onPreviewKeyEvent { event ->
                                     if (event.type != androidx.compose.ui.input.key.KeyEventType.KeyDown) return@onPreviewKeyEvent false
                                     when (event.key) {
-                                        androidx.compose.ui.input.key.Key.DirectionLeft -> stepCard(i, -1)
-                                        androidx.compose.ui.input.key.Key.DirectionRight -> stepCard(i, 1)
+                                        androidx.compose.ui.input.key.Key.DirectionLeft -> stepCard(cardKey, -1)
+                                        androidx.compose.ui.input.key.Key.DirectionRight -> stepCard(cardKey, 1)
                                         else -> false
                                     }
                                 }
