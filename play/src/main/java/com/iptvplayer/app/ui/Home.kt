@@ -265,7 +265,7 @@ object TvFocus {
     /** Ekran kapanınca eski ekranın odak bağlantıları bırakılır (yoksa eski ekran ve katalog bellekte kalıyordu). */
     fun reset() {
         anyFocus = false; navFocused = false
-        hero = null; firstRow = null; firstRowReady = { false }; revealHero = null
+        hero = null; firstRow = null; firstRowReady = { false }; revealHero = null; recoverVisible = null
         fallback = null; fallbackReady = { false }
     }
 
@@ -277,6 +277,7 @@ object TvFocus {
     var firstRowReady: () -> Boolean = { false }
     /** Scroll back to a lazy hero that is no longer composed. */
     var revealHero: (() -> Boolean)? = null
+    var recoverVisible: ((Boolean) -> Boolean)? = null
     /** Ekrandaki başka ızgara (Canlı TV vb.) ilk öğesi. */
     var fallback: FocusRequester? = null
     var fallbackReady: () -> Boolean = { false }
@@ -296,6 +297,7 @@ object TvFocus {
     }
 
     fun recover(down: Boolean): Boolean {
+        if (recoverVisible?.invoke(down) == true) return true
         if (down && firstRowReady() && request(firstRow) { anyFocus }) return true
         if (request(hero) { anyFocus }) return true
         return fallbackReady() && request(fallback) { anyFocus }
@@ -529,6 +531,68 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
     // Keep a stable LazyColumn key and use actual focus, not firstVisibleItemIndex.
     val focusedGenre = remember(kind) { mutableStateOf<String?>(null) }
     val genreFocusTargets = remember(kind) { mutableMapOf<String, FocusRequester>() }
+    // Focus recovery is a separate transaction from decorative scroll/row centering.
+    // A lazy detach must not cancel the work that restores input focus.
+    var verticalJob by remember(kind) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var intendedIndex by remember(kind) { mutableIntStateOf(-1) }
+    var previousGenreIndex by remember(kind) { mutableIntStateOf(-1) }
+    fun requester(item: androidx.compose.foundation.lazy.LazyListItemInfo): FocusRequester? =
+        (item.key as? String)?.let(genreFocusTargets::get)
+            ?: when {
+                item.index == 0 && heroReady.value -> firstFocus
+                item.index == 1 && rowReady.value -> rowFocus
+                else -> null
+            }
+    fun restoreInView(down: Boolean): Boolean {
+        val layout = listState.layoutInfo
+        val candidates = layout.visibleItemsInfo.filter {
+            requester(it) != null && it.offset + it.size > layout.viewportStartOffset && it.offset < layout.viewportEndOffset
+        }
+        val anchor = if (intendedIndex >= 0) intendedIndex else previousGenreIndex
+        val closest = if (anchor < 0) candidates
+        else candidates.sortedWith(compareBy<androidx.compose.foundation.lazy.LazyListItemInfo>(
+            { kotlin.math.abs(it.index - anchor) }, { if (down) -it.index else it.index }))
+        for (item in closest) {
+            val target = requester(item) ?: continue
+            runCatching { target.requestFocus() }
+            if (TvFocus.anyFocus) {
+                intendedIndex = -1
+                return true
+            }
+        }
+        return false
+    }
+    androidx.compose.runtime.DisposableEffect(listState, wide) {
+        val recover: (Boolean) -> Boolean = { down ->
+            wide && (verticalJob?.isActive == true || restoreInView(down))
+        }
+        if (wide) TvFocus.recoverVisible = recover
+        onDispose { if (TvFocus.recoverVisible === recover) TvFocus.recoverVisible = null }
+    }
+    fun seekAndFocus(target: Int, down: Boolean, dir: androidx.compose.ui.focus.FocusDirection) {
+        intendedIndex = target
+        scrollJob?.cancel()
+        verticalJob?.cancel()
+        verticalJob = scope.launch {
+            listState.scrollToItem(target)
+            repeat(4) {
+                androidx.compose.runtime.withFrameNanos { }
+                val entry = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == target }
+                val wanted = entry?.let(::requester)
+                if (entry != null && wanted != null) {
+                    runCatching { wanted.requestFocus() }
+                    if (TvFocus.anyFocus && (entry.key == focusedGenre.value ||
+                          entry.index == 0 && heroHasFocus.value ||
+                          entry.index == 1 && (firstRowHasFocus.value || !heroHasFocus.value && !TvFocus.navFocused))) {
+                        intendedIndex = -1
+                        return@launch
+                    }
+                }
+            }
+            if (!TvFocus.anyFocus) restoreInView(down)
+            else focusManager.moveFocus(dir)
+        }
+    }
     // 2026-12-03 (sahip videosu: açılışta sayfa aşağı kayıp sonra başa sıçrıyordu): kumandaya basılmadan önce gelen
     // ilk odak (TV bazen ilk sırayı seçiyor) sayfayı kaydırmaz; büyük filme anında (animasyonsuz) dönülür
     val userMoved = remember { mutableStateOf(false) }
@@ -588,28 +652,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
                 runCatching { neighbor.requestFocus() }
                 if (focusedGenre.value == key) return true
             }
-            scrollJob?.cancel()
-            scrollJob = scope.launch {
-                listState.scrollToItem(index)
-                androidx.compose.runtime.withFrameNanos { }
-                val revealedKey = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }?.key as? String
-                val revealedGenre = revealedKey?.let(genreFocusTargets::get)
-                when {
-                    revealedGenre != null -> {
-                        runCatching { revealedGenre.requestFocus() }
-                        if (focusedGenre.value != revealedKey) focusManager.moveFocus(dir)
-                    }
-                    index == 0 && heroReady.value -> {
-                        runCatching { firstFocus.requestFocus() }
-                        if (!heroHasFocus.value) focusManager.moveFocus(dir)
-                    }
-                    index == 1 && rowReady.value -> {
-                        runCatching { rowFocus.requestFocus() }
-                        if (!firstRowHasFocus.value) focusManager.moveFocus(dir)
-                    }
-                    else -> focusManager.moveFocus(dir)
-                }
-            }
+            seekAndFocus(index, down, dir)
             return true
         }
         if (focusManager.moveFocus(dir)) return true
@@ -617,12 +660,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
         if (maxIndex < 0) return false
         val target = (current + step).coerceIn(0, maxIndex)
         if (target == current && (down || atTop())) return false
-        scrollJob?.cancel()
-        scrollJob = scope.launch {
-            listState.scrollToItem(target)
-            androidx.compose.runtime.withFrameNanos { }
-            focusManager.moveFocus(dir)
-        }
+        seekAndFocus(target, down, dir)
         return true
     }
     // Sahip 2026-12-16: seçilen sıra ekranın ORTASINA gelir (üst barın altı ile ekran altı arası); tek, yumuşak kaydırma.
@@ -752,8 +790,10 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
                     }
                     ExpandRow(genreLabel(genre), list, wide, pad, firstFocus = rowEntry,
                         onAll = { vm.openGenre(genre) }, onRowFocus = { hasFocus ->
-                            if (wide && hasFocus) focusedGenre.value = key
-                            else if (focusedGenre.value == key) focusedGenre.value = null
+                            if (wide && hasFocus) {
+                                focusedGenre.value = key
+                                listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }?.let { previousGenreIndex = it.index }
+                            } else if (focusedGenre.value == key) focusedGenre.value = null
                         }, onOpen = open)
                 }
             }

@@ -40,6 +40,12 @@ class MainActivity : ComponentActivity() {
             }
             return true
         }
+        if (event.action == android.view.KeyEvent.ACTION_DOWN &&
+            (event.keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN || event.keyCode == android.view.KeyEvent.KEYCODE_DPAD_UP) &&
+            (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK) ==
+                android.content.res.Configuration.UI_MODE_TYPE_TELEVISION) {
+            deferTvFocusRecovery(event.keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN)
+        }
         // Kumanda (2026-11-30): ekranda hiçbir şey seçili değilken ok/OK tuşu boşa gitmesin;
         // aşağı ok ilk sıranın ilk filmine, diğerleri büyük filmin Oynat düğmesine götürür
         // Üst bardan aşağı ok: her zaman büyük filme (ana sayfa) ya da ilk kanala (Canlı TV) iner
@@ -53,6 +59,24 @@ class MainActivity : ComponentActivity() {
             if (nav && com.iptvplayer.app.ui.TvFocus.recover(down)) return true
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    private var tvRecovery: Runnable? = null
+    private fun deferTvFocusRecovery(down: Boolean) {
+        val view = window.decorView
+        tvRecovery?.let(view::removeCallbacks)
+        val task = Runnable {
+            if (!isFinishing && !isDestroyed && appStarted && hasWindowFocus() &&
+                !vm.searchOpen && !vm.settingsOpen && vm.details == null && !vm.showStudio &&
+                vm.message == null && vm.updateMessage == null &&
+                !com.iptvplayer.app.ui.TvFocus.anyFocus) {
+                com.iptvplayer.app.ui.TvFocus.recover(down)
+            }
+        }
+        tvRecovery = task
+        // Native and Compose focus can both be unsettled during the lazy scroll.
+        view.postDelayed(task, 300)
+        view.postDelayed(task, 650)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -101,6 +125,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        tvRecovery?.let(window.decorView::removeCallbacks)
+        tvRecovery = null
         super.onDestroy()
         // Kapanan ekranın odak bağlantıları bırakılır: yoksa eski ekran ve tüm katalog bellekte kalıp ikinci açılışta TV'nin
         // belleği iki katalog taşıyordu
