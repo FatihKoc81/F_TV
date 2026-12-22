@@ -90,6 +90,8 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.horizontalScroll
@@ -523,6 +525,10 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
     val pinnedGenres = remember(vm.homeGenres, vm.allSeries, vm.allFilms) { com.iptvplayer.app.Brand.pinRows(vm.homeGenres, vm.allSeries + vm.allFilms + vm.streamAll) }
     val pinnedSeries = remember(vm.seriesSections, vm.allSeries) { com.iptvplayer.app.Brand.pinRows(vm.seriesSections, vm.allSeries + vm.streamAll) }
     val firstRowHasFocus = remember { mutableStateOf(false) }
+    // The viewport may show a preceding row while focus is centered on another one.
+    // Keep a stable LazyColumn key and use actual focus, not firstVisibleItemIndex.
+    val focusedGenre = remember(kind) { mutableStateOf<String?>(null) }
+    val genreFocusTargets = remember(kind) { mutableMapOf<String, FocusRequester>() }
     // 2026-12-03 (sahip videosu: açılışta sayfa aşağı kayıp sonra başa sıçrıyordu): kumandaya basılmadan önce gelen
     // ilk odak (TV bazen ilk sırayı seçiyor) sayfayı kaydırmaz; büyük filme anında (animasyonsuz) dönülür
     val userMoved = remember { mutableStateOf(false) }
@@ -567,11 +573,49 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
             scrollJob = scope.launch { listState.animateScrollToItem(0); if (!atTop()) listState.scrollToItem(0); runCatching { firstFocus.requestFocus() } }
             return true
         }
+        val layout = listState.layoutInfo
+        val focusedKey = focusedGenre.value
+        val active = layout.visibleItemsInfo.firstOrNull { it.key == focusedKey }
+        val step = if (down) 1 else -1
+        val maxIndex = layout.totalItemsCount - 1
+        // A vertical key inside a named catalog row belongs to the adjacent row.
+        // Prefer its first card when already composed; otherwise compose it then focus.
+        if (wide && active != null && active.index + step in 0..maxIndex) {
+            val index = active.index + step
+            val key = layout.visibleItemsInfo.firstOrNull { it.index == index }?.key
+            val neighbor = (key as? String)?.let(genreFocusTargets::get)
+            if (neighbor != null) {
+                runCatching { neighbor.requestFocus() }
+                if (focusedGenre.value == key) return true
+            }
+            scrollJob?.cancel()
+            scrollJob = scope.launch {
+                listState.scrollToItem(index)
+                androidx.compose.runtime.withFrameNanos { }
+                val revealedKey = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }?.key as? String
+                val revealedGenre = revealedKey?.let(genreFocusTargets::get)
+                when {
+                    revealedGenre != null -> {
+                        runCatching { revealedGenre.requestFocus() }
+                        if (focusedGenre.value != revealedKey) focusManager.moveFocus(dir)
+                    }
+                    index == 0 && heroReady.value -> {
+                        runCatching { firstFocus.requestFocus() }
+                        if (!heroHasFocus.value) focusManager.moveFocus(dir)
+                    }
+                    index == 1 && rowReady.value -> {
+                        runCatching { rowFocus.requestFocus() }
+                        if (!firstRowHasFocus.value) focusManager.moveFocus(dir)
+                    }
+                    else -> focusManager.moveFocus(dir)
+                }
+            }
+            return true
+        }
         if (focusManager.moveFocus(dir)) return true
-        val current = listState.firstVisibleItemIndex
-        val maxIndex = listState.layoutInfo.totalItemsCount - 1
+        val current = active?.index ?: listState.firstVisibleItemIndex
         if (maxIndex < 0) return false
-        val target = (current + if (down) 1 else -1).coerceIn(0, maxIndex)
+        val target = (current + step).coerceIn(0, maxIndex)
         if (target == current && (down || atTop())) return false
         scrollJob?.cancel()
         scrollJob = scope.launch {
@@ -696,8 +740,22 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
             val steamyAt = if (vm.steamyFilms.size >= 4) (STEAMY_ROW - 1 - before).coerceIn(0, genreRowsShown.size) else -1
             genreRowsShown.forEachIndexed { gi, (genre, list) ->
                 if (gi == steamyAt) item(key = "steamy") { SteamyRow(vm, wide, pad, open) }
-                item(key = "g_$genre") { ExpandRow(genreLabel(genre), list, wide, pad,
-                    onAll = { vm.openGenre(genre) }, onOpen = open) }
+                item(key = "g_$genre") {
+                    val key = "g_$genre"
+                    val rowEntry = remember(key) { FocusRequester() }
+                    androidx.compose.runtime.DisposableEffect(key, rowEntry, wide) {
+                        if (wide) genreFocusTargets[key] = rowEntry
+                        onDispose {
+                            if (genreFocusTargets[key] === rowEntry) genreFocusTargets.remove(key)
+                            if (focusedGenre.value == key) focusedGenre.value = null
+                        }
+                    }
+                    ExpandRow(genreLabel(genre), list, wide, pad, firstFocus = rowEntry,
+                        onAll = { vm.openGenre(genre) }, onRowFocus = { hasFocus ->
+                            if (wide && hasFocus) focusedGenre.value = key
+                            else if (focusedGenre.value == key) focusedGenre.value = null
+                        }, onOpen = open)
+                }
             }
             if (steamyAt == genreRowsShown.size) item(key = "steamy") { SteamyRow(vm, wide, pad, open) }
         }
@@ -1015,7 +1073,7 @@ private fun VerticalLabel(text: String) {
 @Composable
 private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp, numbered: Boolean = false,
                       firstFocus: FocusRequester? = null, firstReady: androidx.compose.runtime.MutableState<Boolean>? = null,
-                      onAll: (() -> Unit)? = null, showHeader: Boolean = true, topGap: Dp = 0.dp, rowHeight: Dp? = null, onOpen: (Channel) -> Unit) {
+                      onAll: (() -> Unit)? = null, showHeader: Boolean = true, topGap: Dp = 0.dp, rowHeight: Dp? = null, onRowFocus: ((Boolean) -> Unit)? = null, onOpen: (Channel) -> Unit) {
     var focused by remember(list) { mutableIntStateOf(-1) }
     // TV: ekranda tam 8 kart; sağda ve solda eşit boşluk, kartlar arası eşit aralık (sahip isteği 2026-11-30)
     val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
@@ -1054,7 +1112,11 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
             val p = m.measure(c)
             layout(p.width, (p.height + gapPx).coerceAtLeast(0)) { p.place(0, gapPx) }
         }.onGloballyPositioned { rowCoords = it }
-        .onFocusChanged { if (it.hasFocus) snapRow(rowCoords) else if (wide && rowState.firstVisibleItemIndex > 0) rowScope.launch { rowState.scrollToItem(0) } }) {
+         .onFocusChanged {
+            onRowFocus?.invoke(it.hasFocus)
+            if (it.hasFocus) snapRow(rowCoords)
+            else if (wide && rowState.firstVisibleItemIndex > 0) rowScope.launch { rowState.scrollToItem(0) }
+        }) {
         if (showHeader) Row(Modifier.fillMaxWidth().then(if (wide) Modifier.height(ROW_HEADER_TV) else Modifier).padding(start = pad, end = if (wide) pad else pad / 2), verticalAlignment = Alignment.CenterVertically) {
             Text(if (numbered) "🔥 $title" else title, style = if (wide) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.weight(1f).padding(vertical = if (wide) 0.dp else 4.dp))
@@ -1121,6 +1183,7 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
                             .then(if (i == 0) Modifier.focusRequester(firstReq) else Modifier)
                             // İlk filmde sola basınca odak alt sıraya kaçıp sayfa takılıyordu (sahip videosu 2026-12-12)
                             .then(if (i == 0 && wide) Modifier.focusProperties { left = FocusRequester.Cancel } else Modifier)
+                            .then(if (wide) Modifier.semantics { contentDescription = displayTitle(c) } else Modifier)
                             .tvCard(outline = false, shape = cardShape) { onOpen(c) }
                             .then(if (wide) Modifier.border(1.dp, Color.White.copy(alpha = 0.3f), cardShape) else Modifier)
                             .background(SurfaceColor)
