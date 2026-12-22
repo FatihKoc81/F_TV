@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -638,7 +639,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
             return true
         }
         val layout = listState.layoutInfo
-        val focusedKey = focusedGenre.value
+        val focusedKey = if (firstRowHasFocus.value && kind != Tab.SERIES) "browse_top_films" else focusedGenre.value
         val active = layout.visibleItemsInfo.firstOrNull { it.key == focusedKey }
         val step = if (down) 1 else -1
         val maxIndex = layout.totalItemsCount - 1
@@ -734,11 +735,11 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
                 onAdd = { vm.selectTab(Tab.LISTS) })
         }
         // En yüksek puanlı 1000 film (puana göre sıralı); hemen altında "İzlemeye devam et"
-        if (kind != Tab.SERIES && vm.topFilms.size >= 10) item {
+        if (kind != Tab.SERIES && vm.topFilms.size >= 10) item(key = "browse_top_films") {
             Box(Modifier.onFocusChanged {
                 firstRowHasFocus.value = it.hasFocus
                 if (it.hasFocus && !userMoved.value && heroReady.value) scope.launch { listState.scrollToItem(0); runCatching { firstFocus.requestFocus() } }
-            }) {
+            }.then(if (wide) Modifier.focusGroup() else Modifier)) {
             // TV (sahibin tasarımı 2026-12-12): başlıksız, kartlar doğrudan tanıtım kartının altında; 2026-12-14: sıra 2dp yukarı, büyük film üste ve alta 5dp eşit
             androidx.compose.runtime.CompositionLocalProvider(LocalRowSnap provides snapTop) {
             // Sahip 2026-12-20: TV ana sayfada büyük filmin altında 6 geniş kart; başında "TOP 1000", sonunda "TÜMÜ"
@@ -1183,7 +1184,7 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
             if (!it.hasFocus) horizontalJob?.cancel()
             if (it.hasFocus) snapRow(rowCoords)
             else if (wide && rowState.firstVisibleItemIndex > 0) rowScope.launch { rowState.scrollToItem(0) }
-        }) {
+        }.then(if (trackCards) Modifier.focusGroup() else Modifier)) {
         if (showHeader) Row(Modifier.fillMaxWidth().then(if (wide) Modifier.height(ROW_HEADER_TV) else Modifier).padding(start = pad, end = if (wide) pad else pad / 2), verticalAlignment = Alignment.CenterVertically) {
             Text(if (numbered) "🔥 $title" else title, style = if (wide) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.weight(1f).padding(vertical = if (wide) 0.dp else 4.dp))

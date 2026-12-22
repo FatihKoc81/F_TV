@@ -3,6 +3,18 @@ set -euo pipefail
 shopt -s nullglob
 apks=(play/build/outputs/apk/debug/*.apk)
 test "${#apks[@]}" -eq 1
+# sys.boot_completed can precede PackageManager readiness on the runner.
+for _ in {1..30}; do
+    if adb shell pm path android 2>/dev/null | grep -q '^package:'; then
+        package_ready=true
+        break
+    fi
+    sleep 1
+done
+if [[ "${package_ready:-}" != true ]]; then
+    echo 'Android PackageManager did not become ready after boot' >&2
+    exit 1
+fi
 adb install "${apks[0]}"
 adb shell wm size 1080x1920
 adb shell wm density 420
