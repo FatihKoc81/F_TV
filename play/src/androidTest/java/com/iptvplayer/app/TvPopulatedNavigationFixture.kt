@@ -113,10 +113,24 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         return result
     }
 
+    private fun settledFocus(expectation: String): Scene {
+        val start = SystemClock.elapsedRealtime()
+        var previous: Focus? = null
+        var repeats = 0
+        // The LazyColumn can keep the old node focused until its scroll and the
+        // next layout/frame complete. Only probe the new row when its input focus
+        // and bounds remain stable across several separate accessibility reads.
+        return until(expectation) { current ->
+            val focus = current.focus
+            if (focus != null && focus == previous) repeats++ else repeats = 0
+            previous = focus
+            focus != null && repeats >= 3 && SystemClock.elapsedRealtime() - start >= 700
+        }
+    }
+
     private fun key(code: Int): Scene {
         sendKeyDownUpSync(code)
-        SystemClock.sleep(280)
-        return until { it.focus != null }
+        return settledFocus("settled DPAD key $code")
     }
 
     override fun onStart() {
@@ -161,7 +175,22 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                 }
                 check(heroLabel(state) && state.heroFocused()) { "UP did not recover hero focus" }
             }
-            finish(Activity.RESULT_OK, Bundle().apply { putString("stream", "Populated TV navigation passed: three deep-row/recycled-hero cycles with horizontal navigation.\n") })
+            // Stress rapid mixed keys separately: exact asynchronous ordering is
+            // deliberately not assumed, but the UI must keep focus and recover UP.
+            repeat(5) {
+                sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)
+                sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT)
+                sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT)
+            }
+            var stressed = settledFocus("return of focus after rapid mixed keys")
+            check(!stressed.heroFocused()) { "Rapid mixed keys never left the hero" }
+            repeat(14) {
+                if (!stressed.heroFocused()) stressed = key(KeyEvent.KEYCODE_DPAD_UP)
+            }
+            check(stressed.heroFocused()) { "UP did not recover after rapid mixed keys; focus=${stressed.focus}" }
+            finish(Activity.RESULT_OK, Bundle().apply {
+                putString("stream", "Populated TV navigation passed: three deep-row/recycled-hero cycles with horizontal navigation.\nRapid mixed keys did not lock focus; UP recovered the hero.\n")
+            })
         } catch (error: Throwable) {
             finish(Activity.RESULT_CANCELED, Bundle().apply { putString("stream", android.util.Log.getStackTraceString(error)) })
         }
