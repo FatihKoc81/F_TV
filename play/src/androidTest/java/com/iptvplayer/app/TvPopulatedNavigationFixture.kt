@@ -60,7 +60,10 @@ class TvPopulatedNavigationFixture : Instrumentation() {
     }
 
     private data class Focus(val bounds: Rect, val label: String)
-    private data class Scene(val focus: Focus?, val labels: Set<String>, val playButtons: List<Rect> = emptyList()) {
+    private val fixtureCardPattern = Regex("Fixture Film ([0-9]+)-([0-9]+)")
+    private data class CardId(val row: Int, val item: Int)
+    private data class Scene(val focus: Focus?, val labels: Set<String>, val playButtons: List<Rect> = emptyList(),
+        val filmLabels: List<Pair<Rect,String>> = emptyList()) {
         fun heroFocused() = focus?.let { f -> f.label.contains("Oynat") || playButtons.any { Rect.intersects(it, f.bounds) } } == true
     }
     private fun scene(): Scene {
@@ -68,10 +71,12 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         val labels = linkedSetOf<String>()
         var focus: Focus? = null
         val playButtons = mutableListOf<Rect>()
+        val filmLabels = mutableListOf<Pair<Rect,String>>()
         fun walk(n: AccessibilityNodeInfo): List<String> {
             val own = listOfNotNull(n.text?.toString(), n.contentDescription?.toString())
             labels += own
             if ("Oynat" in own) playButtons += Rect().also(n::getBoundsInScreen)
+            for (label in own) if (fixtureCardPattern.containsMatchIn(label)) filmLabels += Rect().also(n::getBoundsInScreen) to label
             val descendants = (0 until n.childCount).flatMap { i -> n.getChild(i)?.let(::walk).orEmpty() }
             if (n.isFocused && n.packageName?.toString() == targetContext.packageName) {
                 val bounds = Rect().also(n::getBoundsInScreen)
@@ -80,7 +85,17 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             return own + descendants
         }
         walk(root)
-        return Scene(focus, labels, playButtons)
+        return Scene(focus, labels, playButtons, filmLabels)
+    }
+
+    private fun card(scene: Scene): CardId? {
+        val focus = scene.focus ?: return null
+        val matches = (listOf(focus.label) + scene.filmLabels.filter { (bounds, _) ->
+            focus.bounds.contains(bounds.centerX(), bounds.centerY())
+        }.map { it.second }).flatMap { fixtureCardPattern.findAll(it).map { m ->
+            CardId(m.groupValues[1].toInt(), m.groupValues[2].toInt())
+        }.toList() }.distinct()
+        return matches.singleOrNull()
     }
 
     private fun until(check: (Scene) -> Boolean): Scene {
@@ -111,16 +126,24 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             repeat(3) {
                 var state = scene()
                 val deep = linkedSetOf<String>()
+                var horizontalVerified = false
                 repeat(10) {
                     state = key(KeyEvent.KEYCODE_DPAD_DOWN)
                     state.labels.filterTo(deep) { it.startsWith("Fixture Sıra ") }
+                    val lower = card(state)
+                    if (!horizontalVerified && !heroLabel(state) && lower != null && lower.item < 7) {
+                        val before = state.focus
+                        key(KeyEvent.KEYCODE_DPAD_RIGHT)
+                        val afterRight = until { current -> card(current)?.let { it.row == lower.row && it.item > lower.item } == true }
+                        val right = requireNotNull(card(afterRight))
+                        check(right.item == lower.item + 1) { "RIGHT skipped a card: $lower → $right; before=$before after=${afterRight.focus}" }
+                        key(KeyEvent.KEYCODE_DPAD_LEFT)
+                        state = until { card(it) == lower }
+                        horizontalVerified = true
+                    }
                 }
-                check(deep.size >= 4 && !heroLabel(state)) { "Did not scroll past recycled hero; rows=$deep" }
-                val lower = requireNotNull(state.focus)
-                val right = requireNotNull(key(KeyEvent.KEYCODE_DPAD_RIGHT).focus)
-                check(right != lower && right.bounds.left > lower.bounds.left) { "RIGHT did not move among populated cards" }
-                val left = requireNotNull(key(KeyEvent.KEYCODE_DPAD_LEFT).focus)
-                check(left != right && left.bounds.left < right.bounds.left) { "LEFT did not move among populated cards" }
+                check(deep.size >= 4 && !heroLabel(state)) { "Did not scroll past recycled hero; rows=$deep; focus=${state.focus}" }
+                check(horizontalVerified) { "Never found an eligible deep film card; rows=$deep; focus=${state.focus}; filmLabels=${state.filmLabels.take(8)}" }
                 repeat(12) {
                     if (!heroLabel(state) || !state.heroFocused())
                         state = key(KeyEvent.KEYCODE_DPAD_UP)
