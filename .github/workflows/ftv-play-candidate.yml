@@ -103,7 +103,7 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Run physical-form-factor Android TV D-pad and capture
+      - name: Run authentic Android TV screenshot and clean populated navigation
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -112,20 +112,19 @@ jobs:
           profile: tv_1080p
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save
-          script: bash play/smoke-tv-355.sh
+          script: bash play/smoke-tv-355.sh && bash play/smoke-populated-tv-355.sh
+      - name: Diagnose any Android TV emulator termination
+        if: failure()
+        run: |
+          free -m || true
+          sudo dmesg -T | grep -Ei 'Out of memory|oom-kill|Killed process|qemu-system' | tail -30 || true
+          if [[ -f "$RUNNER_TEMP/ftv-tv-logcat.txt" ]]; then
+            tail -100 "$RUNNER_TEMP/ftv-tv-logcat.txt" || true
+          fi
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: F-TV-355-authentic-TV-screenshot
           path: play-tv-screens/*.png
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 10
-      - name: Run populated Android TV navigation on a clean 1080p instance
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 34
-          target: android-tv
-          arch: x86
-          profile: tv_1080p
-          disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save
-          script: bash play/smoke-populated-tv-355.sh

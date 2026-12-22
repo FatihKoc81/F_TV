@@ -135,19 +135,33 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         return result
     }
 
+    private fun focusedBounds(): Rect? {
+        val node = uiAutomation.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return null
+        if (!node.isFocused || node.packageName?.toString() != targetContext.packageName) return null
+        return Rect().also(node::getBoundsInScreen).takeUnless { it.isEmpty }
+    }
+
     private fun settledFocus(expectation: String): Scene {
         val start = SystemClock.elapsedRealtime()
-        var previous: Focus? = null
+        var previous: Rect? = null
         var repeats = 0
-        // The LazyColumn can keep the old node focused until its scroll and the
-        // next layout/frame complete. Only probe the new row when its input focus
-        // and bounds remain stable across several separate accessibility reads.
-        return until(expectation) { current ->
-            val focus = current.focus
-            if (focus != null && focus == previous) repeats++ else repeats = 0
-            previous = focus
-            focus != null && repeats >= 3 && SystemClock.elapsedRealtime() - start >= 700
+        while (SystemClock.elapsedRealtime() - start <= 5000) {
+            // Poll only the input-focused node while settling, not every
+            // accessibility node in the 96-film catalog each frame.
+            val bounds = focusedBounds()
+            if (bounds != null && bounds == previous) repeats++ else repeats = 0
+            previous = bounds
+            if (bounds != null && repeats >= 3 && SystemClock.elapsedRealtime() - start >= 700) {
+                // Confirm the same truly focused node and its semantic identity
+                // with the original full-scene oracle once before returning.
+                val whole = scene()
+                if (whole.focus?.bounds == bounds) return whole
+            }
+            SystemClock.sleep(125)
         }
+        val last = scene()
+        error("TV scene did not settle ($expectation); actualCard=${card(last)}; focused=${last.focus}; " +
+            "labels=${last.labels.take(20)}; ${diagnostics()}")
     }
 
     private fun key(code: Int): Scene {
@@ -158,7 +172,9 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         sendKeyDownUpSync(code)
         return settledFocus("settled DPAD key $code").also { after ->
             keyHistory.removeLast()
-            keyHistory.addLast("$description after=${after.focus} id=${card(after)}")
+            val transition = "$description after=${after.focus} id=${card(after)}"
+            keyHistory.addLast(transition)
+            sendStatus(2, Bundle().apply { putString("stream", "$transition\n") })
         }
     }
 
