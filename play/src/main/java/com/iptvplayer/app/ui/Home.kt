@@ -625,7 +625,12 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
             wide && (verticalJob?.isActive == true || restoreInView(down))
         }
         val repairLeaf: (Boolean) -> Boolean = { down ->
-            wide && intendedIndex >= 0 && !hasBrowseLeaf() &&
+            // A first DOWN can arrive while the old startup scroll is still
+            // settling. Recover that specific requested handoff if it ended
+            // with the hero still visibly focused, not merely a missing leaf.
+            if (wide && down && intendedKey == "browse_top_films" && heroHasFocus.value && userMoved.value)
+                verticalJob?.isActive == true || TvFocus.populatedHeroDown?.invoke() == true
+            else wide && intendedIndex >= 0 && !hasBrowseLeaf() &&
                 (verticalJob?.isActive == true || restoreInView(down))
         }
         val debugState: () -> String = {
@@ -685,7 +690,11 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
                             if (distance.isFinite() && kotlin.math.abs(distance) > 4f) {
                                 // Bring the actual composed row above clipping first. Request
                                 // focus only after its physical layout has been updated.
-                                listState.animateScrollBy(distance,
+                                // TOP1000's small focus-outline inset is not a
+                                // decorative animation. One measured scroll
+                                // avoids competing with delayed startup moves.
+                                if (entry.key == "browse_top_films") listState.scrollBy(distance)
+                                else listState.animateScrollBy(distance,
                                     androidx.compose.animation.core.tween(180, easing = androidx.compose.animation.core.LinearOutSlowInEasing))
                                 androidx.compose.runtime.withFrameNanos { }
                             }
@@ -745,6 +754,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
     fun handoffPopulatedHero(): Boolean {
         if (!wide || kind == Tab.SERIES || !heroHasFocus.value || vm.topFilms.size < 10) return false
         userMoved.value = true
+        if (verticalJob?.isActive == true && intendedKey == "browse_top_films") return true
         verticalEpoch++
         // This row has a stable slot just after the hero, even when the lazy
         // layout has not created a beyond-bounds item for native focus search.
@@ -901,7 +911,12 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
         if (kind != Tab.SERIES && vm.topFilms.size >= 10) item(key = "browse_top_films") {
             Box(Modifier.onFocusChanged {
                 firstRowHasFocus.value = it.hasFocus
-                if (it.hasFocus && !userMoved.value && heroReady.value) scope.launch { listState.scrollToItem(0); runCatching { firstFocus.requestFocus() } }
+                if (it.hasFocus && !userMoved.value && heroReady.value) scope.launch {
+                    if (!userMoved.value) {
+                        listState.scrollToItem(0)
+                        if (!userMoved.value) runCatching { firstFocus.requestFocus() }
+                    }
+                }
             }.then(if (wide) Modifier.focusGroup() else Modifier)) {
             // TV (sahibin tasarımı 2026-12-12): başlıksız, kartlar doğrudan tanıtım kartının altında; 2026-12-14: sıra 2dp yukarı, büyük film üste ve alta 5dp eşit
             androidx.compose.runtime.CompositionLocalProvider(LocalRowSnap provides snapTop) {
@@ -1019,13 +1034,25 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
     // Seçici her girişte büyük filmde (Oynat): açılışta, sekme değişince ve uygulamaya geri dönünce (2026-11-30)
     suspend fun focusHero() {
         delay(350)
-        if (userMoved.value && TvFocus.anyFocus) return
+        val previouslyMoved = userMoved.value
+        val epoch = verticalEpoch
+        // Preserve the old recovery path on activity resume when no real focus
+        // remains, but never interrupt a viewer's live navigation.
+        if ((previouslyMoved && (TvFocus.anyFocus || verticalJob?.isActive == true)) || vm.details != null) return
         scrollJob?.cancel()
         runCatching { listState.scrollToItem(0) }
+        // A genuine remote press can occur during scrollToItem's suspension.
+        // Never steal that input's newly selected focus or cancel its scroll.
+        if (kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]?.isActive != true ||
+            (!previouslyMoved && userMoved.value) || verticalEpoch != epoch ||
+            verticalJob?.isActive == true || vm.details != null) return
         runCatching { firstFocus.requestFocus() }
         delay(400)
-        // geç gelen bir kaydırma sayfayı itmişse yeniden başa al
-        if (heroHasFocus.value && listState.firstVisibleItemScrollOffset + listState.firstVisibleItemIndex > 0) runCatching { listState.scrollToItem(0) }
+        // Correct only an untouched startup. The viewer's DOWN may have already
+        // begun revealing TOP1000 while hero still owns the old focus.
+        if (!userMoved.value && vm.details == null && heroHasFocus.value &&
+            listState.firstVisibleItemScrollOffset + listState.firstVisibleItemIndex > 0)
+            runCatching { listState.scrollToItem(0) }
     }
     LaunchedEffect(heroes.isNotEmpty(), kind) { if (heroes.isNotEmpty()) focusHero() }
     val owner = androidx.compose.ui.platform.LocalLifecycleOwner.current
