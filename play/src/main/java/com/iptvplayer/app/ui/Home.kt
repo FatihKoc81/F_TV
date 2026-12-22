@@ -570,7 +570,12 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
                 item.index == 1 && rowReady.value -> rowFocus
                 else -> null
             }
-    fun hasBrowseLeaf(): Boolean = TvFocus.navFocused || heroHasFocus.value || firstRowHasFocus.value ||
+    val topFocusInset = with(density) { 12.dp.toPx() }
+    fun firstRowHasLeaf(): Boolean =
+        if (wide && kind == Tab.HOME && vm.topFilms.size >= 10)
+            genreLeafTargets["browse_top_films"]?.hasLeaf() == true
+        else firstRowHasFocus.value
+    fun hasBrowseLeaf(): Boolean = TvFocus.navFocused || heroHasFocus.value || firstRowHasLeaf() ||
         genreLeafTargets.values.any { it.hasLeaf() }
 
     fun focusedRowCoordinates(key: Any): androidx.compose.ui.layout.LayoutCoordinates? =
@@ -580,7 +585,10 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
         val coordinates = focusedRowCoordinates(key) ?: return false
         val top = coordinates.positionInRoot().y
         val bottom = top + coordinates.size.height
-        return top.isFinite() && top >= navPx - 3f && bottom <= screenBottomPx + 3f
+        // TOP1000 cards scale on focus. Keep their measured row and focus
+        // outline inside the viewport, not just the unscaled lazy item.
+        val inset = if (key == "browse_top_films") topFocusInset else 0f
+        return top.isFinite() && top >= navPx + inset - 3f && bottom <= screenBottomPx - inset + 3f
     }
 
     fun focusVisibleItem(item: androidx.compose.foundation.lazy.LazyListItemInfo): Boolean {
@@ -665,7 +673,16 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
                         if (intendedKey == null) intendedKey = entry.key
                         val coordinate = focusedRowCoordinates(entry.key)
                         if (coordinate != null) {
-                            val distance = coordinate.positionInRoot().y + coordinate.size.height / 2f - screenCenterPx
+                            val top = coordinate.positionInRoot().y
+                            val bottom = top + coordinate.size.height
+                            // TOP1000 stays alongside the hero whenever it fits;
+                            // scroll just enough to expose the entire real card
+                            // and focus border. Deep genre rows retain centering.
+                            val distance = if (entry.key == "browse_top_films") when {
+                                bottom > screenBottomPx - topFocusInset -> bottom - screenBottomPx + topFocusInset
+                                top < navPx + topFocusInset -> top - navPx - topFocusInset
+                                else -> 0f
+                            } else top + coordinate.size.height / 2f - screenCenterPx
                             if (distance.isFinite() && kotlin.math.abs(distance) > 4f) {
                                 // Bring the actual composed row above clipping first. Request
                                 // focus only after its physical layout has been updated.
@@ -748,13 +765,13 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
         if (!down && heroHasFocus.value && !atTop()) { scrollTop(); return true }
         // ilk sıradan yukarı (2026-12-02 zıplama videosu): odak taşınınca TV önce yarım kaydırıyor, sonra başa sıçrıyordu;
         // önce sayfa yumuşakça başa kayar, sonra Oynat seçilir (tam göründüğü için ek kaydırma olmaz)
-        if (!down && firstRowHasFocus.value && heroReady.value) {
+        if (!down && firstRowHasLeaf() && heroReady.value) {
             scrollJob?.cancel()
             scrollJob = scope.launch { listState.animateScrollToItem(0); if (!atTop()) listState.scrollToItem(0); runCatching { firstFocus.requestFocus() } }
             return true
         }
         val layout = listState.layoutInfo
-        val focusedKey = if (firstRowHasFocus.value && kind != Tab.SERIES) "browse_top_films"
+        val focusedKey = if (firstRowHasLeaf() && kind != Tab.SERIES) "browse_top_films"
             else focusedGenre.value ?: genreLeafTargets.entries.firstOrNull { it.value.hasLeaf() }?.key
         val active = layout.visibleItemsInfo.firstOrNull { it.key == focusedKey }
         val step = if (down) 1 else -1
@@ -856,7 +873,11 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
             // Sahip 2026-12-20: TV ana sayfada büyük filmin altında 6 geniş kart; başında "TOP 1000", sonunda "TÜMÜ"
             if (wide && kind == Tab.HOME) TopWideRow(vm.topFilms, pad,
                 rowHeight = (screenH - 4.dp - (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp - 24.dp) / HERO_RATIO_TV - 2.dp - 4.dp).coerceAtLeast(48.dp),
-                firstFocus = rowFocus, firstReady = rowReady, onFocus = { snapTop(null) },
+                firstFocus = rowFocus, firstReady = rowReady,
+                onRowHandle = { handle ->
+                    if (handle != null) genreLeafTargets["browse_top_films"] = handle
+                    else genreLeafTargets.remove("browse_top_films")
+                },
                 onAll = { vm.openAll("En yüksek puanlı filmler", vm.topFilms) }, onOpen = open)
             else ExpandRow("En yüksek puanlı 1000 film", vm.topFilms, wide, pad, numbered = !(wide && kind == Tab.HOME), firstFocus = rowFocus, firstReady = rowReady,
                 // Sahip 2026-12-15: üstte 1.5 cm, altta yarım cm boşluk vardı; afişler büyür, ekranda en çok 13 film.
@@ -1155,7 +1176,7 @@ private fun SteamyRow(vm: MainViewModel, wide: Boolean, pad: Dp, open: (Channel)
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun TopWideRow(list: List<Channel>, pad: Dp, rowHeight: Dp, firstFocus: FocusRequester, firstReady: androidx.compose.runtime.MutableState<Boolean>,
-                       onFocus: () -> Unit, onAll: () -> Unit, onOpen: (Channel) -> Unit) {
+                       onRowHandle: (TvRowFocusHandle?) -> Unit, onAll: () -> Unit, onOpen: (Channel) -> Unit) {
     val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
     val pv = NoPoster.version
     // Açılış koruması (2026-12-20): aynı adres iki kez gelirse sıra çökmesin (kimlikler benzersiz olmalı)
@@ -1164,18 +1185,57 @@ private fun TopWideRow(list: List<Channel>, pad: Dp, rowHeight: Dp, firstFocus: 
     val labelW = 28.dp // sahip 2026-12-20: yazılar aşağı doğru, az yer kaplasın
     val cardW = (screenW - pad * 2 - labelW * 2 - gap * 7) / 6
     val shape = RoundedCornerShape(12.dp)
-    Row(Modifier.fillMaxWidth().padding(horizontal = pad, vertical = 3.dp).height(rowHeight), verticalAlignment = Alignment.CenterVertically) {
+    val rowState = androidx.compose.foundation.lazy.rememberLazyListState()
+    var coordinates by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
+    val attachedCards = remember { mutableMapOf<String, FocusRequester>() }
+    var focusedCardKey by remember { mutableStateOf<String?>(null) }
+    var allFocused by remember { mutableStateOf(false) }
+    val currentOnRowHandle = androidx.compose.runtime.rememberUpdatedState(onRowHandle)
+    androidx.compose.runtime.DisposableEffect(rowState) {
+        val requestVisible: () -> Boolean = move@{
+            val layout = rowState.layoutInfo
+            for (item in layout.visibleItemsInfo) {
+                if (item.offset + item.size <= layout.viewportStartOffset || item.offset >= layout.viewportEndOffset) continue
+                val key = item.key as? String ?: continue
+                val candidate = attachedCards[key] ?: continue
+                runCatching { candidate.requestFocus() }
+                if (focusedCardKey == key) return@move true
+            }
+            false
+        }
+        currentOnRowHandle.value(TvRowFocusHandle(
+            { focusedCardKey != null || allFocused }, requestVisible, { coordinates }))
+        onDispose { currentOnRowHandle.value(null) }
+    }
+    // Do not snap a just-focused TOP1000 card back to a clipped position.
+    // The parent reveals this measured row before requesting a real leaf.
+    Row(Modifier.fillMaxWidth().onGloballyPositioned { coordinates = it }
+        .padding(horizontal = pad, vertical = 3.dp).height(rowHeight), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.width(labelW).fillMaxHeight().clip(shape).background(Accent1), contentAlignment = Alignment.Center) {
             VerticalLabel("TOP1000")
         }
         Spacer(Modifier.width(gap))
-        androidx.compose.foundation.lazy.LazyRow(Modifier.weight(1f).fillMaxHeight(), horizontalArrangement = Arrangement.spacedBy(gap),
+        androidx.compose.foundation.lazy.LazyRow(Modifier.weight(1f).fillMaxHeight(), state = rowState, horizontalArrangement = Arrangement.spacedBy(gap),
             verticalAlignment = Alignment.CenterVertically) {
             itemsIndexed(shown, key = { _, c -> c.url }) { i, c ->
-                if (i == 0) androidx.compose.runtime.DisposableEffect(Unit) { firstReady.value = true; onDispose { firstReady.value = false } }
+                val entry = remember(c.url, i == 0, firstFocus) { if (i == 0) firstFocus else FocusRequester() }
+                androidx.compose.runtime.DisposableEffect(c.url, entry) {
+                    attachedCards[c.url] = entry
+                    if (i == 0) firstReady.value = true
+                    onDispose {
+                        if (attachedCards[c.url] === entry) attachedCards.remove(c.url)
+                        if (focusedCardKey == c.url) focusedCardKey = null
+                        if (i == 0) firstReady.value = false
+                    }
+                }
                 Box(Modifier.width(cardW).fillMaxHeight()
-                    .then(if (i == 0) Modifier.focusRequester(firstFocus).focusProperties { left = FocusRequester.Cancel } else Modifier)
-                    .onFocusChanged { if (it.isFocused) onFocus() }
+                    .focusRequester(entry)
+                    .then(if (i == 0) Modifier.focusProperties { left = FocusRequester.Cancel } else Modifier)
+                    .onFocusChanged {
+                        if (it.isFocused) focusedCardKey = c.url
+                        else if (focusedCardKey == c.url) focusedCardKey = null
+                    }
+                    .semantics { contentDescription = displayTitle(c) }
                     .tvCard(outline = false, shape = shape) { onOpen(c) }
                     .border(1.dp, Color.White.copy(alpha = 0.3f), shape)
                     .background(SurfaceColor)) {
@@ -1190,7 +1250,8 @@ private fun TopWideRow(list: List<Channel>, pad: Dp, rowHeight: Dp, firstFocus: 
             }
         }
         Spacer(Modifier.width(gap))
-        Box(Modifier.width(labelW).fillMaxHeight().tvCard(outline = false, shape = shape, onClick = onAll)
+        Box(Modifier.width(labelW).fillMaxHeight().onFocusChanged { allFocused = it.isFocused }
+            .tvCard(outline = false, shape = shape, onClick = onAll)
             .border(1.5.dp, Accent1, shape).background(Brush.verticalGradient(listOf(Color(0xFF2A0A0E), Color(0xFF111111)))),
             contentAlignment = Alignment.Center) {
             VerticalLabel("TÜMÜ>>")
