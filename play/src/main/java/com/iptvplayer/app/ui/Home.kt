@@ -445,6 +445,7 @@ private fun LogoMenu(vm: MainViewModel, wide: Boolean, onSettings: () -> Unit, o
             }
             entry(Icons.Rounded.Settings, "Ayarlar") { vm.settingsOpen = true; vm.settingsPage = null }
             entry(Icons.Rounded.Info, "Gizlilik Politikası") { openPlayPrivacy(privacyContext) }
+            entry(Icons.Rounded.SystemUpdate, "Güncellemeleri denetle") { openPlayUpdateListing(privacyContext) }
         }
     }
     add?.let { x ->

@@ -83,6 +83,7 @@ fun SettingsScreen(vm: MainViewModel, openDubSettings: () -> Unit, openHelp: () 
                     else -> {
                         item { SettingRow(Icons.Rounded.ViewList, "Listeler ve hesaplar", "Kendi M3U listelerin ve HTTPS IPTV hesapların") { vm.settingsOpen = false; vm.selectTab(Tab.LISTS) } }
                         item { SettingRow(Icons.Rounded.Info, "Gizlilik Politikası", "F TV verileri nasıl kullanır?") { openPlayPrivacy(privacyContext) } }
+                        item { SettingRow(Icons.Rounded.SystemUpdate, "Güncelleme", "Sürüm v${com.iptvplayer.app.BuildConfig.VERSION_NAME} · denetle") { openPlayUpdateListing(privacyContext) } }
                     }
                 }
             }
@@ -213,5 +214,24 @@ internal fun openPlayPrivacy(context: android.content.Context) {
     } catch (_: SecurityException) {
         android.app.AlertDialog.Builder(context).setTitle("Gizlilik Politikası")
             .setMessage(policy.toString()).setPositiveButton("Kapat", null).show()
+    }
+}
+
+internal fun openPlayUpdateListing(context: android.content.Context) {
+    val id = context.packageName
+    val market = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("market://details?id=$id"))
+        .setPackage("com.android.vending")
+    try {
+        context.startActivity(market)
+    } catch (_: android.content.ActivityNotFoundException) {
+        val website = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://play.google.com/store/apps/details?id=$id"))
+            .addCategory(android.content.Intent.CATEGORY_BROWSABLE)
+        try {
+            context.startActivity(website)
+        } catch (_: android.content.ActivityNotFoundException) {
+            android.app.AlertDialog.Builder(context).setTitle("Güncelleme")
+                .setMessage("Google Play'i açıp F TV sayfasından güncellemeleri denetleyin.")
+                .setPositiveButton("Tamam", null).show()
+        }
     }
 }

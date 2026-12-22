@@ -1,7 +1,7 @@
 name: F TV Play candidate (unsigned)
 on:
   push:
-    branches: [restore/ftv-play-original]
+    branches: [restore/ftv-play-original-354]
 permissions:
   contents: read
 jobs:
@@ -42,8 +42,8 @@ jobs:
               assert not forbidden.intersection(x.attrib.get(ns+"name") for x in root.findall("uses-permission"))
               sdk = root.find("uses-sdk")
               assert sdk is not None and sdk.attrib[ns + "minSdkVersion"] == "24", (manifest, sdk.attrib if sdk is not None else None)
-              assert root.attrib[ns + "versionCode"] == "353" and root.attrib[ns + "versionName"] == "1.0.353", (manifest, root.attrib)
-          print(f"Verified {expected}, 1.0.353 (353), minSdk 24")
+              assert root.attrib[ns + "versionCode"] == "354" and root.attrib[ns + "versionName"] == "1.0.354", (manifest, root.attrib)
+          print(f"Verified {expected}, 1.0.354 (354), minSdk 24")
           bundles = list(pathlib.Path("play/build/outputs/bundle/release").glob("*.aab"))
           assert len(bundles) == 1, bundles
           with zipfile.ZipFile(bundles[0]) as bundle:
