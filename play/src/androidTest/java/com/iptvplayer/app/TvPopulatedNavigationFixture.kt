@@ -174,7 +174,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             keyHistory.removeLast()
             val transition = "$description after=${after.focus} id=${card(after)}"
             keyHistory.addLast(transition)
-            sendStatus(2, Bundle().apply { putString("stream", "$transition\n") })
+            sendStatus(2, Bundle().apply { putString("stream", "$transition; ${diagnostics().substringBefore(" history=")}\n") })
         }
     }
 
@@ -213,7 +213,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                         horizontalVerified = true
                     }
                 }
-                check(deep.size >= 4 && !heroLabel(state)) { "Did not scroll past recycled hero; rows=$deep; focus=${state.focus}" }
+                check(deep.size >= 4 && !heroLabel(state)) { "Did not scroll past recycled hero; rows=$deep; focus=${state.focus}; ${diagnostics()}" }
                 check(horizontalVerified) { "Never found an eligible deep film card; rows=$deep; focus=${state.focus}; filmLabels=${state.filmLabels.take(8)}" }
                 repeat(12) {
                     if (!heroLabel(state) || !state.heroFocused())

@@ -267,7 +267,7 @@ object TvFocus {
     fun reset() {
         anyFocus = false; navFocused = false
         hero = null; firstRow = null; firstRowReady = { false }; revealHero = null; recoverVisible = null; repairBrowseLeaf = null
-        fallback = null; fallbackReady = { false }
+        fallback = null; fallbackReady = { false }; debugBrowseState = null; populatedHeroDown = null
     }
 
     /** Uygulama içinde seçili bir öğe var mı. */
@@ -281,6 +281,7 @@ object TvFocus {
     var recoverVisible: ((Boolean) -> Boolean)? = null
     var repairBrowseLeaf: ((Boolean) -> Boolean)? = null
     var debugBrowseState: (() -> String)? = null
+    var populatedHeroDown: (() -> Boolean)? = null
 
     fun recoverAfterVertical(down: Boolean) {
         // ComposeView may retain native focus when no Compose leaf is focused.
@@ -589,7 +590,8 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
         runCatching { target.requestFocus() }
         return when (item.index) {
             0 -> heroHasFocus.value
-            1 -> firstRowHasFocus.value || (rowReady.value && !heroHasFocus.value && !TvFocus.navFocused && TvFocus.anyFocus)
+            1 -> firstRowHasFocus.value || (item.key != "browse_top_films" &&
+                rowReady.value && !heroHasFocus.value && !TvFocus.navFocused && TvFocus.anyFocus)
             else -> false
         }
     }
@@ -642,9 +644,9 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
             if (TvFocus.repairBrowseLeaf === repairLeaf) TvFocus.repairBrowseLeaf = null
         }
     }
-    fun seekAndFocus(target: Int, down: Boolean, dir: androidx.compose.ui.focus.FocusDirection) {
+    fun seekAndFocus(target: Int, down: Boolean, dir: androidx.compose.ui.focus.FocusDirection, stableKey: Any? = null) {
         intendedIndex = target
-        intendedKey = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == target }?.key
+        intendedKey = stableKey ?: listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == target }?.key
         pendingSnap.value = null
         scrollJob?.cancel()
         verticalJob?.cancel()
@@ -688,6 +690,26 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
         }
     }
     // Do not scroll before the viewer has moved the remote.
+    fun handoffPopulatedHero(): Boolean {
+        if (!wide || kind == Tab.SERIES || !heroHasFocus.value || vm.topFilms.size < 10) return false
+        userMoved.value = true
+        verticalEpoch++
+        // This row has a stable slot just after the hero, even when the lazy
+        // layout has not created a beyond-bounds item for native focus search.
+        val next = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "browse_top_films" }
+        val index = next?.index ?: 1
+        intendedIndex = index
+        intendedKey = "browse_top_films"
+        if (next == null || !focusVisibleItem(next)) {
+            seekAndFocus(index, true, androidx.compose.ui.focus.FocusDirection.Down, "browse_top_films")
+        }
+        return true
+    }
+    androidx.compose.runtime.DisposableEffect(listState, wide, kind) {
+        val handler = { handoffPopulatedHero() }
+        if (wide) TvFocus.populatedHeroDown = handler
+        onDispose { if (TvFocus.populatedHeroDown === handler) TvFocus.populatedHeroDown = null }
+    }
     var lastVertical by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
     fun atTop() = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
     var rescueJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
@@ -719,6 +741,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
         }
     }
     fun vertical(down: Boolean): Boolean {
+        if (down && handoffPopulatedHero()) return true
         verticalEpoch++
         val dir = if (down) androidx.compose.ui.focus.FocusDirection.Down else androidx.compose.ui.focus.FocusDirection.Up
         // büyük film seçiliyken yukarı: sayfa başta değilse önce başa al
@@ -1044,7 +1067,7 @@ private fun HeroCard(c: Channel, wide: Boolean, height: Dp, pad: Dp, focus: Focu
             }
             Spacer(Modifier.height(if (wide) 20.dp else 10.dp))
             Row(Modifier.focusProperties { this.down = down }.onFocusChanged { onFocused(it.hasFocus) }
-                .then(if (wide) Modifier else Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState())),
+                .then(if (wide) Modifier.focusGroup() else Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState())),
                 horizontalArrangement = Arrangement.spacedBy(if (wide) 12.dp else 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Button(onClick = onPlay, modifier = Modifier.focusRequester(focus)

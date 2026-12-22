@@ -44,7 +44,11 @@ class MainActivity : ComponentActivity() {
             (event.keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN || event.keyCode == android.view.KeyEvent.KEYCODE_DPAD_UP) &&
             (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK) ==
                 android.content.res.Configuration.UI_MODE_TYPE_TELEVISION) {
-            deferTvFocusRecovery(event.keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN)
+            val down = event.keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN
+            deferTvFocusRecovery(down)
+            if (down && !vm.searchOpen && !vm.settingsOpen && vm.details == null && !vm.showStudio &&
+                vm.message == null && vm.updateMessage == null && !com.iptvplayer.app.ui.TvFocus.navFocused &&
+                com.iptvplayer.app.ui.TvFocus.populatedHeroDown?.invoke() == true) return true
         }
         // Kumanda (2026-11-30): ekranda hiçbir şey seçili değilken ok/OK tuşu boşa gitmesin;
         // aşağı ok ilk sıranın ilk filmine, diğerleri büyük filmin Oynat düğmesine götürür
