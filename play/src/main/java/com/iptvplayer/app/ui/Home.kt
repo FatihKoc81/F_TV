@@ -1105,6 +1105,32 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
     // Kumanda (sahip videosu 2026-12-12): aşağı inince sıraya hep ilk filmden girilir; sıradan çıkınca sıra başa döner
     val ownFirst = remember { FocusRequester() }
     val firstReq = firstFocus ?: ownFirst
+    // A wide catalog row can move on screen while focus changes, so directional
+    // geometry alone can select a different card after the previous scroll.
+    val trackCards = wide && onRowFocus != null
+    val cardFocus = remember(shown, trackCards, firstReq) {
+        if (trackCards) List(shown.size) { index -> if (index == 0) firstReq else FocusRequester() }
+        else emptyList()
+    }
+    var horizontalJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    fun stepCard(from: Int, step: Int): Boolean {
+        val target = from + step
+        val requester = cardFocus.getOrNull(target) ?: return false
+        horizontalJob?.cancel()
+        if (rowState.layoutInfo.visibleItemsInfo.any { it.index == target }) {
+            runCatching { requester.requestFocus() }
+            if (focused == target) return true
+        }
+        horizontalJob = rowScope.launch {
+            rowState.scrollToItem(target)
+            androidx.compose.runtime.withFrameNanos { }
+            // A UP/DOWN pressed during an offscreen seek must not pull selection back.
+            if (focused == from || focused == -1 && rowState.layoutInfo.visibleItemsInfo.any { it.index == from }) {
+                runCatching { requester.requestFocus() }
+            }
+        }
+        return true
+    }
     // TV ana sayfa: ilk sıra tanıtım kartından biraz aşağıda (sahip 2026-12-13)
     // Negatif boşluk (sahip 2026-12-14): ilk sıra büyük filme yapışık, araya boşluk girmez
     Column(Modifier.layout { m, c ->
@@ -1114,6 +1140,7 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
         }.onGloballyPositioned { rowCoords = it }
          .onFocusChanged {
             onRowFocus?.invoke(it.hasFocus)
+            if (!it.hasFocus) horizontalJob?.cancel()
             if (it.hasFocus) snapRow(rowCoords)
             else if (wide && rowState.firstVisibleItemIndex > 0) rowScope.launch { rowState.scrollToItem(0) }
         }) {
@@ -1180,7 +1207,18 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
                             }
                             // Başlık gizliyse "Tümünü Gör" yok: oraya geçmeye çalışmak uygulamayı çökertiyordu (1.0.157, son karttan sağa basınca)
 
-                            .then(if (i == 0) Modifier.focusRequester(firstReq) else Modifier)
+                            .then(when {
+                                trackCards -> Modifier.focusRequester(cardFocus[i]).onPreviewKeyEvent { event ->
+                                    if (event.type != androidx.compose.ui.input.key.KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                    when (event.key) {
+                                        androidx.compose.ui.input.key.Key.DirectionLeft -> stepCard(i, -1)
+                                        androidx.compose.ui.input.key.Key.DirectionRight -> stepCard(i, 1)
+                                        else -> false
+                                    }
+                                }
+                                i == 0 -> Modifier.focusRequester(firstReq)
+                                else -> Modifier
+                            })
                             // İlk filmde sola basınca odak alt sıraya kaçıp sayfa takılıyordu (sahip videosu 2026-12-12)
                             .then(if (i == 0 && wide) Modifier.focusProperties { left = FocusRequester.Cancel } else Modifier)
                             .then(if (wide) Modifier.semantics { contentDescription = displayTitle(c) } else Modifier)

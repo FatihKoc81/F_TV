@@ -90,22 +90,26 @@ class TvPopulatedNavigationFixture : Instrumentation() {
 
     private fun card(scene: Scene): CardId? {
         val focus = scene.focus ?: return null
-        val matches = (listOf(focus.label) + scene.filmLabels.filter { (bounds, _) ->
-            focus.bounds.contains(bounds.centerX(), bounds.centerY())
-        }.map { it.second }).flatMap { fixtureCardPattern.findAll(it).map { m ->
+        fun ids(label: String) = fixtureCardPattern.findAll(label).map { m ->
             CardId(m.groupValues[1].toInt(), m.groupValues[2].toInt())
-        }.toList() }.distinct()
-        return matches.singleOrNull()
+        }.distinct().toList()
+        // A label on the input-focused accessibility subtree is authoritative.
+        // Only use bounds to recover labels from sibling nodes if that subtree has no ID.
+        val direct = ids(focus.label)
+        if (direct.isNotEmpty()) return direct.singleOrNull()
+        return scene.filmLabels.filter { (bounds, _) ->
+            focus.bounds.contains(bounds.centerX(), bounds.centerY())
+        }.flatMap { (_, label) -> ids(label) }.distinct().singleOrNull()
     }
 
-    private fun until(check: (Scene) -> Boolean): Scene {
+    private fun until(expectation: String = "focused activity", check: (Scene) -> Boolean): Scene {
         val deadline = SystemClock.elapsedRealtime() + 5000L
         var result = scene()
         while (!check(result) && SystemClock.elapsedRealtime() < deadline) {
             SystemClock.sleep(125)
             result = scene()
         }
-        kotlin.check(check(result)) { "TV scene did not settle; focused=${result.focus}; labels=${result.labels.take(20)}" }
+        kotlin.check(check(result)) { "TV scene did not settle ($expectation); actualCard=${card(result)}; focused=${result.focus}; labels=${result.labels.take(20)}" }
         return result
     }
 
@@ -139,11 +143,13 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                     if (!horizontalVerified && !heroLabel(state) && lower != null && adjacentVisible) {
                         val before = state.focus
                         key(KeyEvent.KEYCODE_DPAD_RIGHT)
-                        val afterRight = until { current -> card(current)?.let { it.row == lower.row && it.item > lower.item } == true }
+                        val afterRight = until("RIGHT $lower → ${CardId(lower.row, lower.item + 1)}") { current ->
+                            card(current) == CardId(lower.row, lower.item + 1)
+                        }
                         val right = requireNotNull(card(afterRight))
                         check(right.item == lower.item + 1) { "RIGHT skipped a card: $lower → $right; before=$before after=${afterRight.focus}" }
                         key(KeyEvent.KEYCODE_DPAD_LEFT)
-                        state = until { card(it) == lower }
+                        state = until("LEFT $right → $lower") { card(it) == lower }
                         horizontalVerified = true
                     }
                 }
