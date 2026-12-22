@@ -68,9 +68,8 @@ class MainActivity : ComponentActivity() {
         val task = Runnable {
             if (!isFinishing && !isDestroyed && appStarted && hasWindowFocus() &&
                 !vm.searchOpen && !vm.settingsOpen && vm.details == null && !vm.showStudio &&
-                vm.message == null && vm.updateMessage == null &&
-                !com.iptvplayer.app.ui.TvFocus.anyFocus) {
-                com.iptvplayer.app.ui.TvFocus.recover(down)
+                vm.message == null && vm.updateMessage == null) {
+                com.iptvplayer.app.ui.TvFocus.recoverAfterVertical(down)
             }
         }
         tvRecovery = task
