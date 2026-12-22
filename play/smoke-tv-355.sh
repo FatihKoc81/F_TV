@@ -2,10 +2,13 @@
 set -euo pipefail
 adb shell pm list features > /tmp/ftv-tv-features.txt
 grep -Fq 'feature:android.software.leanback' /tmp/ftv-tv-features.txt
-if grep -Fxq 'feature:android.hardware.touchscreen' /tmp/ftv-tv-features.txt; then
-  echo 'TV smoke requires an actual non-touch Leanback Android TV system image'
+characteristics=$(adb shell getprop ro.build.characteristics | tr -d "\r")
+if ! grep -Fxq "feature:android.hardware.type.television" /tmp/ftv-tv-features.txt && ! printf "%s\n" "$characteristics" | grep -Eq "(^|,)(tv|television)(,|$)"; then
+  echo "TV smoke requires a television-type Leanback device (characteristics: $characteristics)"
   exit 1
 fi
+# The official TV AVD may advertise optional emulated touch. This smoke sends remote DPAD keyevents only.
+grep -Fx "feature:android.hardware.touchscreen" /tmp/ftv-tv-features.txt || true
 shopt -s nullglob
 apks=(play/build/outputs/apk/debug/*.apk)
 test "${#apks[@]}" -eq 1
