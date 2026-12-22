@@ -131,7 +131,12 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                     state = key(KeyEvent.KEYCODE_DPAD_DOWN)
                     state.labels.filterTo(deep) { it.startsWith("Fixture Sıra ") }
                     val lower = card(state)
-                    if (!horizontalVerified && !heroLabel(state) && lower != null && lower.item < 7) {
+                    val adjacentVisible = lower != null && state.filmLabels.any { (bounds, label) ->
+                        !bounds.isEmpty && fixtureCardPattern.findAll(label).any { match ->
+                            match.groupValues[1].toInt() == lower.row && match.groupValues[2].toInt() == lower.item + 1
+                        }
+                    }
+                    if (!horizontalVerified && !heroLabel(state) && lower != null && adjacentVisible) {
                         val before = state.focus
                         key(KeyEvent.KEYCODE_DPAD_RIGHT)
                         val afterRight = until { current -> card(current)?.let { it.row == lower.row && it.item > lower.item } == true }
