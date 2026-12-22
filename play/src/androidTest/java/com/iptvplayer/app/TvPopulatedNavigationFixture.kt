@@ -9,7 +9,13 @@ import android.graphics.Rect
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.compose.ui.node.RootForTest
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.runtime.MutableState
 import androidx.lifecycle.ViewModelProvider
 import com.iptvplayer.app.data.Channel
@@ -19,6 +25,7 @@ import com.iptvplayer.app.ui.TvFocus
 import java.io.File
 
 /** Android-test APK only. Never bundles a stream, real playlist, or catalog into F TV. */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 class TvPopulatedNavigationFixture : Instrumentation() {
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
@@ -67,7 +74,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         }
     }
 
-    private data class Focus(val bounds: Rect, val label: String)
+    private data class Focus(val bounds: Rect, val label: String, val layoutWidth: Int = 0, val layoutHeight: Int = 0)
     private lateinit var runningActivity: MainActivity
     private val keyHistory = ArrayDeque<String>()
     private fun diagnostics(): String {
@@ -88,7 +95,10 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         val filmLabels: List<Pair<Rect,String>> = emptyList()) {
         fun heroFocused() = focus?.let { f -> f.label.contains("Oynat") || playButtons.any { Rect.intersects(it, f.bounds) } } == true
     }
-    private fun scene(): Scene {
+    // Android's accessibility virtual-node cache can lag real Compose input
+    // focus. Keep this second oracle for diagnosis rather than allowing an
+    // outdated Oynat node to override the actual framework focus + rendering.
+    private fun accessibilityScene(): Scene {
         val root = uiAutomation.rootInActiveWindow ?: return Scene(null, emptySet())
         val labels = linkedSetOf<String>()
         var focus: Focus? = null
@@ -108,6 +118,109 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         }
         walk(root)
         return Scene(focus, labels, playButtons, filmLabels)
+    }
+
+    private fun composeRoot(view: View): Pair<View, RootForTest>? {
+        if (view is RootForTest) return view to view
+        if (view is ViewGroup) for (i in 0 until view.childCount) {
+            composeRoot(view.getChildAt(i))?.let { return it }
+        }
+        return null
+    }
+
+    // Read the actual live AndroidX merged semantics tree on the app UI thread.
+    // This is the same Focused property used by the Compose UI testing API,
+    // not an application debug flag or a requested target. Hardware keys still
+    // enter through Instrumentation.sendKeyDownUpSync and MainActivity.
+    private fun scene(): Scene {
+        var result = Scene(null, emptySet())
+        if (!::runningActivity.isInitialized) return result
+        runOnMainSync {
+            val activity = runningActivity
+            if (!activity.hasWindowFocus()) return@runOnMainSync
+            val (view, root) = composeRoot(activity.window.decorView) ?: return@runOnMainSync
+            if (!view.hasFocus()) return@runOnMainSync
+            val screen = IntArray(2).also(view::getLocationOnScreen)
+            val window = IntArray(2).also(view::getLocationInWindow)
+            val dx = screen[0] - window[0]
+            val dy = screen[1] - window[1]
+            val labels = linkedSetOf<String>()
+            val focussed = mutableListOf<Focus>()
+            val playButtons = mutableListOf<Rect>()
+            val filmLabels = mutableListOf<Pair<Rect, String>>()
+            fun walk(node: SemanticsNode) {
+                val position = node.boundsInWindow
+                val rect = if (position.left.isFinite() && position.top.isFinite() &&
+                    position.right.isFinite() && position.bottom.isFinite()) Rect(
+                    kotlin.math.floor(position.left).toInt() + dx,
+                    kotlin.math.floor(position.top).toInt() + dy,
+                    kotlin.math.ceil(position.right).toInt() + dx,
+                    kotlin.math.ceil(position.bottom).toInt() + dy
+                ) else Rect()
+                val own = node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } +
+                    node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+                if (!rect.isEmpty) {
+                    labels += own
+                    if ("Oynat" in own) playButtons += rect
+                    for (label in own) if (fixtureCardPattern.containsMatchIn(label)) filmLabels += rect to label
+                    if (node.config.getOrNull(SemanticsProperties.Focused) == true) {
+                        focussed += Focus(rect, own.joinToString(" "), node.size.width, node.size.height)
+                    }
+                }
+                node.children.forEach(::walk)
+            }
+            walk(root.semanticsOwner.rootSemanticsNode)
+            check(focussed.size <= 1) { "Multiple real Compose input-focused nodes: $focussed" }
+            result = Scene(focussed.singleOrNull(), labels, playButtons, filmLabels)
+        }
+        return result
+    }
+
+    private var staleAccessibilitySamples = 0
+    // Independently validate a visibly rendered white focus outline against the
+    // actual semantic cell's physical bounds. Synthetic posters are dark red:
+    // a few isolated white text pixels cannot satisfy a continuous edge strip.
+    private fun screenshotEvidence(name: String, state: Scene, checkCardOutline: Boolean = false) {
+        val screenshot = requireNotNull(uiAutomation.takeScreenshot()) { "No physical TV screenshot: $name" }
+        try {
+            check(screenshot.width == 1920 && screenshot.height == 1080) { "Wrong physical screen size: ${screenshot.width}x${screenshot.height}" }
+            // Save the independently rendered pixels even if a later contour
+            // assertion fails so the CI artifact can explain the failure.
+            File(targetContext.cacheDir, "ftv-fixture-$name.png").outputStream().use {
+                check(screenshot.compress(Bitmap.CompressFormat.PNG, 100, it))
+            }
+            if (checkCardOutline) {
+                val focused = requireNotNull(state.focus) { "No actual focused node for $name" }
+                val r = focused.bounds
+                check(card(state) != null && r.width() >= 40 && r.height() >= 40 &&
+                    r.left >= 0 && r.top >= 0 && r.right <= screenshot.width && r.bottom <= screenshot.height &&
+                    r.width() + 3 >= focused.layoutWidth && r.height() + 3 >= focused.layoutHeight) {
+                    "Focused card not fully present in physical viewport: $focused"
+                }
+                fun white(x: Int, y: Int): Boolean {
+                    if (x !in 0 until screenshot.width || y !in 0 until screenshot.height) return false
+                    val c = screenshot.getPixel(x, y)
+                    return Color.red(c) >= 227 && Color.green(c) >= 227 && Color.blue(c) >= 227
+                }
+                val y0 = r.top + r.height() / 4
+                val y1 = r.bottom - r.height() / 4
+                val x0 = r.left + r.width() / 4
+                val x1 = r.right - r.width() / 4
+                val xb = maxOf(12, r.width() / 18)
+                val yb = maxOf(12, r.height() / 18)
+                fun vertical(x: Int): Double = ((x - xb)..(x + xb)).maxOf { scan ->
+                    (y0 until y1).count { y -> white(scan, y) }.toDouble() / (y1 - y0)
+                }
+                fun horizontal(y: Int): Double = ((y - yb)..(y + yb)).maxOf { scan ->
+                    (x0 until x1).count { x -> white(x, scan) }.toDouble() / (x1 - x0)
+                }
+                val edges = listOf(vertical(r.left), vertical(r.right - 1), horizontal(r.top), horizontal(r.bottom - 1))
+                check(edges.count { it >= 0.55 } >= 2 && edges.take(2).any { it >= 0.55 }) {
+                    "The selected card has no verified rendered white outline: $focused edgeCoverage=$edges"
+                }
+                sendStatus(2, Bundle().apply { putString("stream", "Visible card focus outline $name: id=${card(state)} bounds=$r edges=$edges\n") })
+            }
+        } finally { screenshot.recycle() }
     }
 
     private fun card(scene: Scene): CardId? {
@@ -135,11 +248,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         return result
     }
 
-    private fun focusedBounds(): Rect? {
-        val node = uiAutomation.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return null
-        if (!node.isFocused || node.packageName?.toString() != targetContext.packageName) return null
-        return Rect().also(node::getBoundsInScreen).takeUnless { it.isEmpty }
-    }
+    private fun focusedBounds(): Rect? = scene().focus?.bounds
 
     private fun settledFocus(expectation: String): Scene {
         val start = SystemClock.elapsedRealtime()
@@ -174,7 +283,11 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             keyHistory.removeLast()
             val transition = "$description after=${after.focus} id=${card(after)}"
             keyHistory.addLast(transition)
-            sendStatus(2, Bundle().apply { putString("stream", "$transition; ${diagnostics().substringBefore(" history=")}\n") })
+            val native = accessibilityScene()
+            val same = native.focus?.let { focus -> after.focus?.let { actual -> Rect.intersects(focus.bounds, actual.bounds) } } == true &&
+                (card(native) == card(after))
+            if (!same) staleAccessibilitySamples++
+            sendStatus(2, Bundle().apply { putString("stream", "$transition; nativeAccessibility=${native.focus} same=$same; ${diagnostics().substringBefore(" history=")}\n") })
         }
     }
 
@@ -187,12 +300,18 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             catalog(activity)
             until { it.labels.any { label -> label.contains("Oynat") } && it.focus != null }
             val heroLabel = { state: Scene -> state.labels.any { it == "Oynat" } }
-            repeat(3) {
+            repeat(3) { cycle ->
                 var state = scene()
                 val deep = linkedSetOf<String>()
                 var horizontalVerified = false
-                repeat(10) {
+                repeat(10) { move ->
                     state = key(KeyEvent.KEYCODE_DPAD_DOWN)
+                    if (move == 0) {
+                        check(card(state) == CardId(1, 1) && !state.heroFocused()) {
+                            "First DOWN did not enter actual TOP1000 first card: ${state.focus}; ${diagnostics()}"
+                        }
+                        if (cycle == 0) screenshotEvidence("top1000-focus", state, true)
+                    }
                     state.labels.filterTo(deep) { it.startsWith("Fixture Sıra ") }
                     val lower = card(state)
                     val adjacentVisible = lower != null && state.filmLabels.any { (bounds, label) ->
@@ -201,6 +320,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                         }
                     }
                     if (!horizontalVerified && !heroLabel(state) && lower != null && adjacentVisible) {
+                        if (cycle == 0) screenshotEvidence("deep-focus", state, true)
                         val before = state.focus
                         key(KeyEvent.KEYCODE_DPAD_RIGHT)
                         val afterRight = until("RIGHT $lower → ${CardId(lower.row, lower.item + 1)}") { current ->
@@ -268,8 +388,41 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                 if (!stressed.heroFocused()) stressed = key(KeyEvent.KEYCODE_DPAD_UP)
             }
             check(stressed.heroFocused()) { "UP did not recover after rapid mixed keys; focus=${stressed.focus}" }
+            screenshotEvidence("hero-recovered", stressed)
+            // Test real activation and BACK independently, not merely focus
+            // state. Close the details before its timed playback can start.
+            val chosen = key(KeyEvent.KEYCODE_DPAD_DOWN)
+            check(card(chosen) == CardId(1, 1)) { "Expected actual first TOP1000 card before CENTER" }
+            sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+            val detailsDeadline = SystemClock.elapsedRealtime() + 2200L
+            var openedUrl: String? = null
+            var details = scene()
+            do {
+                runOnMainSync { openedUrl = ViewModelProvider(activity)[MainViewModel::class.java].details?.url }
+                details = scene()
+                if (openedUrl == "https://fixture.invalid/movie/1/1.mp4" && "Kapat" in details.labels) break
+                SystemClock.sleep(100L)
+            } while (SystemClock.elapsedRealtime() < detailsDeadline)
+            check(openedUrl == "https://fixture.invalid/movie/1/1.mp4" && "Kapat" in details.labels) {
+                "CENTER did not open actual selected TOP1000 detail; url=$openedUrl labels=${details.labels.take(15)}"
+            }
+            // LEFT cancels the existing automatic playback countdown, then
+            // capture the actual details and return through physical BACK.
+            sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT)
+            screenshotEvidence("selected-details", scene())
+            sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+            val returnDeadline = SystemClock.elapsedRealtime() + 2200L
+            do {
+                runOnMainSync { openedUrl = ViewModelProvider(activity)[MainViewModel::class.java].details?.url }
+                if (openedUrl == null) break
+                SystemClock.sleep(100L)
+            } while (SystemClock.elapsedRealtime() < returnDeadline)
+            check(openedUrl == null) { "Physical BACK did not close chosen details" }
+            var returned = key(KeyEvent.KEYCODE_DPAD_UP)
+            repeat(14) { if (!returned.heroFocused()) returned = key(KeyEvent.KEYCODE_DPAD_UP) }
+            check(returned.heroFocused()) { "Remote did not recover hero after actual card selection and BACK" }
             finish(Activity.RESULT_OK, Bundle().apply {
-                putString("stream", "Populated TV navigation passed: three deep-row/recycled-hero cycles with horizontal navigation.\nAsynchronous bad poster removed; exact surviving neighbors remained navigable.\nRapid mixed keys did not lock focus; UP recovered the hero.\n")
+                putString("stream", "Populated TV navigation passed: three deep-row/recycled-hero cycles with horizontal navigation.\nAsynchronous bad poster removed; exact surviving neighbors remained navigable.\nRapid mixed keys did not lock focus; UP recovered the hero.\nReal CENTER opened exact selected card; BACK closed details and recovered remote focus.\nRendered white focus outlines verified in TOP1000 and deep genre.\nNative accessibility mismatches against real Compose focus: $staleAccessibilitySamples (separate signal).\n")
             })
         } catch (error: Throwable) {
             finish(Activity.RESULT_CANCELED, Bundle().apply { putString("stream", android.util.Log.getStackTraceString(error)) })
