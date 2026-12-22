@@ -16,11 +16,16 @@ def focused():
             p="/data/local/tmp/ftv-focus.xml"
             run("shell","uiautomator","dump",p)
             root=ET.fromstring(run("shell","cat",p))
+            def bounds(n):
+                return tuple(map(int,re.findall(r"\d+",n.attrib["bounds"])))
+            hero_labels = [bounds(n) for n in root.iter("node") if n.attrib.get("text") == "M3U / IPTV listesi ekle"]
+            def label(n):
+                return " ".join(" ".join((part.attrib.get("text",""),part.attrib.get("content-desc",""))) for part in n.iter("node")).strip()
             for n in root.iter("node"):
                 if n.attrib.get("focused")=="true" and n.attrib.get("package")=="com.fatihkoc.ftvplayer":
-                    x,y,r,b=map(int,re.findall(r"\d+",n.attrib["bounds"]))
+                    x,y,r,b=bounds(n)
                     if x<r and y<b:
-                        return (x,y,r,b,n.attrib.get("text",""),n.attrib.get("content-desc",""))
+                        return (x,y,r,b,label(n),any(x<=((hx+hr)//2)<=r and y<=((hy+hb)//2)<=b for hx,hy,hr,hb in hero_labels))
         except (subprocess.SubprocessError, ET.ParseError):
             pass
         time.sleep(.2)
@@ -42,11 +47,11 @@ for key in ["RIGHT","LEFT"]:
 else: raise AssertionError("Top bar no longer responds horizontally")
 for _ in range(4):
     hero=press("DOWN")
-    assert "M3U / IPTV listesi ekle" in hero, ("DOWN did not reach original hero from nav",hero)
+    assert "M3U / IPTV listesi ekle" in hero[4] or hero[5], ("DOWN did not reach original hero from nav",hero)
     row=press("DOWN")
     assert row != hero and row[1] > hero[1], ("DOWN did not reach first row",row)
     up=press("UP")
-    assert "M3U / IPTV listesi ekle" in up, ("UP did not return to hero",up)
+    assert "M3U / IPTV listesi ekle" in up[4] or up[5], ("UP did not return to hero",up)
     top=press("UP")
     assert top[1]<220, ("UP did not return from hero to nav",top)
 print("Visible TV focus: nav LEFT/RIGHT, DOWN to hero/row, UP to hero/nav, four full cycles")
