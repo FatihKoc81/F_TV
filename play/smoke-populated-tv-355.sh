@@ -21,7 +21,7 @@ set -e
 mkdir -p play-tv-screens
 # These are independently rendered physical TV screenshots, created by the
 # instrumentation after the corresponding genuine hardware key transitions.
-for name in top1000-focus deep-focus hero-recovered selected-details; do
+for name in top1000-focus deep-focus hero-recovered selected-details returned-card; do
   dest="play-tv-screens/${name}.png"
   if ! adb exec-out run-as com.fatihkoc.ftvplayer cat "cache/ftv-fixture-${name}.png" > "$dest"; then
     rm -f "$dest"
@@ -36,7 +36,7 @@ grep -Fq 'Rendered white focus outlines verified in TOP1000 and deep genre.' /tm
 python3 - <<'PY'
 from pathlib import Path
 from struct import unpack
-for name in ("top1000-focus", "deep-focus", "hero-recovered", "selected-details"):
+for name in ("top1000-focus", "deep-focus", "hero-recovered", "selected-details", "returned-card"):
     png = Path(f"play-tv-screens/{name}.png").read_bytes()
     assert png.startswith(b"\x89PNG\r\n\x1a\n") and len(png) > 10000, name
     assert unpack(">II", png[16:24]) == (1920, 1080), name

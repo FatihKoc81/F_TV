@@ -494,7 +494,6 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
         TvFocus.hero = firstFocus; TvFocus.firstRow = rowFocus; TvFocus.firstRowReady = { rowReady.value }
         onDispose { if (TvFocus.hero === firstFocus) { TvFocus.hero = null; TvFocus.firstRow = null; TvFocus.firstRowReady = { false }; TvFocus.revealHero = null } }
     }
-    val open: (Channel) -> Unit = { vm.showDetails(it) }
     fun playLive(list: List<Channel>, i: Int) = PlayerActivity.start(context, list, i)
 
     // 2026-12-03 (sahip videosu: ana sayfada ilk bir saniye başka sıralar/film görünüp sonra değişiyordu):
@@ -706,6 +705,42 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
             }
         }
     }
+    // The details overlay has its own focus targets. Capture a real card
+    // before opening it, then wait for the overlay to detach before returning
+    // focus to the exact selected card (or the previously selected hero).
+    var detailReturnFocus by remember(kind) { mutableStateOf<(() -> Boolean)?>(null) }
+    val open: (Channel) -> Unit = { selected ->
+        if (wide) {
+            val activeRow = if (firstRowHasLeaf() && kind != Tab.SERIES) "browse_top_films"
+                else focusedGenre.value ?: genreLeafTargets.entries.firstOrNull { it.value.hasLeaf() }?.key
+            val captured = activeRow?.let(genreLeafTargets::get)?.captureRestore?.invoke()
+            val heroRestore: () -> Boolean = {
+                runCatching { firstFocus.requestFocus() }
+                heroHasFocus.value
+            }
+            detailReturnFocus = captured ?: if (heroHasFocus.value) heroRestore else ({ restoreInView(false) })
+        }
+        vm.showDetails(selected)
+    }
+    LaunchedEffect(vm.details, kind) {
+        if (!wide || vm.details != null) return@LaunchedEffect
+        val restore = detailReturnFocus ?: return@LaunchedEffect
+        // Compose may keep the overlay's previous focus until the next frame;
+        // do not hand remote input to the unrelated top menu on a delayed BACK.
+        repeat(12) {
+            androidx.compose.runtime.withFrameNanos { }
+            if (vm.details != null) return@LaunchedEffect
+            if (restore()) {
+                detailReturnFocus = null
+                return@LaunchedEffect
+            }
+        }
+        if (vm.details == null) {
+            if (!restoreInView(false)) runCatching { firstFocus.requestFocus() }
+            detailReturnFocus = null
+        }
+    }
+
     // Do not scroll before the viewer has moved the remote.
     fun handoffPopulatedHero(): Boolean {
         if (!wide || kind == Tab.SERIES || !heroHasFocus.value || vm.topFilms.size < 10) return false
@@ -1203,8 +1238,19 @@ private fun TopWideRow(list: List<Channel>, pad: Dp, rowHeight: Dp, firstFocus: 
             }
             false
         }
+        val captureRestore: () -> (() -> Boolean)? = capture@{
+            val key = focusedCardKey ?: return@capture null
+            val restore: () -> Boolean = {
+                val requester = attachedCards[key]
+                if (requester == null) false else {
+                    runCatching { requester.requestFocus() }
+                    focusedCardKey == key
+                }
+            }
+            restore
+        }
         currentOnRowHandle.value(TvRowFocusHandle(
-            { focusedCardKey != null || allFocused }, requestVisible, { coordinates }))
+            { focusedCardKey != null || allFocused }, requestVisible, { coordinates }, captureRestore))
         onDispose { currentOnRowHandle.value(null) }
     }
     // Do not snap a just-focused TOP1000 card back to a clipped position.
@@ -1289,6 +1335,7 @@ private class TvRowFocusHandle(
     val hasLeaf: () -> Boolean,
     val focusVisibleLeaf: () -> Boolean,
     val coordinates: () -> androidx.compose.ui.layout.LayoutCoordinates?,
+    val captureRestore: () -> (() -> Boolean)? = { null },
 )
 
 /** Kart sırası: TV'de odaklanan kart yataya genişler, altında bilgisi görünür. */
@@ -1360,8 +1407,19 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
                 }
                 false
             }
+            val captureRestore: () -> (() -> Boolean)? = capture@{
+                val key = focusedCardKey ?: return@capture null
+                val restore: () -> Boolean = {
+                    val requester = attachedCards[key]
+                    if (requester == null) false else {
+                        runCatching { requester.requestFocus() }
+                        focusedCardKey == key
+                    }
+                }
+                restore
+            }
             currentOnRowHandle.value?.invoke(TvRowFocusHandle(
-                { focusedCardKey != null || headerLeafFocused }, requestVisible, { rowCoords }))
+                { focusedCardKey != null || headerLeafFocused }, requestVisible, { rowCoords }, captureRestore))
         }
         onDispose { if (trackCards) currentOnRowHandle.value?.invoke(null) }
     }

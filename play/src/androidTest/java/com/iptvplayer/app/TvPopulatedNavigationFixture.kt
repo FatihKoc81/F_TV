@@ -411,13 +411,23 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT)
             screenshotEvidence("selected-details", scene())
             sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
-            val returnDeadline = SystemClock.elapsedRealtime() + 2200L
+            val returnDeadline = SystemClock.elapsedRealtime() + 4000L
+            var restoredCard = scene()
             do {
                 runOnMainSync { openedUrl = ViewModelProvider(activity)[MainViewModel::class.java].details?.url }
-                if (openedUrl == null) break
+                restoredCard = scene()
+                if (openedUrl == null && "Kapat" !in restoredCard.labels &&
+                    card(restoredCard) == CardId(1, 1) &&
+                    restoredCard.focus?.bounds?.let { Rect.intersects(it, chosen.focus!!.bounds) } == true) break
                 SystemClock.sleep(100L)
             } while (SystemClock.elapsedRealtime() < returnDeadline)
-            check(openedUrl == null) { "Physical BACK did not close chosen details" }
+            check(openedUrl == null && "Kapat" !in restoredCard.labels &&
+                card(restoredCard) == CardId(1, 1) &&
+                restoredCard.focus?.bounds?.let { Rect.intersects(it, chosen.focus!!.bounds) } == true) {
+                "Physical BACK did not restore the exact visibly focused TOP1000 card: ${restoredCard.focus}, url=$openedUrl"
+            }
+            SystemClock.sleep(220L)
+            screenshotEvidence("returned-card", scene(), true)
             var returned = key(KeyEvent.KEYCODE_DPAD_UP)
             repeat(14) { if (!returned.heroFocused()) returned = key(KeyEvent.KEYCODE_DPAD_UP) }
             check(returned.heroFocused()) { "Remote did not recover hero after actual card selection and BACK" }
