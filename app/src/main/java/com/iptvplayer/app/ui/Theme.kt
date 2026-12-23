@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 val Background = Color(0xFF0A0A0A)
@@ -71,6 +72,7 @@ fun Modifier.tvCard(
     shape: Shape = RoundedCornerShape(16.dp),
     onLongClick: (() -> Unit)? = null,
     focusScale: Float = 1.08f,
+    focusShadow: Dp = 20.dp,
     onClick: () -> Unit,
 ): Modifier {
     var focused by remember { mutableStateOf(false) }
@@ -83,7 +85,7 @@ fun Modifier.tvCard(
     }
     return this
         .graphicsLayer { scaleX = scale; scaleY = scale }
-        .then(if (focused) Modifier.shadow(20.dp, shape) else Modifier)
+        .then(if (focused && focusShadow > 0.dp) Modifier.shadow(focusShadow, shape) else Modifier)
         .onFocusChanged { focused = it.isFocused }
         .border(if (focused) 3.dp else 1.dp, borderColor, shape)
         .clip(shape)
