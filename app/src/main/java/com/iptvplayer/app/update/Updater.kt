@@ -22,7 +22,10 @@ data class UpdateInfo(val versionCode: Int, val versionName: String, val apkUrl:
 object Updater {
     /** Uygulama içinden ayarlanan kaynak; boşsa derlemedeki (CI) kaynak. Örn. "codeberg.org/ad/iptv-player" ya da "ad/iptv-player" (GitHub). */
     @Volatile var customRepo: String = ""
-    val repo: String get() = customRepo.trim().ifBlank { BuildConfig.UPDATE_REPO }
+    /** F TV Test'in sürüm öneki: yalnız "ön sürüm" olarak yayınlanır, asıl F TV bunları görmez. */
+    const val TEST_PREFIX = "ftv-test-"
+    val repo: String get() = if (BuildConfig.RELEASE_PREFIX == TEST_PREFIX) BuildConfig.UPDATE_REPO
+        else customRepo.trim().ifBlank { BuildConfig.UPDATE_REPO }
 
     /** GitHub ve Codeberg (Gitea) aynı "releases/latest" yanıt biçimini kullanır. */
     fun latestUrl(source: String): String {
@@ -70,7 +73,8 @@ object Updater {
     fun pickRelease(listJson: String, prefix: String): String? {
         val a = org.json.JSONArray(listJson)
         return (0 until a.length()).map { a.getJSONObject(it) }
-            .filter { it.optString("tag_name").startsWith(prefix) && !it.optBoolean("draft") }
+            .filter { it.optString("tag_name").startsWith(prefix) && !it.optBoolean("draft") &&
+                (prefix != TEST_PREFIX || it.optBoolean("prerelease")) }
             .maxByOrNull { versionFromTag(it.optString("tag_name").removePrefix(prefix)) ?: -1 }?.toString()
     }
 

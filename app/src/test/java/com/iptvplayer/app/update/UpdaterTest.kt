@@ -63,4 +63,9 @@ class UpdaterTest {
         assertNull(Updater.pickRelease("""[{"tag_name":"v1.0.200"}]""", "ibrahim-"))
         assertEquals("https://api.github.com/repos/a/b/releases?per_page=30", Updater.listUrl("a/b"))
     }
+
+    @Test fun testUygulamasiYalnizOnSurumleriGorur() {
+        val list = """[{"tag_name":"v1.0.999"},{"tag_name":"ftv-test-v1.0.998","prerelease":false},{"tag_name":"ftv-test-v1.0.363","prerelease":true}]"""
+        assertEquals("ftv-test-v1.0.363", org.json.JSONObject(Updater.pickRelease(list, Updater.TEST_PREFIX)!!).getString("tag_name"))
+    }
 }
