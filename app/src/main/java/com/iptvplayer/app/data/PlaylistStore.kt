@@ -193,17 +193,32 @@ class PlaylistStore(private val context: Context) {
                 year = o.optInt("y", 0).takeIf { it > 0 },
                 alternatives = o.optJSONArray("alt")?.let { a -> List(a.length()) { a.getString(it) } } ?: emptyList(),
                 kind = o.optString("k").ifBlank { null },
+                tvgId = o.optString("tid").ifBlank { null }, originalName = o.optString("on").ifBlank { null },
+                runtime = o.optInt("rt", 0).takeIf { it > 0 },
             )
         }
     }.getOrDefault(emptyList()).filterNot { Adult.isAdult(it) }
 
     /** Son izlenen bölümün dizisi (İzlemeye devam et'ten açınca bölüm listesi yeniden yüklenir). */
-    fun recentSeries(url: String): Channel? = runCatching {
+    fun recentSeries(url: String): Channel? = recentSeriesByUrl()[url]
+
+    /** Stored parent identity for each played episode, newest first. Existing history is never rewritten for dedup. */
+    fun recentSeriesByUrl(): Map<String, Channel> = runCatching {
         val arr = JSONArray(prefs.getString("recent_ch", "[]"))
-        (0 until arr.length()).map { arr.getJSONObject(it) }.firstOrNull { it.optString("u") == url && it.optString("su").isNotBlank() }
-            ?.let { Channel(name = it.getString("sn"), url = it.getString("su"), logo = it.optString("sl").ifBlank { null }, kind = "series",
-                language = it.optString("lang").ifBlank { null }) }
-    }.getOrNull()
+        val owners = linkedMapOf<String, Channel>()
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            val url = o.optString("u")
+            val seriesUrl = o.optString("su")
+            if (url.isBlank() || seriesUrl.isBlank() || url in owners) continue
+            owners[url] = Channel(name = o.optString("sn"), url = seriesUrl, logo = o.optString("sl").ifBlank { null },
+                kind = "series", language = o.optString("lang").ifBlank { null },
+                year = o.optInt("sy", 0).takeIf { it > 0 }, tvgId = o.optString("sid").ifBlank { null },
+                originalName = o.optString("son").ifBlank { null },
+                alternatives = o.optJSONArray("sa")?.let { a -> List(a.length()) { a.getString(it) } }.orEmpty())
+        }
+        owners
+    }.getOrDefault(emptyMap())
 
     /** series: bölümse ait olduğu dizi; kartta "Dizi · 9. Bölüm" ve dizinin afişi görünür (sahip 2026-12-19). */
     fun addRecentChannel(c: Channel, series: Channel? = null) {
@@ -216,9 +231,15 @@ class PlaylistStore(private val context: Context) {
         val head = JSONObject().put("n", shown.name).put("u", c.url).put("l", shown.logo ?: "").put("g", c.group)
             .put("ua", c.userAgent ?: "").put("r", c.referrer ?: "").put("lang", c.language ?: "")
             .put("y", c.year ?: 0).put("alt", JSONArray(c.alternatives)).put("k", c.kind ?: "")
+            .put("tid", c.tvgId ?: "").put("on", c.originalName ?: "").put("rt", c.runtime ?: 0)
         if (series != null) head.put("su", series.url).put("sn", series.name).put("sl", series.logo ?: "")
-        else if (prevSeries != null) head.put("su", prevSeries.optString("su")).put("sn", prevSeries.optString("sn")).put("sl", prevSeries.optString("sl"))
-            .put("n", prevSeries.optString("n")).put("l", prevSeries.optString("l"))
+            .put("sy", series.year ?: 0).put("sid", series.tvgId ?: "").put("son", series.originalName ?: "")
+            .put("sa", JSONArray(series.alternatives))
+        else if (prevSeries != null) {
+            for (key in listOf("su", "sn", "sl", "sy", "sid", "son", "sa"))
+                if (prevSeries.has(key)) head.put(key, prevSeries.get(key))
+            head.put("n", prevSeries.optString("n")).put("l", prevSeries.optString("l"))
+        }
         val arr = JSONArray().put(head)
         oldObjs.filter { it.optString("u") != c.url }.take(19).forEach { arr.put(it) }
         prefs.edit().putString("recent_ch", arr.toString()).apply()

@@ -7,7 +7,7 @@ permissions:
   contents: read
 concurrency:
   group: ftv-test-365-layout
-  cancel-in-progress: false
+  cancel-in-progress: true
 env:
   VERSION: '365'
   TEST_PKG: com.fatihkoc.ftvtest
@@ -21,6 +21,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '17' }
       - uses: android-actions/setup-android@v3
@@ -146,6 +147,7 @@ jobs:
             grep -Fq 'Populated TV navigation passed' "$OUT/navigation.txt"
             grep -Fq 'TV movie catalogue verified: exact 8x3, symmetric measured gaps, fourth row hidden then scrolled and returned.' "$OUT/navigation.txt"
             grep -Fq 'TV logo physical short CENTER opened Home, held CENTER opened Settings without Home.' "$OUT/navigation.txt"
+            grep -Fq 'Continue Watching newest series episode only; unrelated tile and actual stored resume positions preserved.' "$OUT/navigation.txt"
             grep -Fq 'TV FILMS six physical DOWN moves never bounced upward' "$OUT/navigation.txt"
             grep -Fq 'TV SERIES six physical DOWN moves never bounced upward' "$OUT/navigation.txt"
             adb logcat -d -s FTV-TV-NAV:I > "$OUT/focus-diagnostics.txt"
@@ -157,7 +159,7 @@ jobs:
           fi
           adb pull "/sdcard/Android/data/$PKG/files/ftv-evidence" "$OUT/screenshots"
           if [ "$MODE" = navigation ]; then
-            for f in top1000-eight-and-compact-nav top1000-ninth top1000-twentieth top1000-end-half-width top1000-end-after-back series-held-down movie-catalogue-8x3-symmetric movie-catalogue-row4 logo-long-press-settings; do
+            for f in top1000-eight-and-compact-nav top1000-ninth top1000-twentieth top1000-end-half-width top1000-end-after-back series-held-down movie-catalogue-8x3-symmetric movie-catalogue-row4 logo-long-press-settings continue-dedup-real-history; do
               test -s "$OUT/screenshots/ftv-fixture-$f.png"
             done
           fi
@@ -205,5 +207,5 @@ jobs:
             exit 1
           fi
           sha256sum --check verified/evidence/sha256.txt
-          gh release create ftv-test-v1.0.365 verified/F-TV-Test.apk -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "F TV Test 1.0.365" --notes "TV film kataloğunda 8 sütun ve 3 tam sıra, simetrik filtre boşlukları; logo kısa basış ana sayfa, uzun basış ayarlar ve dört eşit üst menü butonu. Ana sayfa içeriği korunuyor. 364 ile aynı Test imzası. Play ve normal APK değişmedi."
+          gh release create ftv-test-v1.0.365 verified/F-TV-Test.apk -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "F TV Test 1.0.365" --notes "TV film kataloğunda 8 sütun ve 3 tam sıra, simetrik filtre boşlukları; logo kısa basış ana sayfa, uzun basış ayarlar ve dört eşit üst menü butonu. İzlemeye devam et aynı dizinin en yeni bölümünü gösteriyor; ilerleme ve geçmiş korunuyor. Ana sayfa içeriği korunuyor. 364 ile aynı Test imzası. Play ve normal APK değişmedi."
           gh release view ftv-test-v1.0.365 -R "$GITHUB_REPOSITORY" --json isPrerelease,tagName,assets

@@ -603,6 +603,49 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             else "TV category grid verified: 8 columns, 3 fully visible rows, fourth row initially hidden; hardware D-pad scrolled to item 24 and returned.\n") })
     }
 
+    private fun testContinueWatchingDedup(activity: MainActivity) {
+        val store = com.iptvplayer.app.data.PlaylistStore(targetContext)
+        lateinit var newest: Channel
+        lateinit var older: Channel
+        lateinit var other: Channel
+        lateinit var vm: MainViewModel
+        runOnMainSync {
+            vm = ViewModelProvider(activity)[MainViewModel::class.java]
+            val template = vm.allFilms.first()
+            val series = template.copy(name = "Adanalı", url = "iptv-group://fixture/adanali", kind = "series")
+            older = template.copy(name = "8. Bölüm", url = "https://fixture.invalid/series/adanali/8.mp4")
+            newest = template.copy(name = "12. Bölüm", url = "https://fixture.invalid/series/adanali/12.mp4")
+            // Interleave another title, proving dedup across the row, not only adjacent copies.
+            other = template.copy(name = "Fixture Other Resume", url = "https://fixture.invalid/movie/resume-other.mp4")
+            store.addRecentChannel(older, series)
+            store.savePosition(older.url, 41000, 90000)
+            store.addRecentChannel(other)
+            store.savePosition(other.url, 12000, 90000)
+            store.addRecentChannel(newest, series)
+            store.savePosition(newest.url, 53000, 90000)
+            vm.refreshWatchState()
+            val cards = vm.continueWatching()
+            check(cards.map { it.url }.take(2) == listOf(newest.url, other.url) && cards.none { it.url == older.url }) { "Dedup lost most recent episode or unrelated content" }
+            check(store.recentChannels().any { it.url == older.url } && store.resumePosition(newest.url) == 53000L && store.resumePosition(older.url) == 41000L) {
+                "Dedup modified actual watch history or resume position"
+            }
+            vm.selectTab(com.iptvplayer.app.ui.Tab.FILMS)
+            vm.selectTab(com.iptvplayer.app.ui.Tab.HOME)
+        }
+        var focused = settledFocus("home with real saved duplicate series history")
+        repeat(10) { if (!focused.heroFocused()) focused = key(KeyEvent.KEYCODE_DPAD_UP) }
+        check(focused.heroFocused())
+        focused = key(KeyEvent.KEYCODE_DPAD_DOWN)
+        check(card(focused) == CardId(1,1))
+        focused = key(KeyEvent.KEYCODE_DPAD_DOWN)
+        check(focused.focus?.label.orEmpty().contains("12. Bölüm")) { "Newest episode not rendered/focused: ${focused.focus}" }
+        check(focused.labels.none { it.contains("8. Bölüm") } && focused.labels.any { it.contains("Fixture Other Resume") })
+        focused = key(KeyEvent.KEYCODE_DPAD_RIGHT)
+        check(focused.focus?.label.orEmpty().contains("Fixture Other Resume"))
+        screenshotEvidence("continue-dedup-real-history", focused)
+        sendStatus(2, Bundle().apply { putString("stream", "Continue Watching newest series episode only; unrelated tile and actual stored resume positions preserved.\n") })
+    }
+
     private fun testLogoHomeAndSettings(activity: MainActivity) {
         lateinit var vm: MainViewModel
         runOnMainSync { vm = ViewModelProvider(activity)[MainViewModel::class.java] }
@@ -962,6 +1005,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             testStatsNavbarGap(activity)
             testBrowseTabNoBounce(activity)
             testHeldSeriesAndEndReturn(activity)
+            testContinueWatchingDedup(activity)
             testLogoHomeAndSettings(activity)
             finish(Activity.RESULT_OK, Bundle().apply {
                 putString("stream", "Populated TV navigation passed: three deep-row/recycled-hero cycles with horizontal navigation.\nAsynchronous bad poster removed; exact surviving neighbors remained navigable.\nRapid mixed keys did not lock focus; UP recovered the hero.\nReal CENTER opened exact selected card; BACK closed details and recovered remote focus.\nRendered white focus outlines verified in TOP1000 and deep genre.\nNative accessibility mismatches against real Compose focus: $staleAccessibilitySamples (separate signal).\n")

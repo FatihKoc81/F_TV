@@ -300,6 +300,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Oynatıcıdan dönünce son izlenenleri ve bozuk listesini tazele. */
     fun refreshWatchState() {
+        cwFor = null
         recentChannels = store.recentChannels().filterNot { com.iptvplayer.app.data.FreeSource.isFree(it.url) || hiddenStream(it) }
         recent = store.recent()
         broken = store.broken()
@@ -858,11 +859,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val rc = recentChannels
         if (rc === cwFor) return cwList
         cwFor = rc
-        cwList = rc.filter { c ->
+        val owners = store.recentSeriesByUrl()
+        val eligible = rc.filter { c ->
             !c.isSeries && c.kind != "live" && !c.url.startsWith(ArchiveSource.SCHEME) &&
-                (c.isVod || c.kind == "movie" || looksVod(c.url) || store.recentSeries(c.url) != null) &&
+                (c.isVod || c.kind == "movie" || looksVod(c.url) || owners[c.url] != null) &&
                 (store.watchedFraction(c.url) ?: 0f) < 1f
         }
+        // Keep the newest actual resumable episode/movie object and its URL,
+        // so ContinueQueue and the saved playback position remain untouched.
+        cwList = com.iptvplayer.app.data.ContinueWatchingIdentity.uniqueNewest(eligible, owners)
         return cwList
     }
 
