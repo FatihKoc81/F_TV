@@ -187,7 +187,7 @@ jobs:
           src = src.replace(old, 'adb install -r "$UPGRADE_TEST"')
           old = "adb shell wm dismiss-keyguard"
           assert src.count(old) == 1
-          src = src.replace(old, old + '\n# Offline synthetic-only TV test; loopback remains available.\nadb shell cmd connectivity airplane-mode enable\nadb shell svc wifi disable\nadb shell svc data disable')
+          src = src.replace(old, old + '\n# Offline synthetic-only TV test; loopback remains available.\nadb shell cmd connectivity airplane-mode enable\nadb shell svc wifi disable\nif adb shell service check phone | tr -d "\\r" | grep -q "Service phone: found"; then adb shell svc data disable; fi\n# Android TV has no phone service; assert airplane mode without requiring cellular service.\ntest "$(adb shell settings get global airplane_mode_on | tr -d "\\r")" = 1')
           old = next(line for line in src.splitlines() if 'Clean synthetic D-pad test configuration ready.' in line)
           assert src.count(old) == 1
           src = src.replace(old, old + '\n# Replace only the dedicated test package; target data remains.\nadb install -r "$NAVIGATION_TEST"')
