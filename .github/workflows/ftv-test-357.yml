@@ -1,0 +1,934 @@
+name: F TV Test 357 standalone APK and isolated update
+on:
+  push:
+    branches: [verify/ftv-test-357]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: ftv-test-357
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      publish_ready: ${{ steps.sign.outputs.publish_ready }}
+    env:
+      NORMAL_SHA: bfe9e88005f808701723c87f5838b2de4bd7ded2f30f243142e7ff8c3cecad4c
+      NORMAL_CERT: 67f222c237763bc8fcbd29d5ed3c8714b7ac5b8f67b695258b938d725748b604
+      TEST_PKG: com.fatihkoc.ftvtest
+      TEST_VERSION: '357'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Apply 357 TV layout and release-357 migration fixtures
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/personal-357.patch" <<'PATCH'
+          --- a/app/src/androidTest/java/com/iptvplayer/app/PersonalUpgradeFixture.kt
+          +++ b/app/src/androidTest/java/com/iptvplayer/app/PersonalUpgradeFixture.kt
+          @@ -10,7 +10,7 @@
+           import org.json.JSONObject
+           import java.io.File
+           
+          -/** Real signed 350 -> 356 emulator upgrade, with only invented account and playlist data. */
+          +/** Real signed 356 -> 357 emulator upgrade, with only invented account and playlist data. */
+           class PersonalUpgradeFixture : Instrumentation() {
+               private var mode: String = ""
+               override fun onCreate(arguments: Bundle?) {
+          @@ -35,8 +35,8 @@
+                       val f = File(File(targetContext.filesDir, "playlists"), "$id.m3u")
+                       val source = XtreamSource.encode("http://127.0.0.1:9", "fixture-user", "fixture-pass")
+                       when (mode) {
+          -                "seed350" -> {
+          -                    check(version() == 350) { "Expected original 350 APK to be installed" }
+          +                "seed356" -> {
+          +                    check(version() == 356) { "Expected original 356 APK to be installed" }
+                               check(f.parentFile!!.mkdirs() || f.parentFile!!.isDirectory)
+                               f.writeText(m3u)
+                               val entry = JSONArray().put(JSONObject().put("id", id).put("name", "Fixture migration list")
+          @@ -49,10 +49,10 @@
+                               val pos = JSONObject().put(url, JSONArray().put(1234L).put(60000L).put(123456L))
+                               check(targetContext.getSharedPreferences("watch_pos", Context.MODE_PRIVATE).edit()
+                                   .putString("watch_pos", pos.toString()).commit())
+          -                    finish(Activity.RESULT_OK, Bundle().apply { putString("stream", "Original signed 350 seeded with synthetic lists, Xtream, favorites, recent, My List and watch position.\n") })
+          +                    finish(Activity.RESULT_OK, Bundle().apply { putString("stream", "Original signed 356 seeded with synthetic lists, Xtream, favorites, recent, My List and watch position.\n") })
+                           }
+          -                "verify356" -> {
+          -                    check(version() == 356) { "Expected personal 356 APK after in-place upgrade" }
+          +                "verify357" -> {
+          +                    check(version() == 357) { "Expected personal 357 APK after in-place upgrade" }
+                               val store = PlaylistStore(targetContext)
+                               val saved = store.playlists().single { it.id == id }
+                               check(saved.name == "Fixture migration list" && saved.channelCount == 1 && saved.updatedAt == 123456L)
+          @@ -63,14 +63,14 @@
+                               check(store.myList().any { it.url == url })
+                               check(store.resumePosition(url) == 1234L)
+                               check(!store.builtInCatalog() && !store.redirectCatalog())
+          -                    finish(Activity.RESULT_OK, Bundle().apply { putString("stream", "SIGNED 350 -> 356 UPGRADE DATA PRESERVED: account, playlist file, favorites, recent, My List, position and catalog preferences.\n") })
+          +                    finish(Activity.RESULT_OK, Bundle().apply { putString("stream", "SIGNED 356 -> 357 UPGRADE DATA PRESERVED: account, playlist file, favorites, recent, My List, position and catalog preferences.\n") })
+                           }
+          -                "prepare356" -> {
+          -                    check(version() == 356)
+          +                "prepare357" -> {
+          +                    check(version() == 357)
+                               check(prefs.edit().putBoolean("builtin_catalog", false).putBoolean("redirect_catalog", false).commit())
+                               finish(Activity.RESULT_OK, Bundle().apply { putString("stream", "Clean synthetic D-pad test configuration ready.\n") })
+                           }
+          -                else -> error("Expected seed350, verify356 or prepare356")
+          +                else -> error("Expected seed356, verify357 or prepare357")
+                       }
+                   } catch (error: Throwable) {
+                       finish(Activity.RESULT_CANCELED, Bundle().apply { putString("stream", android.util.Log.getStackTraceString(error)) })
+          --- a/app/src/androidTest/java/com/iptvplayer/app/TvPopulatedNavigationFixture.kt
+          +++ b/app/src/androidTest/java/com/iptvplayer/app/TvPopulatedNavigationFixture.kt
+          @@ -18,6 +18,11 @@
+           import androidx.compose.ui.semantics.getOrNull
+           import androidx.compose.runtime.MutableState
+           import androidx.lifecycle.ViewModelProvider
+          +import androidx.lifecycle.viewModelScope
+          +import kotlinx.coroutines.Job
+          +import kotlinx.coroutines.joinAll
+          +import kotlinx.coroutines.runBlocking
+          +import kotlinx.coroutines.withTimeout
+           import com.iptvplayer.app.data.Channel
+           import com.iptvplayer.app.ui.MainViewModel
+           import com.iptvplayer.app.ui.NoPoster
+          @@ -62,13 +67,47 @@
+                           )
+                       }
+                   }
+          +        // Personal startup starts several independent catalog and update jobs.
+          +        // Cancel and join them on the instrumentation thread BEFORE installing
+          +        // synthetic data, including cancellation/finally cleanup. Keep the
+          +        // ViewModel's parent scope alive for actual user-driven details/grid.
+          +        waitForIdleSync()
+          +        runBlocking {
+          +            withTimeout(90_000L) {
+          +                while (true) {
+          +                    var pending = emptyList<Job>()
+          +                    runOnMainSync {
+          +                        val vm = ViewModelProvider(activity)[MainViewModel::class.java]
+          +                        pending = requireNotNull(vm.viewModelScope.coroutineContext[Job]).children.toList()
+          +                        pending.forEach { it.cancel() }
+          +                    }
+          +                    if (pending.isEmpty()) break
+          +                    pending.joinAll()
+          +                }
+          +            }
+          +        }
+                   runOnMainSync {
+                       val vm = ViewModelProvider(activity)[MainViewModel::class.java]
+          +            check(requireNotNull(vm.viewModelScope.coroutineContext[Job]).children.none())
+          +            // Personal flavor also loads a built-in live-channel row; it is
+          +            // irrelevant to the populated-film D-pad oracle.
+          +            for (name in listOf("homeLive", "homeMovieChannels", "homeSeries", "youtubeFilms", "freeFilms", "freeSeries", "steamyFilms")) {
+          +                state<List<Channel>>(vm, name).value = emptyList()
+          +            }
+          +            state<Boolean>(vm, "composing").value = false
+          +            state<Boolean>(vm, "catalogTimedOut").value = false
+          +            state<List<Channel>>(vm, "allSeries").value = items.first().second.mapIndexed { i, film ->
+          +                film.copy(name = "Fixture Dizi ${i + 1}", url = "archive-series://fixture/start/$i", kind = "series")
+          +            }
+                       MainViewModel::class.java.getDeclaredField("homeSnapshotShown").apply { isAccessible = true }.setBoolean(vm, true)
+                       state<List<Channel>>(vm, "allFilms").value = items.flatMap { it.second }
+                       state<List<Channel>>(vm, "topFilms").value = items.first().second
+                       state<List<Channel>>(vm, "homeFilms").value = items.first().second
+          -            state<List<Pair<String,List<Channel>>>>(vm, "homeGenresState").value = items
+          +            state<List<Channel>>(vm, "recentChannels").value = items.first().second.take(4).mapIndexed { index, film ->
+          +                film.copy(name = "Fixture Continue "+(index+1), url = "https://fixture.invalid/continue/"+index+".mp4")
+          +            }
+          +            check(vm.continueWatching().size == 4)
+          +            state<List<Pair<String,List<Channel>>>>(vm, "homeGenresState").value = listOf("Aksiyon" to items.first().second) + items.drop(1)
+                       state<Boolean>(vm, "browseLoading").value = false
+                       state<Boolean>(vm, "catalogReady").value = true
+                   }
+          @@ -210,6 +249,94 @@
+                   return result
+               }
+           
+          +    private data class Tagged(val bounds: Rect, val text: List<String>, val desc: List<String>)
+          +    private fun tagged(): Map<String, Tagged> {
+          +        val result = linkedMapOf<String, Tagged>()
+          +        runOnMainSync {
+          +            val (view, root) = composeRoot(runningActivity.window.decorView) ?: return@runOnMainSync
+          +            val screen = IntArray(2).also(view::getLocationOnScreen)
+          +            val window = IntArray(2).also(view::getLocationInWindow)
+          +            val dx = screen[0]-window[0]; val dy = screen[1]-window[1]
+          +            fun walk(node: SemanticsNode) {
+          +                val tag = node.config.getOrNull(SemanticsProperties.TestTag)
+          +                if (tag != null) {
+          +                    val b=node.boundsInWindow
+          +                    val bounds=Rect(kotlin.math.floor(b.left).toInt()+dx,kotlin.math.floor(b.top).toInt()+dy,
+          +                        kotlin.math.ceil(b.right).toInt()+dx,kotlin.math.ceil(b.bottom).toInt()+dy)
+          +                    val text=node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text }
+          +                    val desc=node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+          +                    if (!bounds.isEmpty) result[tag]=Tagged(bounds,text,desc)
+          +                }
+          +                node.children.forEach(::walk)
+          +            }
+          +            walk(root.semanticsOwner.rootSemanticsNode)
+          +        }
+          +        return result
+          +    }
+          +    private fun assertHeroFrame(original: Rect) {
+          +        val actual=requireNotNull(tagged()["ftv_tv_hero_frame"]).bounds
+          +        check(actual==original) { "Hero frame moved from $original to $actual" }
+          +        check(kotlin.math.abs(actual.width().toFloat()/actual.height()-2.06f)<0.02f) { "Original 350 hero ratio lost: $actual" }
+          +        val capture=requireNotNull(uiAutomation.takeScreenshot())
+          +        try {
+          +            // Original red top border must remain visible. Sample the first 6
+          +            // physical scanlines, ignoring rounded corners and possible nav text.
+          +            val red=(actual.left+45 until actual.right-45).count { x ->
+          +                (actual.top until (actual.top+7).coerceAtMost(capture.height)).any { y ->
+          +                    val color=capture.getPixel(x,y)
+          +                    Color.red(color)>180 && Color.red(color)>Color.green(color)*1.7 && Color.red(color)>Color.blue(color)*1.3
+          +                }
+          +            }
+          +            check(red>actual.width()/3) { "Original red hero top frame clipped or absent (red columns $red)" }
+          +        } finally { capture.recycle() }
+          +    }
+          +
+          +    private fun verifySevenAndContinue() {
+          +        val initial=requireNotNull(tagged()["ftv_tv_hero_frame"]).bounds
+          +        assertHeroFrame(initial)
+          +        val originalCards=tagged().filterKeys { it.startsWith("ftv_top1000_card_") }
+          +        val row=requireNotNull(tagged()["ftv_top1000_seven"]).bounds
+          +        val visible=originalCards.filterValues { Rect.intersects(it.bounds,row) }
+          +        check(visible.keys == (0 until 7).map { "ftv_top1000_card_"+it }.toSet()) { "Expected exactly seven visible films, actual="+visible.keys }
+          +        check(visible.values.all { row.contains(it.bounds) }) { "A ranked film was clipped" }
+          +        val first=key(KeyEvent.KEYCODE_DPAD_DOWN)
+          +        check(card(first)==CardId(1,1)) { "First TOP1000 film not reached" }
+          +        check("TOP 1000" in first.labels && "TÜMÜ" in first.labels) { "Combined right label missing" }
+          +        assertHeroFrame(initial)
+          +        key(KeyEvent.KEYCODE_DPAD_RIGHT)
+          +        assertHeroFrame(initial)
+          +        key(KeyEvent.KEYCODE_DPAD_LEFT)
+          +        assertHeroFrame(initial)
+          +        val cont=key(KeyEvent.KEYCODE_DPAD_DOWN)
+          +        check(cont.focus?.label.orEmpty().contains("Fixture Continue")) { "Skipped populated Continue Watching row: "+cont.focus }
+          +        val action=key(KeyEvent.KEYCODE_DPAD_DOWN)
+          +        check(card(action)==CardId(1,1)) { "DOWN from Continue Watching failed to enter Aksiyon: "+action.focus }
+          +        val prev=key(KeyEvent.KEYCODE_DPAD_UP)
+          +        check(prev.focus?.label.orEmpty().contains("Fixture Continue")) { "UP skipped Continue Watching" }
+          +        val back=key(KeyEvent.KEYCODE_DPAD_UP)
+          +        check(card(back)==CardId(1,1)) { "UP did not return to ranked strip" }
+          +        assertHeroFrame(initial)
+          +        key(KeyEvent.KEYCODE_DPAD_UP)
+          +        until("hero after ranked/continue/action regression") { it.heroFocused() }
+          +        sendStatus(2, Bundle().apply { putString("stream", "Seven ranked films and original hero geometry pinned; populated Continue Watching and Aksiyon adjacency passed.\n") })
+          +    }
+          +
+          +    private fun testFilmTitleVisibility(activity: MainActivity) {
+          +        runOnMainSync {
+          +            val vm=ViewModelProvider(activity)[MainViewModel::class.java]
+          +            vm.openAll("Fixture Filmleri", vm.allFilms, inTab=com.iptvplayer.app.ui.Tab.FILMS)
+          +        }
+          +        val deadline=SystemClock.elapsedRealtime()+5000
+          +        var tile=tagged()["ftv_tv_vod_card_0"]
+          +        while (tile==null && SystemClock.elapsedRealtime()<deadline) { SystemClock.sleep(125); tile=tagged()["ftv_tv_vod_card_0"] }
+          +        val first=requireNotNull(tile)
+          +        check(first.text.none { it.contains("Fixture Film") }) { "Duplicate white film title present" }
+          +        check(first.desc.any { it.contains("Fixture Film") }) { "Film accessibility title removed" }
+          +        check(first.text.any { it.contains("2025") && it.contains("★") }) { "Year and rating metadata removed" }
+          +        runOnMainSync { ViewModelProvider(activity)[MainViewModel::class.java].back() }
+          +        sendStatus(2, Bundle().apply { putString("stream", "TV film grid duplicate titles hidden; accessible titles and year/rating retained.\n") })
+          +    }
+          +
+               private fun testLargeCategoryGrid(activity: MainActivity) {
+                   // Same openAll route used by the category/Tümü buttons, with the populated
+                   // 96-title synthetic catalog (no accounts, network streams, or real IPTV).
+          @@ -457,6 +584,7 @@
+                       runningActivity = activity
+                       catalog(activity)
+                       until { it.labels.any { label -> label.contains("Oynat") } && it.focus != null }
+          +            verifySevenAndContinue()
+                       val heroLabel = { state: Scene -> state.labels.any { it == "Oynat" } }
+                       repeat(3) { cycle ->
+                           var state = scene()
+          @@ -469,7 +597,7 @@
+                                       "First DOWN did not enter actual TOP1000 first card: ${state.focus}; ${diagnostics()}"
+                                   }
+                                   if (cycle == 0) {
+          -                            check("Tümü" in state.labels && "TOP 1000" in state.labels) { "Horizontal TOP 1000 / Tümü labels missing" }
+          +                            check("TÜMÜ" in state.labels && "TOP 1000" in state.labels) { "Horizontal TOP 1000 / Tümü labels missing" }
+                                       screenshotEvidence("top1000-focus", state, true)
+                                   }
+                               }
+          @@ -592,6 +720,7 @@
+                       var returned = key(KeyEvent.KEYCODE_DPAD_UP)
+                       repeat(14) { if (!returned.heroFocused()) returned = key(KeyEvent.KEYCODE_DPAD_UP) }
+                       check(returned.heroFocused()) { "Remote did not recover hero after actual card selection and BACK" }
+          +            testFilmTitleVisibility(activity)
+                       testLargeCategoryGrid(activity)
+                       finish(Activity.RESULT_OK, Bundle().apply {
+                           putString("stream", "Populated TV navigation passed: three deep-row/recycled-hero cycles with horizontal navigation.\nAsynchronous bad poster removed; exact surviving neighbors remained navigable.\nRapid mixed keys did not lock focus; UP recovered the hero.\nReal CENTER opened exact selected card; BACK closed details and recovered remote focus.\nRendered white focus outlines verified in TOP1000 and deep genre.\nNative accessibility mismatches against real Compose focus: $staleAccessibilitySamples (separate signal).\n")
+          --- a/app/src/main/java/com/iptvplayer/app/ui/Home.kt
+          +++ b/app/src/main/java/com/iptvplayer/app/ui/Home.kt
+          @@ -104,6 +104,7 @@
+           import androidx.compose.ui.layout.ContentScale
+           import androidx.compose.ui.layout.layout
+           import androidx.compose.ui.platform.LocalContext
+          +import androidx.compose.ui.platform.testTag
+           import androidx.compose.material.icons.rounded.Share
+           import androidx.compose.material.icons.outlined.ThumbUp
+           import androidx.compose.material.icons.outlined.Info
+          @@ -537,6 +538,8 @@
+               val pinnedGenres = remember(vm.homeGenres, vm.allSeries, vm.allFilms) { com.iptvplayer.app.Brand.pinRows(vm.homeGenres, vm.allSeries + vm.allFilms + vm.streamAll) }
+               val pinnedSeries = remember(vm.seriesSections, vm.allSeries) { com.iptvplayer.app.Brand.pinRows(vm.seriesSections, vm.allSeries + vm.streamAll) }
+               val firstRowHasFocus = remember { mutableStateOf(false) }
+          +    val recentFilms = vm.continueWatching()
+          +    val continueKey = "browse_continue_watching"
+               // The viewport may show a preceding row while focus is centered on another one.
+               // Keep a stable LazyColumn key and use actual focus, not firstVisibleItemIndex.
+               val focusedGenre = remember(kind) { mutableStateOf<String?>(null) }
+          @@ -568,7 +571,7 @@
+                           item.index == 1 && rowReady.value -> rowFocus
+                           else -> null
+                       }
+          -    val topFocusInset = with(density) { 12.dp.toPx() }
+          +    val topFocusInset = 0f // Focus outline stays inside the unchanged card bounds
+               fun firstRowHasLeaf(): Boolean =
+                   if (wide && kind == Tab.HOME && vm.topFilms.size >= 10)
+                       genreLeafTargets["browse_top_films"]?.hasLeaf() == true
+          @@ -663,7 +666,9 @@
+                   verticalJob?.cancel()
+                   verticalJob = scope.launch {
+                       try {
+          -                if (listState.layoutInfo.visibleItemsInfo.none { it.index == target }) {
+          +                if (intendedKey == "browse_top_films" && kind == Tab.HOME) {
+          +                    listState.scrollToItem(0)
+          +                } else if (listState.layoutInfo.visibleItemsInfo.none { it.index == target }) {
+                               listState.scrollToItem(target)
+                           }
+                           repeat(8) {
+          @@ -681,10 +686,12 @@
+                                       // TOP1000 stays alongside the hero whenever it fits;
+                                       // scroll just enough to expose the entire real card
+                                       // and focus border. Deep genre rows retain centering.
+          -                            val distance = if (entry.key == "browse_top_films") when {
+          -                                bottom > screenBottomPx - topFocusInset -> bottom - screenBottomPx + topFocusInset
+          -                                top < navPx + topFocusInset -> top - navPx - topFocusInset
+          -                                else -> 0f
+          +                            val distance = if (entry.key == "browse_top_films" && kind == Tab.HOME) {
+          +                                if (listState.firstVisibleItemIndex != 0 || listState.firstVisibleItemScrollOffset != 0) {
+          +                                    listState.scrollToItem(0)
+          +                                    androidx.compose.runtime.withFrameNanos { }
+          +                                }
+          +                                0f
+                                       } else top + coordinate.size.height / 2f - screenCenterPx
+                                       if (distance.isFinite() && kotlin.math.abs(distance) > 4f) {
+                                           // Bring the actual composed row above clipping first. Request
+          @@ -757,11 +764,12 @@
+                   verticalEpoch++
+                   // This row has a stable slot just after the hero, even when the lazy
+                   // layout has not created a beyond-bounds item for native focus search.
+          +        scrollJob?.cancel()
+                   val next = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "browse_top_films" }
+                   val index = next?.index ?: 1
+                   intendedIndex = index
+                   intendedKey = "browse_top_films"
+          -        if (next == null || !focusVisibleItem(next)) {
+          +        if (next == null || listState.firstVisibleItemIndex != 0 || listState.firstVisibleItemScrollOffset != 0 || !focusVisibleItem(next)) {
+                       seekAndFocus(index, true, androidx.compose.ui.focus.FocusDirection.Down, "browse_top_films")
+                   }
+                   return true
+          @@ -819,6 +827,18 @@
+                       else focusedGenre.value ?: genreLeafTargets.entries.firstOrNull { it.value.hasLeaf() }?.key
+                   val active = layout.visibleItemsInfo.firstOrNull { it.key == focusedKey }
+                   val step = if (down) 1 else -1
+          +        if (wide && kind == Tab.HOME && recentFilms.isNotEmpty()) {
+          +            if (down && focusedKey == "browse_top_films") {
+          +                val next = layout.visibleItemsInfo.firstOrNull { it.key == continueKey }
+          +                val index = next?.index ?: (active?.index ?: 1) + (if (vm.update != null) 2 else 1)
+          +                seekAndFocus(index, true, dir, continueKey)
+          +                return true
+          +            }
+          +            if (!down && focusedKey == continueKey) {
+          +                seekAndFocus(1, false, dir, "browse_top_films")
+          +                return true
+          +            }
+          +        }
+                   val maxIndex = layout.totalItemsCount - 1
+                   // A vertical key inside a named catalog row belongs to the adjacent row.
+                   // Prefer its first card when already composed; otherwise compose it then focus.
+          @@ -950,10 +970,27 @@
+                   // Güncelleme kartı ilk sıranın altında: büyük film ve ilk sıra ekrana sığsın
+                   vm.update?.let { u -> item { Box(Modifier.padding(horizontal = pad)) { UpdateCard(u.versionName, u.notes, vm.updateProgress) { vm.downloadAndInstall() } } } }
+                   // İzlemeye devam et (sahip 2026-12-19): dizi bölümleri de görünür; açınca kaldığı saniyeden sürer
+          -        val recentFilms = vm.continueWatching()
+          -        if (kind == Tab.HOME && recentFilms.isNotEmpty()) item {
+          +        if (kind == Tab.HOME && recentFilms.isNotEmpty()) item(key = continueKey) {
+                       val rowScope = androidx.compose.runtime.rememberCoroutineScope()
+          -            ExpandRow("İzlemeye devam et", recentFilms, wide, pad) { c ->
+          +            val rowEntry = remember(continueKey) { FocusRequester() }
+          +            androidx.compose.runtime.DisposableEffect(continueKey, rowEntry, wide) {
+          +                if (wide) genreFocusTargets[continueKey] = rowEntry
+          +                onDispose {
+          +                    if (genreFocusTargets[continueKey] === rowEntry) genreFocusTargets.remove(continueKey)
+          +                    if (focusedGenre.value == continueKey) focusedGenre.value = null
+          +                }
+          +            }
+          +            ExpandRow("İzlemeye devam et", recentFilms, wide, pad,
+          +                firstFocus = rowEntry, verticalEpoch = { verticalEpoch },
+          +                onRowHandle = { handle ->
+          +                    if (handle != null) genreLeafTargets[continueKey] = handle
+          +                    else genreLeafTargets.remove(continueKey)
+          +                }, onRowFocus = { hasFocus ->
+          +                    if (wide && hasFocus) {
+          +                        focusedGenre.value = continueKey
+          +                        listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == continueKey }?.let { previousGenreIndex = it.index }
+          +                    } else if (focusedGenre.value == continueKey) focusedGenre.value = null
+          +                }) { c ->
+                           if (c.url.startsWith(ArchiveSource.SCHEME)) open(c)
+                           else rowScope.launch { val (q, qi) = vm.continueQueue(c); PlayerActivity.start(context, q, qi) }
+                       }
+          @@ -1090,6 +1127,7 @@
+               val neon = SolidColor(Color(0xFFFF2A35))
+               Box((if (wide) Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp) else Modifier.padding(horizontal = pad))
+                   .fillMaxWidth().then(if (wide) Modifier.aspectRatio(HERO_RATIO_TV) else Modifier.height(height)) // 2026-12-15 (sahip): TV'de kart 2.06:1
+          +        .then(if (wide) Modifier.testTag("ftv_tv_hero_frame") else Modifier)
+                   .shadow(24.dp, shape, ambientColor = Accent1, spotColor = Accent1)
+                   .clip(shape).border(if (wide) 2.5.dp else 2.dp, neon, shape)) {
+                   androidx.compose.animation.Crossfade(targetState = if (wide) c.backdrop ?: c.logo else c.logo ?: c.backdrop, label = "hero") { img ->
+          @@ -1240,6 +1278,28 @@
+           private fun SteamyRow(vm: MainViewModel, wide: Boolean, pad: Dp, open: (Channel) -> Unit) =
+               ExpandRow(STEAMY_TITLE, vm.steamyFilms, wide, pad, onAll = { vm.openAll(STEAMY_TITLE, vm.steamyFilms) }, onOpen = open)
+           
+          +// Retain 356 movie width on normal TV viewports; reclaim the left label.
+          +internal data class TopSevenGeometry(val cardWidth: Dp, val gap: Dp, val panelWidth: Dp)
+          +internal fun topSevenGeometry(screenW: Dp, pad: Dp): TopSevenGeometry {
+          +    val oldSpace = screenW - pad * 2 - 88.dp * 2 - 10.dp * 7
+          +    val oldInset = ((oldSpace / 6) * 0.04f + 2.dp).coerceAtLeast(4.dp)
+          +    val oldCard = ((oldSpace - oldInset * 2) / 6).coerceAtLeast(1.dp)
+          +    val gap = 4.dp
+          +    val panel = 56.dp
+          +    val fit = ((screenW - 24.dp - panel - gap * 7) / 7).coerceAtLeast(1.dp)
+          +    return TopSevenGeometry(minOf(oldCard, fit), gap, panel)
+          +}
+          +
+          +@Composable
+          +private fun TopSevenLabel() {
+          +    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+          +        Text("TOP 1000", color = Color.White, fontWeight = FontWeight.Bold,
+          +            fontSize = 11.sp, maxLines = 1, softWrap = false)
+          +        Text("TÜMÜ", color = Color.White, fontWeight = FontWeight.Bold,
+          +            fontSize = 11.sp, maxLines = 1, softWrap = false)
+          +    }
+          +}
+          +
+           /** TV ana sayfa TOP 1000 sırası (sahip 2026-12-20): ekranda 6 geniş (yatay resimli) kart, solda "TOP 1000", sağda "TÜMÜ". */
+           @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+           @Composable
+          @@ -1249,14 +1309,10 @@
+               val pv = NoPoster.version
+               // Açılış koruması (2026-12-20): aynı adres iki kez gelirse sıra çökmesin (kimlikler benzersiz olmalı)
+               val shown = remember(list, pv) { list.withPosters().filter { it.backdrop != null }.distinctBy { it.url }.take(ROW_LIMIT) }
+          -    val gap = 10.dp
+          -    // Eş boyutlu yatay TOP 1000 / Tümü kutuları; ana görsel ve raf yüksekliği aynı.
+          -    val labelW = 88.dp
+          -    val sixCardSpace = screenW - pad * 2 - labelW * 2 - gap * 7
+          -    // Odak animasyonu kartı %8 büyütür. LazyRow'un iki ucuna simetrik
+          -    // güvenli pay bırakılır; ilk kartın sol kenarı ve beyaz odağı kesilmez.
+          -    val focusInset = ((sixCardSpace / 6) * 0.04f + 2.dp).coerceAtLeast(4.dp)
+          -    val cardW = ((sixCardSpace - focusInset * 2) / 6).coerceAtLeast(1.dp)
+          +    val geometry = topSevenGeometry(screenW, pad)
+          +    val gap = geometry.gap
+          +    val labelW = geometry.panelWidth
+          +    val cardW = geometry.cardWidth
+               val shape = RoundedCornerShape(12.dp)
+               val rowState = androidx.compose.foundation.lazy.rememberLazyListState()
+               var coordinates by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
+          @@ -1294,18 +1350,10 @@
+               // Do not snap a just-focused TOP1000 card back to a clipped position.
+               // The parent reveals this measured row before requesting a real leaf.
+               Row(Modifier.fillMaxWidth().onGloballyPositioned { coordinates = it }
+          -        .padding(horizontal = pad, vertical = 3.dp).height(rowHeight), verticalAlignment = Alignment.CenterVertically) {
+          -        Box(Modifier.width(labelW).fillMaxHeight().clip(shape)
+          -            .border(1.5.dp, Accent1, shape)
+          -            .background(Brush.verticalGradient(listOf(Color(0xFF2A0A0E), Color(0xFF111111)))),
+          -            contentAlignment = Alignment.Center) {
+          -            Text("TOP 1000", color = Color.White, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+          -                style = MaterialTheme.typography.titleSmall, maxLines = 1, softWrap = false,
+          -                overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 6.dp))
+          -        }
+          -        Spacer(Modifier.width(gap))
+          -        androidx.compose.foundation.lazy.LazyRow(Modifier.weight(1f).fillMaxHeight(), state = rowState,
+          -            contentPadding = PaddingValues(horizontal = focusInset),
+          +        .padding(vertical = 3.dp).height(rowHeight), verticalAlignment = Alignment.CenterVertically,
+          +        horizontalArrangement = Arrangement.Center) {
+          +        androidx.compose.foundation.lazy.LazyRow(Modifier.width(cardW * 7 + gap * 6).fillMaxHeight()
+          +            .testTag("ftv_top1000_seven"), state = rowState,
+                       horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
+                       itemsIndexed(shown, key = { _, c -> c.url }) { i, c ->
+                           val entry = remember(c.url, i == 0, firstFocus) { if (i == 0) firstFocus else FocusRequester() }
+          @@ -1318,7 +1366,7 @@
+                                   if (i == 0) firstReady.value = false
+                               }
+                           }
+          -                Box(Modifier.width(cardW).fillMaxHeight()
+          +                Box(Modifier.width(cardW).fillMaxHeight().testTag("ftv_top1000_card_"+i)
+                               .focusRequester(entry)
+                               .then(if (i == 0) Modifier.focusProperties { left = FocusRequester.Cancel } else Modifier)
+                               .onFocusChanged {
+          @@ -1326,7 +1374,7 @@
+                                   else if (focusedCardKey == c.url) focusedCardKey = null
+                               }
+                               .semantics { contentDescription = displayTitle(c) }
+          -                    .tvCard(outline = false, shape = shape) { onOpen(c) }
+          +                    .tvCard(outline = false, shape = shape, focusScale = 1f) { onOpen(c) }
+                               .border(1.dp, Color.White.copy(alpha = 0.3f), shape)
+                               .background(SurfaceColor)) {
+                               coil.compose.AsyncImage(model = c.backdrop, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+          @@ -1341,12 +1389,10 @@
+                   }
+                   Spacer(Modifier.width(gap))
+                   Box(Modifier.width(labelW).fillMaxHeight().onFocusChanged { allFocused = it.isFocused }
+          -            .tvCard(outline = false, shape = shape, onClick = onAll)
+          +            .tvCard(outline = false, shape = shape, focusScale = 1f, onClick = onAll)
+                       .border(1.5.dp, Accent1, shape).background(Brush.verticalGradient(listOf(Color(0xFF2A0A0E), Color(0xFF111111)))),
+                       contentAlignment = Alignment.Center) {
+          -            Text("Tümü", color = Color.White, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+          -                style = MaterialTheme.typography.titleSmall, maxLines = 1, softWrap = false,
+          -                overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 6.dp))
+          +            TopSevenLabel()
+                   }
+               }
+           }
+          @@ -2417,29 +2463,22 @@
+               androidx.compose.runtime.DisposableEffect(wide) { onReady(wide); onDispose { onReady(false) } }
+               val shape = RoundedCornerShape(if (wide) 12.dp else 6.dp)
+               if (wide) {
+          -        val gap = 10.dp
+          -        val labelW = 88.dp
+                   val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
+          -        val focusInset = (((screenW - pad * 2 - labelW * 2 - gap * 7) / 6) * 0.04f + 2.dp).coerceAtLeast(4.dp)
+          +        val geometry = topSevenGeometry(screenW, pad)
+          +        val gap = geometry.gap
+          +        val labelW = geometry.panelWidth
+                   val panelBackground = Brush.verticalGradient(listOf(Color(0xFF2A0A0E), Color(0xFF111111)))
+          -        Row(Modifier.fillMaxWidth().padding(horizontal = pad, vertical = 3.dp).height(height),
+          -            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) {
+          -            Box(Modifier.width(labelW).fillMaxHeight().clip(shape).border(1.5.dp, Accent1, shape)
+          -                .background(panelBackground), contentAlignment = Alignment.Center) {
+          -                Text("TOP 1000", color = Color.White, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+          -                    style = MaterialTheme.typography.titleSmall, maxLines = 1, softWrap = false,
+          -                    overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 6.dp))
+          -            }
+          -            Row(Modifier.weight(1f).fillMaxHeight().padding(horizontal = focusInset),
+          -                horizontalArrangement = Arrangement.spacedBy(gap)) {
+          -                repeat(6) { Box(Modifier.weight(1f).fillMaxHeight().clip(shape).background(SurfaceColor).border(1.dp, Color.White.copy(alpha = 0.16f), shape)) }
+          +        Row(Modifier.fillMaxWidth().padding(vertical = 3.dp).height(height),
+          +            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+          +            repeat(7) {
+          +                Box(Modifier.width(geometry.cardWidth).fillMaxHeight().clip(shape).background(SurfaceColor)
+          +                    .border(1.dp, Color.White.copy(alpha = 0.16f), shape))
+          +                Spacer(Modifier.width(gap))
+                       }
+                       Box(Modifier.width(labelW).fillMaxHeight().focusRequester(focus).focusProperties { this.up = up }
+          -                .tvCard(outline = false, shape = shape, onClick = onAdd)
+          +                .tvCard(outline = false, shape = shape, focusScale = 1f, onClick = onAdd)
+                           .border(1.5.dp, Accent1, shape).background(panelBackground), contentAlignment = Alignment.Center) {
+          -                Text("Tümü", color = Color.White, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+          -                    style = MaterialTheme.typography.titleSmall, maxLines = 1, softWrap = false,
+          -                    overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 6.dp))
+          +                TopSevenLabel()
+                       }
+                   }
+               } else Column {
+          --- a/app/src/main/java/com/iptvplayer/app/ui/Screens.kt
+          +++ b/app/src/main/java/com/iptvplayer/app/ui/Screens.kt
+          @@ -75,6 +75,8 @@
+           import androidx.compose.ui.platform.LocalContext
+           import androidx.compose.ui.platform.LocalConfiguration
+           import androidx.compose.ui.platform.testTag
+          +import androidx.compose.ui.semantics.semantics
+          +import androidx.compose.ui.semantics.contentDescription
+           import androidx.compose.ui.text.font.FontWeight
+           import androidx.compose.ui.text.style.TextAlign
+           import androidx.compose.ui.text.style.TextOverflow
+          @@ -583,15 +585,16 @@
+                   items(keep?.size ?: list.size, key = { k -> (keep?.get(k) ?: k).let { i -> "$i|${list[i].url}" } }) { k ->
+                       val i = keep?.get(k) ?: k
+                       val c = list[i]
+          +            val hideFilmTitle = tvPosterGrid && vm.tab == Tab.FILMS && !c.isSeries
+                       val cardModifier = if (tvPosterGrid) Modifier.testTag("ftv_tv_vod_card_$k") else Modifier
+                       if (k == 0) {
+                           // Üst bardan aşağı basınca seçici ilk kanala gelir (sahip isteği 2026-11-30)
+                           val first = LocalFirstItemFocus.current
+                           androidx.compose.runtime.DisposableEffect(Unit) { first.second.value = true; onDispose { first.second.value = false } }
+                           ChannelCard(c, c.url in vm.favorites, onClick = { play(i) }, onLongClick = { menu(i) },
+          -                    modifier = cardModifier.focusRequester(first.first), tvPosterHeight = tvPosterHeight)
+          +                    modifier = cardModifier.focusRequester(first.first), tvPosterHeight = tvPosterHeight, hideFilmTitle = hideFilmTitle)
+                       } else ChannelCard(c, c.url in vm.favorites, onClick = { play(i) }, onLongClick = { menu(i) },
+          -                modifier = cardModifier, tvPosterHeight = tvPosterHeight)
+          +                modifier = cardModifier, tvPosterHeight = tvPosterHeight, hideFilmTitle = hideFilmTitle)
+                   }
+               }
+               }
+          @@ -599,8 +602,8 @@
+           
+           @Composable
+           internal fun ChannelCard(c: Channel, favorite: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, modifier: Modifier = Modifier,
+          -    tvPosterHeight: Dp? = null) {
+          -    if (c.isVod) { PosterCard(c, favorite, onClick, onLongClick, modifier = modifier, tvPosterHeight = tvPosterHeight); return }
+          +    tvPosterHeight: Dp? = null, hideFilmTitle: Boolean = false) {
+          +    if (c.isVod) { PosterCard(c, favorite, onClick, onLongClick, modifier = modifier, tvPosterHeight = tvPosterHeight, hideFilmTitle = hideFilmTitle); return }
+               Column(
+                   modifier
+                       .tvCard(onLongClick = onLongClick, onClick = onClick)
+          @@ -826,9 +829,10 @@
+           /** Film/dizi afişi: dil rozeti (Türkçe değilse), yıl, puan, izlenme. */
+           @Composable
+           internal fun PosterCard(c: Channel, favorite: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, showTitle: Boolean = true,
+          -    modifier: Modifier = Modifier, tvPosterHeight: Dp? = null) {
+          +    modifier: Modifier = Modifier, tvPosterHeight: Dp? = null, hideFilmTitle: Boolean = false) {
+               Box(
+                   modifier.fillMaxWidth().then(if (tvPosterHeight != null) Modifier.height(tvPosterHeight) else Modifier.aspectRatio(2f / 3f))
+          +            .then(if (hideFilmTitle) Modifier.semantics { contentDescription = c.name } else Modifier)
+                       .tvCard(outline = false, shape = RoundedCornerShape(6.dp), onLongClick = onLongClick, onClick = onClick)
+                       .background(Brush.verticalGradient(listOf(Color(0xFF2A2A2A), Color(0xFF141414))))
+               ) {
+          @@ -841,7 +845,7 @@
+                       onError = { NoPoster.mark(c) },
+                       onSuccess = { r -> NoPoster.measured(c, r.result.drawable.intrinsicWidth, r.result.drawable.intrinsicHeight) },
+                       error = { Box(Modifier.fillMaxSize().padding(10.dp), contentAlignment = Alignment.Center) {
+          -                Text(title, fontWeight = FontWeight.Black, color = Color.White, textAlign = TextAlign.Center, maxLines = 4) } },
+          +                if (!hideFilmTitle) Text(title, fontWeight = FontWeight.Black, color = Color.White, textAlign = TextAlign.Center, maxLines = 4) } },
+                   )
+                   if (showTitle) Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.5f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.92f))))
+                   val lang = c.language
+          @@ -857,7 +861,7 @@
+                   if (favorite) Icon(Icons.Default.Favorite, "Favori", tint = Accent1,
+                       modifier = Modifier.align(Alignment.TopEnd).padding(5.dp).size(16.dp))
+                   if (showTitle) Column(Modifier.align(Alignment.BottomStart).padding(8.dp)) {
+          -            Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis, color = Color.White,
+          +            if (!hideFilmTitle) Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis, color = Color.White,
+                           style = if (tvPosterHeight != null) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall,
+                           fontWeight = FontWeight.Bold)
+                       val meta = listOfNotNull(c.year?.toString(), c.score?.let { "★ %.1f".format(it) } ?: c.rating?.let { "★ %.1f".format(it) }).joinToString(" · ")
+          --- a/app/src/main/java/com/iptvplayer/app/ui/Theme.kt
+          +++ b/app/src/main/java/com/iptvplayer/app/ui/Theme.kt
+          @@ -70,10 +70,11 @@
+               outline: Boolean = true,
+               shape: Shape = RoundedCornerShape(16.dp),
+               onLongClick: (() -> Unit)? = null,
+          +    focusScale: Float = 1.08f,
+               onClick: () -> Unit,
+           ): Modifier {
+               var focused by remember { mutableStateOf(false) }
+          -    val scale by animateFloatAsState(if (focused) 1.08f else 1f, label = "scale")
+          +    val scale by animateFloatAsState(if (focused) focusScale else 1f, label = "scale")
+               val borderColor = when {
+                   focused -> Color.White
+                   selected -> Color.White.copy(alpha = 0.35f)
+          @@ -88,3 +89,4 @@
+                   .clip(shape)
+                   .combinedClickable(onLongClick = onLongClick, onClick = onClick)
+           }
+          +
+          --- /dev/null
+          +++ b/tools/smoke-personal-357.sh
+          @@ -0,0 +1,53 @@
+          +#!/usr/bin/env bash
+          +set -euo pipefail
+          +PKG=com.iptvplayer.app
+          +TEST_PKG=com.iptvplayer.app.test
+          +OLD=verified/F-TV-356.apk
+          +NEW=verified/F-TV-1.0.357-personal.apk
+          +TEST=verified/personal-instrumentation.apk
+          +OUT=verified/test-evidence
+          +mkdir -p "$OUT"
+          +adb shell pm list features > "$OUT/tv-features.txt"
+          +grep -Fq android.software.leanback "$OUT/tv-features.txt"
+          +test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = 31
+          +adb shell wm size 1920x1080
+          +adb shell wm density 240
+          +adb shell wm dismiss-keyguard
+          +# This entire operation targets only an ephemeral CI emulator. No real device or user data.
+          +adb install -r "$OLD"
+          +adb install -r "$TEST"
+          +adb shell am instrument -w -e mode seed356 "$TEST_PKG/com.iptvplayer.app.PersonalUpgradeFixture" | tee "$OUT/seed356.txt"
+          +grep -Fq 'Original signed 356 seeded with synthetic lists' "$OUT/seed356.txt"
+          +# Crucial: no uninstall/clear between old and new. Android verifies original signing identity.
+          +adb install -r "$NEW" | tee "$OUT/replace356.txt"
+          +grep -Fq 'Success' "$OUT/replace356.txt"
+          +adb shell am instrument -w -e mode verify357 "$TEST_PKG/com.iptvplayer.app.PersonalUpgradeFixture" | tee "$OUT/verify357.txt"
+          +grep -Fq 'SIGNED 356 -> 357 UPGRADE DATA PRESERVED:' "$OUT/verify357.txt"
+          +# Also start the actual release over preserved synthetic data, before clean navigation testing.
+          +adb shell am force-stop "$PKG"
+          +adb shell am start -W -n "$PKG/com.iptvplayer.app.MainActivity" | tee "$OUT/launch357.txt"
+          +grep -Fq 'Status: ok' "$OUT/launch357.txt"
+          +sleep 8
+          +adb shell pidof "$PKG" | grep -Eq '[0-9]+'
+          +adb exec-out screencap -p > "$OUT/updated-home.png"
+          +# Separate clean regression scenario in the disposable emulator only. The data
+          +# preservation proof has already completed and been saved; no real device is reset.
+          +adb shell am force-stop "$PKG"
+          +adb shell pm clear "$PKG" | grep -Fxq Success
+          +adb shell am instrument -w -e mode prepare357 "$TEST_PKG/com.iptvplayer.app.PersonalUpgradeFixture" | tee "$OUT/prepare.txt"
+          +grep -Fq 'Clean synthetic D-pad test configuration ready.' "$OUT/prepare.txt"
+          +adb logcat -v brief AndroidRuntime:E ActivityManager:W lmkd:I '*:S' > "$OUT/logcat.txt" &
+          +log_child=$!
+          +trap 'kill "$log_child" 2>/dev/null || true' EXIT
+          +adb shell am instrument -w "$TEST_PKG/com.iptvplayer.app.TvPopulatedNavigationFixture" | tee "$OUT/populated-tv.txt"
+          +grep -Fq 'Personal HTTP and HTTPS account encoding; synthetic local HTTP Xtream authentication and catalog passed.' "$OUT/populated-tv.txt"
+          +grep -Fq 'Populated TV navigation passed: three deep-row/recycled-hero cycles with horizontal navigation.' "$OUT/populated-tv.txt"
+          +grep -Fq 'Asynchronous bad poster removed; exact surviving neighbors remained navigable.' "$OUT/populated-tv.txt"
+          +grep -Fq 'Rapid mixed keys did not lock focus; UP recovered the hero.' "$OUT/populated-tv.txt"
+          +grep -Fq 'Real CENTER opened exact selected card; BACK closed details and recovered remote focus.' "$OUT/populated-tv.txt"
+          +grep -Fq 'Rendered white focus outlines verified in TOP1000 and deep genre.' "$OUT/populated-tv.txt"
+          +grep -Fq 'Seven ranked films and original hero geometry pinned; populated Continue Watching and Aksiyon adjacency passed.' "$OUT/populated-tv.txt"
+          +grep -Fq 'TV film grid duplicate titles hidden; accessible titles and year/rating retained.' "$OUT/populated-tv.txt"
+          +grep -Fq 'TV category grid verified: 8 columns, 3 fully visible rows, fourth row initially hidden; hardware D-pad scrolled to item 24 and returned.' "$OUT/populated-tv.txt"
+          +# The signed release is intentionally not debug/run-as accessible. Instrumented
+          +# test evidence is textual with real physical screenshot assertions in the fixture.
+          PATCH
+          git apply --check "$RUNNER_TEMP/personal-357.patch"
+          git apply "$RUNNER_TEMP/personal-357.patch"
+      - name: Isolate application identity, signing, and test-only update route
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PYTEST'
+          from pathlib import Path
+          p=Path("app/build.gradle.kts")
+          s=p.read_text()
+          replacements={
+              'create("ftv") {':'create("ftv") {\n            applicationId = "com.fatihkoc.ftvtest"',
+              'resValue("string", "app_name", "F TV")':'resValue("string", "app_name", "F TV Test")',
+              'buildConfigField("String", "APP_NAME", "\\\"F TV\\\"")':'buildConfigField("String", "APP_NAME", "\\\"F TV Test\\\"")',
+              'buildConfigField("String", "APK_NAME", "\\\"F-TV.apk\\\"")':'buildConfigField("String", "APK_NAME", "\\\"F-TV-Test.apk\\\"")',
+              'buildConfigField("String", "RELEASE_PREFIX", "\\\"\\\"")':'buildConfigField("String", "RELEASE_PREFIX", "\\\"ftv-test-\\\"")',
+          }
+          for old,new in replacements.items():
+              assert s.count(old)==1,old
+              s=s.replace(old,new)
+          for name in ["STORE_FILE","STORE_PASSWORD","KEY_ALIAS","KEY_PASSWORD"]:
+              s=s.replace("RELEASE_"+name,"F_TV_TEST_"+name)
+          p.write_text(s)
+          p=Path("app/src/main/java/com/iptvplayer/app/update/Updater.kt")
+          s=p.read_text()
+          old='val repo: String get() = customRepo.trim().ifBlank { BuildConfig.UPDATE_REPO }'
+          assert s.count(old)==1
+          s=s.replace(old,'val repo: String get() = if (BuildConfig.RELEASE_PREFIX == "ftv-test-") BuildConfig.UPDATE_REPO else customRepo.trim().ifBlank { BuildConfig.UPDATE_REPO }')
+          old='.filter { it.optString("tag_name").startsWith(prefix) && !it.optBoolean("draft") }'
+          assert s.count(old)==1
+          s=s.replace(old,'.filter { it.optString("tag_name").startsWith(prefix) && !it.optBoolean("draft") && (prefix != "ftv-test-" || it.optBoolean("prerelease")) }')
+          p.write_text(s)
+          p=Path("app/src/androidTest/java/com/iptvplayer/app/TvPopulatedNavigationFixture.kt")
+          s=p.read_text()
+          old="    override fun onStart() {\n        try {"
+          assert s.count(old)==1
+          s=s.replace(old,'''    private fun testTestIdentityAndUpdateChannel() {
+                  check(targetContext.packageName == "com.fatihkoc.ftvtest")
+                  check(BuildConfig.APK_NAME == "F-TV-Test.apk" && BuildConfig.RELEASE_PREFIX == "ftv-test-")
+                  check(BuildConfig.APP_NAME == "F TV Test")
+                  val update = com.iptvplayer.app.update.Updater
+                  update.customRepo = "example.invalid/production"
+                  check(update.repo == "FatihKoc81/F_TV")
+                  update.customRepo = ""
+                  val releases = """[{"tag_name":"v1.0.999","draft":false,"prerelease":false,"assets":[{"name":"F-TV.apk","browser_download_url":"https://fixture.invalid/normal.apk"}]},{"tag_name":"ftv-test-v1.0.998","draft":false,"prerelease":false,"assets":[{"name":"F-TV-Test.apk","browser_download_url":"https://fixture.invalid/not-prerelease.apk"}]},{"tag_name":"ftv-test-v1.0.358","draft":false,"prerelease":true,"assets":[{"name":"F-TV.apk","browser_download_url":"https://fixture.invalid/normal.apk"},{"name":"F-TV-Test.apk","browser_download_url":"https://fixture.invalid/test.apk"}]}]"""
+                  val candidate = requireNotNull(update.pickRelease(releases, BuildConfig.RELEASE_PREFIX))
+                  val parsed = requireNotNull(update.parse(candidate))
+                  check(parsed.versionCode == 358 && parsed.apkUrl == "https://fixture.invalid/test.apk")
+                  check(update.parse("""{"tag_name":"ftv-test-v1.0.358","assets":[{"name":"F-TV.apk","browser_download_url":"https://fixture.invalid/normal.apk"}]}""") == null)
+                  sendStatus(2, Bundle().apply { putString("stream", "Standalone Test identity and dedicated prerelease updater passed.\\n") })
+              }
+
+              override fun onStart() {
+                  try {
+                      testTestIdentityAndUpdateChannel()''')
+          p.write_text(s)
+          PYTEST
+      - name: Build for private emulator verification or dedicated Test release signing
+        id: sign
+        env:
+          F_TV_TEST_KEYSTORE_BASE64: ${{ secrets.F_TV_TEST_KEYSTORE_BASE64 }}
+          F_TV_TEST_STORE_PASSWORD: ${{ secrets.F_TV_TEST_STORE_PASSWORD }}
+          F_TV_TEST_KEY_ALIAS: ${{ secrets.F_TV_TEST_KEY_ALIAS }}
+          F_TV_TEST_KEY_PASSWORD: ${{ secrets.F_TV_TEST_KEY_PASSWORD }}
+          F_TV_TEST_CERT_SHA256: ${{ secrets.F_TV_TEST_CERT_SHA256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          count=0
+          for name in F_TV_TEST_KEYSTORE_BASE64 F_TV_TEST_STORE_PASSWORD F_TV_TEST_KEY_ALIAS F_TV_TEST_KEY_PASSWORD F_TV_TEST_CERT_SHA256; do
+            if test -n "${!name:-}"; then count=$((count+1)); fi
+          done
+          for existing in RELEASE_KEYSTORE_BASE64 RELEASE_STORE_PASSWORD RELEASE_KEY_ALIAS RELEASE_KEY_PASSWORD F_TV_PLAY_UPLOAD_P12_B64 F_TV_PLAY_UPLOAD_PASSWORD; do
+            unset "$existing"
+          done
+          keyfile="$(mktemp "$RUNNER_TEMP/ftv-test-key.XXXXXX")"
+          trap 'rm -f "$keyfile"' EXIT
+          if test "$count" -eq 5; then
+            pin="$(printf '%s' "$F_TV_TEST_CERT_SHA256" | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+            [[ "$pin" =~ ^[a-f0-9]{64}$ ]]
+            printf '%s' "$F_TV_TEST_KEYSTORE_BASE64" | base64 -d > "$keyfile"
+            unset F_TV_TEST_KEYSTORE_BASE64
+            echo "publish_ready=true" >> "$GITHUB_OUTPUT"
+          elif test "$count" -eq 0; then
+            # No release key provisioned yet: throwaway emulator-only signer.
+            # No APK artifact is uploaded and no release job can run.
+            echo "publish_ready=false" >> "$GITHUB_OUTPUT"
+            echo "Dedicated release signing key not provisioned. Running private emulator tests only."
+            rm -f "$keyfile"
+            export F_TV_TEST_STORE_PASSWORD="$(openssl rand -hex 32)"
+            export F_TV_TEST_KEY_PASSWORD="$F_TV_TEST_STORE_PASSWORD"
+            export F_TV_TEST_KEY_ALIAS="ephemeral-ci-test"
+            keytool -genkeypair -storetype PKCS12 -keystore "$keyfile" -alias "$F_TV_TEST_KEY_ALIAS" -storepass:env F_TV_TEST_STORE_PASSWORD -keypass:env F_TV_TEST_KEY_PASSWORD -keyalg RSA -keysize 2048 -validity 1 -dname "CN=Disposable CI test only" >/dev/null 2>&1
+            pin="$(keytool -exportcert -keystore "$keyfile" -alias "$F_TV_TEST_KEY_ALIAS" -storepass:env F_TV_TEST_STORE_PASSWORD | sha256sum | cut -d' ' -f1)"
+          else
+            echo "Incomplete dedicated Test signing configuration; refusing release or fallback."
+            exit 1
+          fi
+          test "$pin" != "$NORMAL_CERT"
+          test "$pin" != "274bf145e8a7f9e4f6c2a9f94b68769449be9a91bdfb2d7bb34a56bde7402b8b"
+          export F_TV_TEST_STORE_FILE="$keyfile"
+          mkdir -p verified/test-evidence
+          # One generated navigation runner, with the dedicated Test applicationId.
+          rm app/src/androidTest/AndroidManifest.xml
+          chmod +x gradlew
+          ./gradlew --no-daemon :app:testFtvDebugUnitTest :app:assembleFtvRelease :app:assembleFtvDebugAndroidTest -PversionCode="$TEST_VERSION" -PupdateRepo=FatihKoc81/F_TV
+          mapfile -t built < <(find app/build/outputs/apk/ftv/release -maxdepth 1 -name '*.apk')
+          test "${#built[@]}" -eq 1
+          cp "${built[0]}" verified/F-TV-Test.apk
+          mapfile -t tests < <(find app/build/outputs/apk/androidTest/ftv/debug -maxdepth 1 -name '*.apk')
+          test "${#tests[@]}" -eq 1
+          SIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$SIGNER" sign --ks "$keyfile" --ks-key-alias "$F_TV_TEST_KEY_ALIAS" --ks-pass env:F_TV_TEST_STORE_PASSWORD --key-pass env:F_TV_TEST_KEY_PASSWORD --out verified/test-instrumentation.apk "${tests[0]}"
+          for p in verified/F-TV-Test.apk verified/test-instrumentation.apk; do
+            "$SIGNER" verify --print-certs "$p" > "$RUNNER_TEMP/ftv-test-cert.txt"
+            grep -Fiqx "Signer #1 certificate SHA-256 digest: $pin" "$RUNNER_TEMP/ftv-test-cert.txt"
+            if grep -Fq 'Signer #2' "$RUNNER_TEMP/ftv-test-cert.txt"; then exit 1; fi
+          done
+          AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
+          "$AAPT" dump badging verified/F-TV-Test.apk > verified/manifest-summary.txt
+          grep -Fq "package: name='com.fatihkoc.ftvtest' versionCode='357' versionName='1.0.357'" verified/manifest-summary.txt
+          grep -Fq "application-label:'F TV Test'" verified/manifest-summary.txt
+          grep -Fq "leanback-launchable-activity: name='com.iptvplayer.app.MainActivity'" verified/manifest-summary.txt
+          "$AAPT" dump xmltree verified/test-instrumentation.apk AndroidManifest.xml > verified/test-evidence/runner.txt
+          grep -Fq com.iptvplayer.app.TvPopulatedNavigationFixture verified/test-evidence/runner.txt
+          grep -Eq 'android:targetPackage[^=]*="com[.]fatihkoc[.]ftvtest"' verified/test-evidence/runner.txt
+          "$AAPT" dump xmltree verified/F-TV-Test.apk AndroidManifest.xml > verified/test-evidence/test-manifest.txt
+          grep -Fq "com.fatihkoc.ftvtest.files" verified/test-evidence/test-manifest.txt
+          grep -Eq 'android:usesCleartextTraffic.*0xffffffff' verified/test-evidence/test-manifest.txt
+          sha256sum verified/F-TV-Test.apk > verified/test-evidence/sha256.txt
+      - name: Fetch and verify unchanged original personal 357
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 2 --max-time 120 https://github.com/FatihKoc81/F_TV/releases/download/v1.0.357/F-TV.apk -o verified/normal-357.apk
+          printf '%s  %s\n' "$NORMAL_SHA" verified/normal-357.apk | sha256sum --check
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs verified/normal-357.apk > "$RUNNER_TEMP/normal-cert.txt"
+          grep -Fiqx "Signer #1 certificate SHA-256 digest: $NORMAL_CERT" "$RUNNER_TEMP/normal-cert.txt"
+      - name: Enable Android TV emulator KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Prepare real side-by-side and D-pad test
+        shell: bash
+        run: |
+          cat > verified/smoke-test.sh <<'SMOKE'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          OUT=verified/test-evidence
+          test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = 31
+          adb shell pm list features > "$OUT/features.txt"
+          grep -Fq android.software.leanback "$OUT/features.txt"
+          adb shell wm size 1920x1080
+          adb shell wm density 240
+          adb shell wm dismiss-keyguard
+          adb shell cmd connectivity airplane-mode enable
+          adb shell svc wifi disable
+          adb install -r verified/normal-357.apk
+          adb install -r verified/F-TV-Test.apk
+          adb install -r verified/test-instrumentation.apk
+          adb shell pm list packages -U > "$OUT/side-by-side.txt"
+          python3 - <<'PYTEST'
+          import re
+          from pathlib import Path
+          s=Path("verified/test-evidence/side-by-side.txt").read_text()
+          def uid(pkg): return re.search(r"^package:"+re.escape(pkg)+r" uid:(\d+)$",s,re.M).group(1)
+          assert uid("com.iptvplayer.app") != uid("com.fatihkoc.ftvtest")
+          print("Distinct installed package UIDs; original personal and Test coexist")
+          PYTEST
+          adb shell am start -W -n com.fatihkoc.ftvtest/com.iptvplayer.app.MainActivity | tee "$OUT/launch.txt"
+          grep -Fq 'Status: ok' "$OUT/launch.txt"
+          adb shell am force-stop com.fatihkoc.ftvtest
+          adb shell am instrument -w com.fatihkoc.ftvtest.test/com.iptvplayer.app.TvPopulatedNavigationFixture | tee "$OUT/populated-tv.txt"
+          grep -Fq 'Standalone Test identity and dedicated prerelease updater passed.' "$OUT/populated-tv.txt"
+          grep -Fq 'Personal HTTP and HTTPS account encoding; synthetic local HTTP Xtream authentication and catalog passed.' "$OUT/populated-tv.txt"
+          grep -Fq 'Seven ranked films and original hero geometry pinned; populated Continue Watching and Aksiyon adjacency passed.' "$OUT/populated-tv.txt"
+          grep -Fq 'TV film grid duplicate titles hidden; accessible titles and year/rating retained.' "$OUT/populated-tv.txt"
+          grep -Fq 'Populated TV navigation passed: three deep-row/recycled-hero cycles with horizontal navigation.' "$OUT/populated-tv.txt"
+          grep -Fq 'Asynchronous bad poster removed; exact surviving neighbors remained navigable.' "$OUT/populated-tv.txt"
+          grep -Fq 'Rapid mixed keys did not lock focus; UP recovered the hero.' "$OUT/populated-tv.txt"
+          grep -Fq 'Real CENTER opened exact selected card; BACK closed details and recovered remote focus.' "$OUT/populated-tv.txt"
+          grep -Fq 'Rendered white focus outlines verified in TOP1000 and deep genre.' "$OUT/populated-tv.txt"
+          grep -Fq 'TV category grid verified: 8 columns, 3 fully visible rows, fourth row initially hidden; hardware D-pad scrolled to item 24 and returned.' "$OUT/populated-tv.txt"
+          adb shell pm path com.iptvplayer.app > "$OUT/normal-still-installed.txt"
+          grep -Fq package: "$OUT/normal-still-installed.txt"
+          SMOKE
+          bash -n verified/smoke-test.sh
+      - name: Actual Android TV 12 Test launch and full regression
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 31
+          target: android-tv
+          arch: x86
+          profile: tv_1080p
+          ram-size: 2048M
+          emulator-boot-timeout: 300
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save
+          script: bash verified/smoke-test.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: F-TV-Test-357-evidence
+          path: verified/test-evidence/
+          if-no-files-found: warn
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: steps.sign.outputs.publish_ready == 'true'
+        with:
+          name: F-TV-Test-357-verified
+          path: verified/F-TV-Test.apk
+          if-no-files-found: error
+          retention-days: 7
+  publish-test:
+    needs: verify
+    if: needs.verify.outputs.publish_ready == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: F-TV-Test-357-verified
+      - name: Publish dedicated Test prerelease only, never change latest production
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="ftv-test-v1.0.357"
+          test -s F-TV-Test.apk
+          if gh release view "$tag" --repo "$GH_REPO" >/dev/null 2>&1; then
+            echo "Dedicated test release already exists; do not overwrite"
+            exit 1
+          fi
+          gh release create "$tag" F-TV-Test.apk --repo "$GH_REPO" --target "$GITHUB_SHA" --prerelease --latest=false --title "F TV Test 1.0.357" --notes "Ayrı kurulan F TV Test APK; Android TV 12 üzerinde doğrulandı. HTTP ve HTTPS destekli. Kişisel ve Google Play sürümleri değişmedi."
+          gh release view "$tag" --repo "$GH_REPO" --json isPrerelease,tagName,assets --jq '.isPrerelease and .tagName=="ftv-test-v1.0.357" and any(.assets[];.name=="F-TV-Test.apk")' | grep -Fx true
