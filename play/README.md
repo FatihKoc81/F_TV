@@ -12,3 +12,4 @@ seçtiği yerel M3U dosyası ve Xtream hesabı. APK güncelleyici, hazır katalo
   olur; bu seçim hesaba kaydedilir. `https://` hesaplar HTTPS'ten HTTP'ye düşürülmez. Google'ın kullanıcı verisi kuralı şifreli iletim ister,
   bu yüzden incelemede sorun çıkabilir; Veri güvenliği formunda "aktarımda şifreleniyor" denmez.
 - `play/denetle.py` paketi denetler (kimlik, sürüm, izinler, hazır yayın yok).
+- Son paket: 1.0.370 (2026-12-23), `play-v1.0.370`. Sahibin gerçek sunucusunda, telefonunda ve TV'sinde denenmedi; öykünücüde uydurma HTTP sunucusuyla geçti.
