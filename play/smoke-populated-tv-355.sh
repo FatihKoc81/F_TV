@@ -28,7 +28,8 @@ for name in top1000-focus deep-focus hero-recovered selected-details returned-ca
   fi
 done
 test "$instrument_status" -eq 0
-grep -Fq 'Secure-only Xtream input: HTTPS candidates and HTTP credential refusal passed.' /tmp/ftv-populated-result.txt
+grep -Fq 'Xtream input: HTTPS candidates and unapproved HTTP refusal passed.' /tmp/ftv-populated-result.txt
+grep -Fq 'HTTP login: approved account, HTTP channels and M3U link, wrong password, unapproved and foreign redirect rejection passed.' /tmp/ftv-populated-result.txt
 grep -Fq 'Loopback TLS verified: genuine anonymous Xtream API, unknown 401, generic/redirect/hostname rejection, successful auth and wrong-password rejection.' /tmp/ftv-populated-result.txt
 grep -Fq 'Eight equal ranked films fully visible; single TOP/1000/TÜMÜ box, focus edge outlines, pinned hero and Continue Watching passed.' /tmp/ftv-populated-result.txt
 grep -Fq 'TV film grid duplicate titles hidden; accessible titles and year/rating retained.' /tmp/ftv-populated-result.txt

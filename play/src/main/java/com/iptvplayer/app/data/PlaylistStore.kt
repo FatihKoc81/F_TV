@@ -67,18 +67,26 @@ class PlaylistStore(private val context: Context) {
     }
 
     suspend fun channels(p: Playlist): List<Channel> = withContext(Dispatchers.IO) {
-        M3uParser.parse(rawText(p)).mapNotNull(::permittedChannel)
+        channelsNow(p)
     }
 
     /** Çağıranın iş parçacığında okur (katalog düşük öncelikli iş parçacığında işlenir). */
-    fun channelsNow(p: Playlist): List<Channel> = M3uParser.parse(rawText(p)).mapNotNull(::permittedChannel)
+    fun channelsNow(p: Playlist): List<Channel> {
+        val http = allowsHttp(p.source)
+        return M3uParser.parse(rawText(p)).mapNotNull { permittedChannel(it, http) }
+    }
 
-    private fun permittedChannel(c: Channel): Channel? {
+    /** HTTP yayın ve afiş (sahip 2026-12-23): HTTP ile girişi seçilen hesapta ve kullanıcının eklediği M3U listelerinde. HTTPS hesapta yalnız HTTPS. */
+    private fun allowsHttp(source: String): Boolean =
+        if (XtreamSource.isXtream(source)) runCatching { XtreamSource.decode(source).httpApproved }.getOrDefault(false) else true
+
+    private fun permittedChannel(c: Channel, http: Boolean): Channel? {
+        fun ok(url: String) = url.startsWith("https://", true) || (http && url.startsWith("http://", true))
         if (Adult.isAdult(c)) return null
         val series = c.url.startsWith(XtreamSource.SERIES_SCHEME)
-        if (!series && !c.url.startsWith("https://", true)) return null
-        return c.copy(logo = c.logo?.takeIf { it.startsWith("https://", true) },
-            backdrop = c.backdrop?.takeIf { it.startsWith("https://", true) })
+        if (!series && !ok(c.url)) return null
+        return c.copy(logo = c.logo?.takeIf(::ok),
+            backdrop = c.backdrop?.takeIf(::ok))
     }
 
     private fun rawText(p: Playlist): String {
@@ -342,11 +350,11 @@ class PlaylistStore(private val context: Context) {
         val src = source.trim()
         if (XtreamSource.isXtream(src)) return XtreamSource.buildM3u(src)
         val input: InputStream = when {
-            src.startsWith("https://", true) -> openHttp(src)
+            src.startsWith("https://", true) || src.startsWith("http://", true) -> openHttp(src)
             src.startsWith("content://") ->
                 context.contentResolver.openInputStream(Uri.parse(src))
                     ?: throw IOException("Dosya açılamadı")
-            else -> throw IOException("Geçersiz adres. HTTPS bağlantısı veya seçilmiş M3U dosyası kullan.")
+            else -> throw IOException("Geçersiz adres. http:// ya da https:// ile başlayan bağlantı veya seçilmiş M3U dosyası kullan.")
         }
         return input.use { stream ->
             val buffered = BufferedInputStream(stream)
@@ -363,7 +371,8 @@ class PlaylistStore(private val context: Context) {
     private fun openHttp(start: String): InputStream {
         var url = start
         repeat(6) {
-            require(URL(url).protocol.equals("https", true)) { "Yalnız HTTPS bağlantıları kullanılabilir." }
+            // HTTPS ile eklenen liste şifresiz adrese düşürülmez
+            if (!URL(url).protocol.equals("https", true) && !start.startsWith("http://", true)) throw IOException("Liste adresi şifresiz (http) bir adrese yönlendiriyor. Bağlantı açılmadı.")
             val c = URL(url).openConnection() as HttpURLConnection
             c.instanceFollowRedirects = false
             c.connectTimeout = 15_000

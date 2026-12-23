@@ -1,4 +1,4 @@
-"""Play paketi denetimi: kimlik, sürüm, yalnız HTTPS, izinler; içinde hazır yayın, test dosyası ya da imza yok. Kullanım: denetle.py KOD AD"""
+"""Play paketi denetimi: kimlik, sürüm, izinler; içinde hazır yayın, test dosyası ya da imza yok. Kullanım: denetle.py KOD AD"""
 import pathlib
 import sys
 import xml.etree.ElementTree as ET
@@ -15,7 +15,7 @@ for m in manifests:
     assert (root.attrib[ns + "versionCode"], root.attrib[ns + "versionName"]) == (code, name), root.attrib
     assert root.find("uses-sdk").attrib[ns + "minSdkVersion"] == "24"
     assert root.find("uses-sdk").attrib[ns + "targetSdkVersion"] == "36"
-    assert app.attrib[ns + "usesCleartextTraffic"] == "false"
+    assert app.attrib[ns + "usesCleartextTraffic"] == "true"  # kullanıcının HTTP sunucusu (sahip 2026-12-23)
     assert ns + "networkSecurityConfig" not in app.attrib, "Test ağ ayarı yayın paketine girmiş"
     assert app.attrib.get(ns + "debuggable", "false") == "false"
     assert app.attrib[ns + "allowBackup"] == "false"

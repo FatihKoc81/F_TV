@@ -71,6 +71,7 @@ jobs:
           - { ad: tv-240, api: 31, target: android-tv, arch: x86, profile: tv_1080p, ram: 2048M, script: 'adb shell cmd connectivity airplane-mode enable && adb shell svc wifi disable && bash play/smoke-tv-355.sh && FTV_DENSITY=240 bash play/smoke-populated-tv-355.sh' }
           - { ad: tv-320, api: 31, target: android-tv, arch: x86, profile: tv_1080p, ram: 2048M, script: 'adb shell cmd connectivity airplane-mode enable && adb shell svc wifi disable && FTV_DENSITY=320 bash play/smoke-populated-tv-355.sh' }
           - { ad: zipla, api: 31, target: android-tv, arch: x86, profile: tv_1080p, ram: 2048M, script: 'bash play/smoke-zipla.sh zipla' }
+          - { ad: http, api: 31, target: android-tv, arch: x86, profile: tv_1080p, ram: 2048M, script: 'bash play/smoke-zipla.sh http' }
           - { ad: goruntu, api: 31, target: android-tv, arch: x86, profile: tv_1080p, ram: 2048M, script: 'bash play/smoke-zipla.sh goruntu' }
     steps:
       - uses: actions/checkout@v4

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Play sürümünde kumandayla aşağı inerken sayfa geri zıplıyor mu, ana sayfa görüntüsü nasıl (DownJumpProbe). Kullanım: smoke-zipla.sh zipla|goruntu
+# Play sürümünde kumandayla aşağı inerken sayfa geri zıplıyor mu, ana sayfa görüntüsü nasıl (DownJumpProbe). HTTP ile giriş ve yayın çalışıyor mu
+# (HttpLoginProbe). Kullanım: smoke-zipla.sh zipla|goruntu|http
 set -u
 PKG=com.fatihkoc.ftvplayer; T="$PKG.test/com.iptvplayer.app.DownJumpProbe"; OUT=play-tv-screens; RC=0
 mkdir -p "$OUT"
@@ -12,6 +13,16 @@ if [ "$1" = zipla ]; then
   adb shell am instrument -w -e strict 1 $T | tee "$OUT/zipla.txt"
   pull
   grep -q 'ZIPLAMA YOK' "$OUT/zipla.txt" || { echo "ZIPLAMA TESTİ GEÇMEDİ"; RC=1; }
+elif [ "$1" = http ]; then
+  while read -r ad boyut yogunluk; do
+    adb shell wm size "$boyut" </dev/null; adb shell wm density "$yogunluk" </dev/null; sleep 4; fresh </dev/null
+    adb shell am instrument -w -e suffix "-$ad" $PKG.test/com.iptvplayer.app.HttpLoginProbe </dev/null | tee "$OUT/http-$ad.txt"
+    pull </dev/null
+    grep -q 'HTTP DENEMESI TAMAM' "$OUT/http-$ad.txt" || { echo "HTTP TESTİ GEÇMEDİ ($ad)"; RC=1; }
+  done <<'L'
+tv 1920x1080 320
+telefon-dik 1080x2400 420
+L
 else
   while read -r ad boyut yogunluk; do
     adb shell wm size "$boyut" </dev/null; adb shell wm density "$yogunluk" </dev/null; sleep 4; fresh </dev/null

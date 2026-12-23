@@ -1,4 +1,0 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Yalnız test derlemesi: DownJumpProbe afişleri 127.0.0.1'deki sahte sunucudan yükler. Yayın derlemesinde yoktur. -->
-    <application android:networkSecurityConfig="@xml/test_network_security_config" />
-</manifest>

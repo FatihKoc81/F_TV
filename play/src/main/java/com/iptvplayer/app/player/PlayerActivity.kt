@@ -651,7 +651,7 @@ class PlayerActivity : ComponentActivity() {
         val headers = buildMap { ch.referrer?.let { put("Referer", it) } }
         val http = DefaultHttpDataSource.Factory()
             .setUserAgent(agents(ch).getOrElse(uaIndex) { PlaylistStore.USER_AGENT })
-            .setAllowCrossProtocolRedirects(true)
+            .setAllowCrossProtocolRedirects(playUrl.startsWith("http://", true)) // HTTPS yayın şifresiz adrese düşürülmez
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(20_000)
             .setDefaultRequestProperties(headers)

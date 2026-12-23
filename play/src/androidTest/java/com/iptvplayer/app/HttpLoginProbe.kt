@@ -1,0 +1,160 @@
+package com.iptvplayer.app
+
+import android.app.Activity
+import android.app.Instrumentation
+import android.content.Intent
+import android.graphics.Bitmap
+import android.os.Bundle
+import android.os.SystemClock
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.lifecycle.ViewModelProvider
+import androidx.media3.exoplayer.ExoPlayer
+import com.iptvplayer.app.data.PlaylistStore
+import com.iptvplayer.app.player.PlayerActivity
+import com.iptvplayer.app.ui.MainViewModel
+import com.iptvplayer.app.ui.Tab
+import kotlinx.coroutines.runBlocking
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.util.concurrent.ConcurrentLinkedQueue
+
+/**
+ * HTTP ile giriş baştan sona (sahip 2026-12-23: "Ben HTTP ile giriş yapmak istiyorum"): ekrandaki forma http:// sunucu yazılır, uyarı ve
+ * düğme görünür, basılmadan hiçbir şey gönderilmez, basınca hesap ve liste gelir, yayın başka porta yönlendiren HTTP sunucudan oynar.
+ * Sunucular yalnız 127.0.0.1'de ve uydurmadır.
+ */
+class HttpLoginProbe : Instrumentation() {
+    private var suffix = ""
+    override fun onCreate(arguments: Bundle?) { super.onCreate(arguments); suffix = arguments?.getString("suffix") ?: ""; start() }
+    private fun say(text: String) = sendStatus(2, Bundle().apply { putString("stream", text + "\n") })
+
+    private val requests = ConcurrentLinkedQueue<String>()
+    private val media = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
+    private val api = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
+    private val base = "http://127.0.0.1:${api.localPort}"
+
+    /** 30 saniyelik ses: görüntü çözücüsü olmayan öykünücüde de oynar. */
+    private val sound: ByteArray by lazy {
+        val n = 8000 * 30
+        fun le(v: Int, bytes: Int) = ByteArray(bytes) { (v shr (8 * it)).toByte() }
+        ByteArrayOutputStream().apply {
+            write("RIFF".toByteArray()); write(le(36 + n, 4)); write("WAVEfmt ".toByteArray()); write(le(16, 4)); write(le(1, 2)); write(le(1, 2))
+            write(le(8000, 4)); write(le(8000, 4)); write(le(1, 2)); write(le(8, 2)); write("data".toByteArray()); write(le(n, 4)); write(ByteArray(n) { -128 })
+        }.toByteArray()
+    }
+    private val poster: ByteArray by lazy {
+        val b = Bitmap.createBitmap(200, 300, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF2E7D4F.toInt()) }
+        ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+    }
+
+    private fun serve(server: ServerSocket, answer: (String) -> Triple<String, String, ByteArray>) = Thread {
+        while (!server.isClosed) {
+            val socket = try { server.accept() } catch (_: Exception) { break }
+            Thread { runCatching { socket.use {
+                val reader = it.getInputStream().bufferedReader()
+                val line = reader.readLine() ?: return@use
+                while (!reader.readLine().isNullOrEmpty()) { }
+                val (status, headers, body) = answer(line)
+                it.getOutputStream().apply {
+                    write("HTTP/1.1 $status\r\n${headers}Content-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray()); write(body); flush()
+                }
+            } } }.apply { isDaemon = true }.start()
+        }
+    }.apply { isDaemon = true }.start()
+
+    private fun servers() {
+        serve(media) { line -> requests.add("MEDYA $line"); Triple("200 OK", "Content-Type: audio/wav\r\n", sound) }
+        serve(api) { line ->
+            requests.add(line)
+            val ok = line.contains("username=fixture-user") && line.contains("password=fixture-pass")
+            when {
+                line.contains("/poster") -> Triple("200 OK", "Content-Type: image/png\r\n", poster)
+                line.contains("/movie/fixture-user/fixture-pass/") -> Triple("302 Found", "Location: http://127.0.0.1:${media.localPort}/yayin\r\n", ByteArray(0))
+                !line.contains("/player_api.php") -> Triple("404 Not Found", "", ByteArray(0))
+                else -> Triple("200 OK", "Content-Type: application/json\r\n", when {
+                    !ok -> """{"user_info":{"auth":0}}"""
+                    line.contains("get_vod_streams") -> (1..12).joinToString(",", "[", "]") { """{"stream_id":"$it","name":"HTTP Film $it","category_id":"1","container_extension":"wav","stream_icon":"$base/poster$it.png","rating_5based":"4"}""" }
+                    line.contains("get_vod_categories") -> """[{"category_id":"1","category_name":"Aksiyon"}]"""
+                    line.contains("action=") -> "[]"
+                    else -> """{"user_info":{"auth":1,"status":"Active","active_cons":"0","max_connections":"1"}}"""
+                }.toByteArray())
+            }
+        }
+    }
+
+    // ---- ekran
+    private fun nodes(): List<AccessibilityNodeInfo> {
+        val out = mutableListOf<AccessibilityNodeInfo>()
+        fun walk(n: AccessibilityNodeInfo?) { n ?: return; out += n; for (i in 0 until n.childCount) walk(n.getChild(i)) }
+        walk(uiAutomation.rootInActiveWindow)
+        return out
+    }
+    private fun has(text: String) = nodes().any { it.text?.contains(text) == true }
+    private fun <T : Any> wait(what: String, ms: Long = 30_000, probe: () -> T?): T {
+        val end = SystemClock.uptimeMillis() + ms
+        while (SystemClock.uptimeMillis() < end) { probe()?.let { return it }; SystemClock.sleep(200) }
+        error("$what olmadı. Ekran: " + nodes().mapNotNull { it.text }.take(40))
+    }
+    private fun press(text: String) {
+        val node = wait("\"$text\" düğmesi") { nodes().lastOrNull { it.text?.toString() == text } }
+        var n: AccessibilityNodeInfo? = node
+        while (n != null && !n.isClickable) n = n.parent
+        check(requireNotNull(n) { "\"$text\" basılamıyor" }.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+    }
+    private fun type(field: Int, text: String) {
+        val box = wait("$field. alan") { nodes().filter { it.isEditable }.getOrNull(field) }
+        check(box.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) })) { "$field. alana yazılamadı" }
+        SystemClock.sleep(400)
+    }
+    private fun shot(name: String) {
+        val s = uiAutomation.takeScreenshot() ?: return
+        File(targetContext.cacheDir, "ftv-fixture-$name$suffix.png").outputStream().use { s.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        s.recycle()
+    }
+
+    override fun onStart() {
+        try {
+            servers()
+            val activity = startActivitySync(Intent(targetContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+            SystemClock.sleep(3000)
+            runOnMainSync { ViewModelProvider(activity)[MainViewModel::class.java].selectTab(Tab.LISTS) }
+            press("M3U listesi ekle")
+            type(0, "fixture-user"); type(1, "fixture-pass"); type(2, base)
+            wait("HTTP uyarısı") { if (has("HTTP bağlantısı şifrelenmez")) true else null }
+            wait("HTTP düğmesi") { if (has("HTTP ile giriş yap")) true else null }
+            SystemClock.sleep(2500)
+            check(requests.isEmpty()) { "Düğmeye basılmadan istek gitti: ${requests.toList()}" }
+            shot("http-giris")
+            press("HTTP ile giriş yap")
+            val store = PlaylistStore(targetContext)
+            val list = wait("Hesabın eklenmesi", 60_000) { store.playlists().firstOrNull() }
+            check(requests.any { it.contains("username=fixture-user") && it.contains("password=fixture-pass") })
+            val films = runBlocking { store.channels(list) }.filter { it.kind == "movie" }
+            check(films.size == 12 && films.all { it.url.startsWith("$base/movie/") && it.logo?.startsWith("$base/poster") == true }) { "Filmler: ${films.take(2)}" }
+            say("HTTP GİRİŞ TAMAM: hesap ve ${films.size} film geldi")
+            SystemClock.sleep(6000)
+            runOnMainSync { ViewModelProvider(activity)[MainViewModel::class.java].run { message = null; selectTab(Tab.HOME) } }
+            wait("HTTP afişlerin yüklenmesi") { requests.firstOrNull { it.contains("/poster") } }
+            SystemClock.sleep(3000)
+            shot("http-ana-sayfa")
+            val monitor = addMonitor(PlayerActivity::class.java.name, null, false)
+            runOnMainSync { PlayerActivity.start(activity, films, 0) }
+            val screen = requireNotNull(waitForMonitorWithTimeout(monitor, 15_000)) { "Oynatıcı açılmadı" }
+            val field = PlayerActivity::class.java.getDeclaredField("player").apply { isAccessible = true }
+            var state = ""
+            wait("HTTP yayının oynaması ($state)", 40_000) {
+                var ok = false
+                runOnMainSync { (field.get(screen) as ExoPlayer?)?.let { p -> state = "durum ${p.playbackState} hata ${p.playerError}"; ok = p.isPlaying && p.currentPosition > 1500 } }
+                if (ok) true else null
+            }
+            check(requests.any { it.startsWith("MEDYA") }) { "Yönlendirilen HTTP yayın açılmadı" }
+            say("HTTP YAYIN TAMAM: yönlendirilen yayın oynuyor")
+            finish(Activity.RESULT_OK, Bundle().apply { putString("stream", "HTTP DENEMESI TAMAM\n") })
+        } catch (error: Throwable) {
+            shot("http-hata")
+            finish(Activity.RESULT_CANCELED, Bundle().apply { putString("stream", android.util.Log.getStackTraceString(error) + "\nistekler: " + requests.toList().takeLast(12).map { it.take(60) }) })
+        } finally { runCatching { api.close(); media.close() } }
+    }
+}

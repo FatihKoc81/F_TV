@@ -718,6 +718,74 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         sendStatus(2, Bundle().apply { putString("stream", "Loopback TLS verified: genuine anonymous Xtream API, unknown 401, generic/redirect/hostname rejection, successful auth and wrong-password rejection.\n") })
     }
 
+    /** Explicit direct HTTP authentication using a loopback only, throwaway account. */
+    private fun testLocalXtreamHttp() {
+        val xtream = com.iptvplayer.app.data.XtreamSource
+        val requests = java.util.concurrent.ConcurrentLinkedQueue<String>()
+        val server = java.net.ServerSocket(0, 16, java.net.InetAddress.getByName("127.0.0.1"))
+        val mode = java.util.concurrent.atomic.AtomicBoolean(false)
+        val base = "http://127.0.0.1:${server.localPort}"
+        val worker = Thread {
+            while (!server.isClosed) try {
+                server.accept().use { socket ->
+                    socket.soTimeout = 3000
+                    val reader = socket.getInputStream().bufferedReader()
+                    val line = reader.readLine() ?: return@use
+                    while (!reader.readLine().isNullOrEmpty()) {}
+                    requests.add(line)
+                    val auth = line.contains("username=fixture-user") && line.contains("password=fixture-pass")
+                    val body = when {
+                        mode.get() -> ""
+                        !auth -> """{"user_info":{"auth":0}}"""
+                        line.contains("get_live_streams") -> """[{"stream_id":"1","name":"HTTP Fixture Channel","category_id":"1"}]"""
+                        line.contains("action=") -> "[]"
+                        else -> """{"user_info":{"auth":1}}"""
+                    }.toByteArray()
+                    val status = if (mode.get()) "302 Found" else "200 OK"
+                    val location = if (mode.get()) "Location: http://127.0.0.1:9/redirect\r\n" else ""
+                    socket.getOutputStream().apply {
+                        write(("HTTP/1.1 $status\r\nContent-Type: application/json\r\nContent-Length: ${body.size}\r\n$location" + "Connection: close\r\n\r\n").toByteArray())
+                        write(body); flush()
+                    }
+                }
+            } catch (_: java.io.IOException) {}
+        }.apply { isDaemon=true; start() }
+        try {
+            val denied = xtream.encode(base, "fixture-user", "fixture-pass")
+            check(runCatching { xtream.buildM3u(denied) }.isFailure && requests.isEmpty()) { "Unapproved HTTP reached network" }
+            val approved = xtream.encode(base, "fixture-user", "fixture-pass", httpApproved=true)
+            check(xtream.decode(approved).server==base && xtream.decode(approved).httpApproved)
+            val m3u=xtream.buildM3u(approved)
+            check(m3u.contains("HTTP Fixture Channel") && m3u.contains(base+"/live/fixture-user/fixture-pass/1.ts"))
+            check(runCatching { xtream.buildM3u(xtream.encode(base,"fixture-user","wrong",httpApproved=true)) }.isFailure)
+            mode.set(true)
+            val before=requests.size
+            check(runCatching { xtream.buildM3u(approved) }.isFailure)
+            check(requests.size==before+1)
+            // Kullanıcının eklediği http:// M3U listesi: HTTP yayın ve afiş listede kalır; HTTPS hesapta HTTP adres ayıklanır
+            mode.set(false)
+            val list = File(targetContext.cacheDir, "http-list.m3u")
+            list.writeText("#EXTM3U\n#EXTINF:-1 tvg-logo=\"http://127.0.0.1:9/a.png\",HTTP Liste Kanali\nhttp://127.0.0.1:9/live/1.ts\n")
+            val listServer = java.net.ServerSocket(0, 4, java.net.InetAddress.getByName("127.0.0.1"))
+            val listWorker = Thread { try { while (true) listServer.accept().use { s ->
+                val r = s.getInputStream().bufferedReader(); while (!r.readLine().isNullOrEmpty()) {}
+                val body = list.readBytes()
+                s.getOutputStream().apply { write("HTTP/1.1 200 OK\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray()); write(body); flush() }
+            } } catch (_: java.io.IOException) {} }.apply { isDaemon = true; start() }
+            val store = com.iptvplayer.app.data.PlaylistStore(targetContext)
+            runBlocking {
+                val viaLink = store.add("fixture-m3u", "http://127.0.0.1:${listServer.localPort}/liste.m3u")
+                val channel = store.channels(viaLink).single()
+                check(channel.url == "http://127.0.0.1:9/live/1.ts" && channel.logo == "http://127.0.0.1:9/a.png") { "HTTP list channel dropped" }
+                val account = store.add("fixture-http", approved)
+                check(store.channels(account).any { it.name == "HTTP Fixture Channel" && it.url.startsWith(base) }) { "HTTP account channel dropped" }
+                store.delete(viaLink); store.delete(account)
+            }
+            listServer.close(); listWorker.join(2000); list.delete()
+        } finally { server.close(); worker.join(4000) }
+        sendStatus(2,Bundle().apply { putString("stream","HTTP login: approved account, HTTP channels and M3U link, wrong password, unapproved and foreign redirect rejection passed.\n") })
+    }
+
     private fun testSecureInput() {
         val endpoint = com.iptvplayer.app.data.XtreamHttpsEndpoint
         val attempts = mutableListOf<String>()
@@ -746,13 +814,14 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         check(refused(runCatching { xtream.buildM3u(plaintext) }.exceptionOrNull())) {
             "Unsafe account reached the real catalog request path"
         }
-        sendStatus(2, Bundle().apply { putString("stream", "Secure-only Xtream input: HTTPS candidates and HTTP credential refusal passed.\n") })
+        sendStatus(2, Bundle().apply { putString("stream", "Xtream input: HTTPS candidates and unapproved HTTP refusal passed.\n") })
     }
 
     override fun onStart() {
         try {
             testSecureInput()
             testLocalXtreamTls()
+            testLocalXtreamHttp()
             check(targetContext.packageManager.hasSystemFeature("android.software.leanback"))
             val activity = startActivitySync(Intent(targetContext, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity

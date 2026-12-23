@@ -10,19 +10,22 @@ import java.net.URLEncoder
 
 /**
  * Xtream Codes (player_api.php) hesabı: canlı kanallar, filmler ve diziler.
- * Kaynak biçimi: "xtream:" + base64(sunucu \n kullanıcı \n şifre)
+ * Kaynak biçimi: "xtream:" + base64(sunucu \n kullanıcı \n şifre [\n explicit-http-v1])
+ * http:// sunucu yalnız kullanıcı giriş ekranındaki uyarıyı görüp HTTP ile girişi seçtiyse kullanılır (sahip 2026-12-23).
  */
 object XtreamSource {
     const val PREFIX = "xtream:"
     const val SERIES_SCHEME = "xtream-series://"
 
-    data class Account(val server: String, val user: String, val pass: String) {
+    private const val HTTP_APPROVED = "explicit-http-v1"
+
+    data class Account(val server: String, val user: String, val pass: String, val httpApproved: Boolean = false) {
         val base get() = server.trimEnd('/')
     }
 
     fun isXtream(source: String) = source.startsWith(PREFIX)
 
-    /** "http://sunucu:8080/get.php?username=a&password=b&type=m3u_plus" -> Xtream kaynağı (yoksa null). */
+    /** Adresi kullanıcı M3U alanına kendisi yazar; http uyarısı orada gösterilir. "http://sunucu:8080/get.php?username=a&password=b&type=m3u_plus" -> Xtream kaynağı (yoksa null). */
     fun fromM3uUrl(url: String): String? {
         val u = runCatching { java.net.URI(url.trim()) }.getOrNull() ?: return null
         if (u.path?.endsWith("get.php") != true) return null
@@ -32,34 +35,44 @@ object XtreamSource {
         val user = q["username"]?.ifBlank { null } ?: return null
         val pass = q["password"]?.ifBlank { null } ?: return null
         val port = if (u.port > 0) ":${u.port}" else ""
-        return encode("${u.scheme}://${u.host}$port", user, pass)
+        return encode("${u.scheme}://${u.host}$port", user, pass, httpApproved = u.scheme.equals("http", true))
     }
 
-    fun encode(server: String, user: String, pass: String): String {
+    fun encode(server: String, user: String, pass: String, httpApproved: Boolean = false): String {
         var s = server.trim()
         if (!s.contains("://")) s = "https://$s"
         // Klavyenin eklediği boşluklar girişi bozuyordu (sahip 2026-12-12)
-        val raw = listOf(s.trimEnd('/').substringBefore("/player_api.php").substringBefore("/get.php"), user.trim(), pass.trim()).joinToString("\n")
+        val raw = listOf(s.trimEnd('/').substringBefore("/player_api.php").substringBefore("/get.php"), user.trim(), pass.trim())
+            .plus(if (httpApproved && s.startsWith("http://", true)) listOf(HTTP_APPROVED) else emptyList()).joinToString("\n")
         return PREFIX + Base64.encodeToString(raw.toByteArray(), Base64.NO_WRAP or Base64.URL_SAFE)
     }
 
     fun decode(source: String): Account {
         val parts = String(Base64.decode(source.removePrefix(PREFIX), Base64.NO_WRAP or Base64.URL_SAFE)).split("\n")
         val endpoint = java.net.URI(parts[0])
-        require(endpoint.scheme.equals("https", true) && endpoint.host != null && endpoint.userInfo == null && endpoint.rawQuery == null && endpoint.rawFragment == null && endpoint.port in -1..65535 && endpoint.port != 0) {
-            "IPTV hesabı için geçerli bir HTTPS sunucu adresi gir."
+        val httpApproved = endpoint.scheme.equals("http", true) && parts.getOrNull(3) == HTTP_APPROVED
+        require((endpoint.scheme.equals("https", true) || httpApproved) && endpoint.host != null && endpoint.userInfo == null && endpoint.rawQuery == null && endpoint.rawFragment == null && endpoint.port in -1..65535 && endpoint.port != 0) {
+            "Geçersiz sunucu adresi ya da onaylanmamış HTTP hesabı. HTTPS adresi gir ya da HTTP ile girişi seç."
         }
-        return Account(parts[0], parts.getOrElse(1) { "" }, parts.getOrElse(2) { "" })
+        return Account(parts[0], parts.getOrElse(1) { "" }, parts.getOrElse(2) { "" }, httpApproved)
     }
+
+    /** Aynı protokol, sunucu ve port: hesap bilgisi başka adrese taşınmaz. */
+    fun sameOrigin(a: String, b: String): Boolean = runCatching {
+        val x = URL(a); val y = URL(b)
+        x.protocol.equals(y.protocol, true) && x.host.equals(y.host, true) && y.userInfo == null &&
+            (if (x.port > 0) x.port else x.defaultPort) == (if (y.port > 0) y.port else y.defaultPort)
+    }.getOrDefault(false)
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
     // Bazı paneller tanımadıkları tarayıcı kimliğini engeller: sırayla yaygın IPTV oynatıcılarının kimlikleri denenir
-    val AGENTS = listOf("F-TV")
+    val AGENTS = listOf("F-TV", PlaylistStore.USER_AGENT)
     /** Sunucunun kabul ettiği son kimlik (oynatıcı da önce bunu kullanır). */
     @Volatile var agent: String? = null
 
     private fun api(a: Account, action: String? = null, extra: String = ""): String {
+        require(a.base.startsWith("https://", true) || a.httpApproved) { "HTTP hesabı onaylanmamış." }
         val url = "${a.base}/player_api.php?username=${enc(a.user)}&password=${enc(a.pass)}" +
             (action?.let { "&action=$it" } ?: "") + extra
         var last: Exception? = null
@@ -76,13 +89,16 @@ object XtreamSource {
         throw last ?: IOException("Sunucuya bağlanılamadı")
     }
 
-    /** GET; http↔https yönlendirmeleri de izlenir (HttpURLConnection bunları kendisi izlemez). */
+    /** GET; yalnız aynı sunucudaki yönlendirme izlenir. */
     private fun get(start: String, ua: String): String {
         var url = start
         repeat(6) {
-            require(URL(url).protocol.equals("https", true) && URL(url).host.equals(URL(start).host, true) && (URL(url).port.takeIf { it > 0 } ?: 443) == (URL(start).port.takeIf { it > 0 } ?: 443)) { "IPTV sunucusu HTTPS veya aynı sunucu olmalı." }
+            if (!sameOrigin(start, url)) {
+                val u = URL(url)
+                throw IOException("Sunucu başka bir adrese yönlendiriyor: ${u.protocol}://${u.host}${if (u.port > 0) ":${u.port}" else ""}. Bilgilerin oraya gönderilmedi; doğru adres buysa girişe bunu yaz.")
+            }
             val c = URL(url).openConnection() as HttpURLConnection
-            (c as javax.net.ssl.HttpsURLConnection).sslSocketFactory = XtreamHttpsEndpoint.modernFactory()
+            if (c is javax.net.ssl.HttpsURLConnection) c.sslSocketFactory = XtreamHttpsEndpoint.modernFactory()
             try {
                 c.connectTimeout = 20_000
                 c.readTimeout = 120_000
@@ -115,7 +131,7 @@ object XtreamSource {
         if (i < 0 || parts.size < i + 4) return null
         val dec = { v: String -> java.net.URLDecoder.decode(v, "UTF-8") }
         val base = "${u.protocol}://${u.host}${if (u.port > 0) ":${u.port}" else ""}" + parts.take(i).joinToString("") { "/$it" }
-        val info = JSONObject(api(Account(base, dec(parts[i + 1]), dec(parts[i + 2])))).optJSONObject("user_info") ?: return null
+        val info = JSONObject(api(Account(base, dec(parts[i + 1]), dec(parts[i + 2]), httpApproved = u.protocol.equals("http", true)))).optJSONObject("user_info") ?: return null
         val active = info.optString("active_cons").ifBlank { "?" }
         val max = info.optString("max_connections").ifBlank { "?" }
         val exp = info.optString("exp_date").toLongOrNull()?.let { java.text.SimpleDateFormat("dd.MM.yyyy", java.util.Locale("tr")).format(java.util.Date(it * 1000)) }

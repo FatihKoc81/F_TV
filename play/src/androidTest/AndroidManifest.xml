@@ -1,0 +1,5 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Öteki testler: gezinme testi build.gradle.kts'te, bunlar play/smoke-zipla.sh ile çalışır -->
+    <instrumentation android:name="com.iptvplayer.app.DownJumpProbe" android:targetPackage="com.fatihkoc.ftvplayer" />
+    <instrumentation android:name="com.iptvplayer.app.HttpLoginProbe" android:targetPackage="com.fatihkoc.ftvplayer" />
+</manifest>
