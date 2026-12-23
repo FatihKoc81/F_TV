@@ -1574,6 +1574,52 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      - name: Prepare bounded external launcher ANR recovery for phone smoke
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PYTEST'
+          from pathlib import Path
+          p=Path("play/smoke-entry.sh")
+          s=p.read_text()
+          old='import subprocess, time\nad=lambda *args: subprocess.check_output([\'adb\',*args],timeout=22)\nfor _ in range(6):'
+          new='''import subprocess, time, re, xml.etree.ElementTree as ET
+          ad=lambda *args: subprocess.check_output(['adb',*args],timeout=22)
+          launcher_closed=False
+          text=""
+          for _ in range(9):'''
+          assert s.count(old)==1
+          s=s.replace(old,new)
+          old='''        text=ad('shell','cat','/data/local/tmp/ftv-354.xml').decode()
+                  if all(x in text for x in'''
+          new='''        text=ad('shell','cat','/data/local/tmp/ftv-354.xml').decode()
+                  # A freshly booted emulator can show a *system launcher* ANR above an
+                  # otherwise successfully launched F TV. Dismiss only that exact dialog
+                  # once, then relaunch normally and require the original F TV assertions.
+                  if "Pixel Launcher isn't responding" in text:
+                      if launcher_closed:
+                          raise SystemExit("Pixel Launcher ANR repeated after one bounded recovery")
+                      nodes=list(ET.fromstring(text).iter('node'))
+                      title=next((n for n in nodes if n.get("resource-id")=="android:id/alertTitle" and n.get("text")=="Pixel Launcher isn't responding" and n.get("package")=="android"),None)
+                      close=next((n for n in nodes if n.get("resource-id")=="android:id/aerr_close" and n.get("package")=="android"),None)
+                      if title is None or close is None:
+                          raise SystemExit("Could not identify exact external launcher ANR")
+                      x,y,r,b=map(int,re.findall(r"\\d+",close.get("bounds")))
+                      ad('shell','input','tap',str((x+r)//2),str((y+b)//2))
+                      launcher_closed=True
+                      ad('shell','am','start','-W','-n','com.fatihkoc.ftvplayer/com.iptvplayer.app.MainActivity')
+                      print("Recovered once from external Pixel Launcher ANR; F TV tests still required")
+                      time.sleep(2)
+                      continue
+                  if "android:id/aerr_close" in text:
+                      raise SystemExit("Unexpected application ANR during F TV startup: "+text[:1200])
+                  if all(x in text for x in'''
+          assert s.count(old)==1
+          s=s.replace(old,new)
+          p.write_text(s)
+          
+          PYTEST
+          bash -n play/smoke-entry.sh
       - name: Verify phone startup and Play update menu
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -1581,6 +1627,7 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_6
+          ram-size: 3072M
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save
           script: bash play/smoke-entry.sh && bash play/smoke-dpad-355.sh
