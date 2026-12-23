@@ -833,8 +833,6 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
         if (down && handoffPopulatedHero()) return true
         // Only one actual remote scroll transaction at a time on movie/series tabs.
         if (wide && kind != Tab.HOME) { scrollJob?.cancel(); userMoved.value = true }
-        if (wide && kind == Tab.HOME && firstRowHasLeaf() &&
-            genreLeafTargets["browse_top_films"]?.verticalWithin?.invoke(down) == true) return true
         verticalEpoch++
         val dir = if (down) androidx.compose.ui.focus.FocusDirection.Down else androidx.compose.ui.focus.FocusDirection.Up
         // büyük film seçiliyken yukarı: sayfa başta değilse önce başa al
@@ -851,10 +849,10 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
             else focusedGenre.value ?: genreLeafTargets.entries.firstOrNull { it.value.hasLeaf() }?.key
         val active = layout.visibleItemsInfo.firstOrNull { it.key == focusedKey }
         val step = if (down) 1 else -1
-        if (wide && kind == Tab.HOME && recentFilms.isNotEmpty()) {
+        if (wide && kind == Tab.HOME && recentFilms.isNotEmpty() && vm.update == null) {
             if (down && focusedKey == "browse_top_films") {
                 val next = layout.visibleItemsInfo.firstOrNull { it.key == continueKey }
-                val index = next?.index ?: (active?.index ?: 1) + (if (vm.update != null) 2 else 1)
+                val index = next?.index ?: (active?.index ?: 1) + 1
                 seekAndFocus(index, true, dir, continueKey)
                 return true
             }
@@ -921,8 +919,11 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
             scrollJob = scope.launch { try { listState.animateScrollToItem(0) } catch (e: kotlinx.coroutines.CancellationException) { throw e }; if (!atTop()) listState.scrollToItem(0) }
         }
     }
+    // Kumandayla gezinme her sırayı tanımalı (sahip 2026-12-23, "Diziler'de aşağı basınca ekran zıplıyor"): tanınmayan bir sıra
+    // seçiliyken gecikmeli odak kurtarma (MainActivity.deferTvFocusRecovery) "seçili bir şey yok" sanıp sayfayı eski sıraya çekiyordu.
+    // Yeni eklenen her sıra trackedRow ya da TrackedBlock ile çizilir.
     @Composable
-    fun trackedSeriesRow(key: String, title: String, cards: List<Channel>, numbered: Boolean = false, onAll: () -> Unit) {
+    fun trackedRow(key: String, title: String, cards: List<Channel>, numbered: Boolean = false, onAll: () -> Unit) {
         if (!wide) {
             ExpandRow(title, cards, wide, pad, numbered = numbered,
                 firstFocus = if (key == "fs_new") rowFocus else null,
@@ -947,6 +948,32 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
                     listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }?.let { previousGenreIndex = it.index }
                 } else if (focusedGenre.value == key) focusedGenre.value = null
             }, onAll = onAll, onOpen = open)
+    }
+    /** Kartları tek tek izlenmeyen bölüm (güncelleme kartı, canlı kanal sırası): seçili olduğu bilinir, odak ilk öğesine verilir. */
+    @Composable
+    fun TrackedBlock(key: String, content: @Composable () -> Unit) {
+        if (!wide) { content(); return }
+        val entry = remember(key) { FocusRequester() }
+        val hasLeaf = remember(key) { mutableStateOf(false) }
+        val coordinates = remember(key) { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
+        androidx.compose.runtime.DisposableEffect(key, entry) {
+            val handle = TvRowFocusHandle({ hasLeaf.value },
+                { runCatching { entry.requestFocus() }; hasLeaf.value }, { coordinates.value })
+            genreFocusTargets[key] = entry
+            genreLeafTargets[key] = handle
+            onDispose {
+                if (genreFocusTargets[key] === entry) genreFocusTargets.remove(key)
+                if (genreLeafTargets[key] === handle) genreLeafTargets.remove(key)
+                if (focusedGenre.value == key) focusedGenre.value = null
+            }
+        }
+        Box(Modifier.onGloballyPositioned { coordinates.value = it }.focusRequester(entry).onFocusChanged { f ->
+            hasLeaf.value = f.hasFocus
+            if (f.hasFocus) {
+                focusedGenre.value = key
+                listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }?.let { previousGenreIndex = it.index }
+            } else if (focusedGenre.value == key) focusedGenre.value = null
+        }) { content() }
     }
 
     androidx.compose.runtime.CompositionLocalProvider(LocalRowSnap provides snap, androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides pinnedSpec) {
@@ -996,7 +1023,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
             }.then(if (wide) Modifier.focusGroup() else Modifier)) {
             // TV (sahibin tasarımı 2026-12-12): başlıksız, kartlar doğrudan tanıtım kartının altında; 2026-12-14: sıra 2dp yukarı, büyük film üste ve alta 5dp eşit
             androidx.compose.runtime.CompositionLocalProvider(LocalRowSnap provides (if (wide && kind == Tab.HOME) snapTop else snap)) {
-            // Sahip 2026-12-20: TV ana sayfada büyük filmin altında 6 geniş kart; başında "TOP 1000", sonunda "TÜMÜ"
+            // Sahip 2026-12-23: TV ana sayfada büyük filmin altında 8 eşit geniş kart; sağda alt alta TOP, 1000, TÜMÜ yazan kutu
             if (wide && kind == Tab.HOME) TopWideRow(vm.topFilms, pad,
                 rowHeight = (screenH - 4.dp - (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp - 24.dp) / HERO_RATIO_TV - 2.dp - 4.dp).coerceAtLeast(48.dp),
                 firstFocus = rowFocus, firstReady = rowReady,
@@ -1025,7 +1052,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
                 onAdd = { if (!vm.browseLoading) vm.loadCatalog() })
         }
         // Güncelleme kartı ilk sıranın altında: büyük film ve ilk sıra ekrana sığsın
-        vm.update?.let { u -> item { Box(Modifier.padding(horizontal = pad)) { UpdateCard(u.versionName, u.notes, vm.updateProgress) { vm.downloadAndInstall() } } } }
+        vm.update?.let { u -> item(key = "update_card") { TrackedBlock("update_card") { Box(Modifier.padding(horizontal = pad)) { UpdateCard(u.versionName, u.notes, vm.updateProgress) { vm.downloadAndInstall() } } } } }
         // İzlemeye devam et (sahip 2026-12-19): dizi bölümleri de görünür; açınca kaldığı saniyeden sürer
         if (kind == Tab.HOME && recentFilms.isNotEmpty()) item(key = continueKey) {
             val rowScope = androidx.compose.runtime.rememberCoroutineScope()
@@ -1060,7 +1087,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
             val before = (if (vm.topFilms.size >= 10) 1 else 0) + (if (kind == Tab.HOME && recentFilms.isNotEmpty()) 1 else 0)
             val steamyAt = if (vm.steamyFilms.size >= 4) (STEAMY_ROW - 1 - before).coerceIn(0, genreRowsShown.size) else -1
             genreRowsShown.forEachIndexed { gi, (genre, list) ->
-                if (gi == steamyAt) item(key = "steamy") { SteamyRow(vm, wide, pad, open) }
+                if (gi == steamyAt) item(key = "steamy") { trackedRow("steamy", STEAMY_TITLE, vm.steamyFilms) { vm.openAll(STEAMY_TITLE, vm.steamyFilms) } }
                 item(key = "g_$genre") {
                     val key = "g_$genre"
                     val rowEntry = remember(key) { FocusRequester() }
@@ -1084,37 +1111,41 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
                         }, onOpen = open)
                 }
             }
-            if (steamyAt == genreRowsShown.size) item(key = "steamy") { SteamyRow(vm, wide, pad, open) }
+            if (steamyAt == genreRowsShown.size) item(key = "steamy") { trackedRow("steamy", STEAMY_TITLE, vm.steamyFilms) { vm.openAll(STEAMY_TITLE, vm.steamyFilms) } }
         }
         // YouTube filmleri artık yukarıdaki tür sıralarında (2026-12-03); ayrı "· YouTube" sıraları tekrar olurdu
         // Türkiye'de ücretsiz platformlarda (Filmzie, JustWatch TV, Artiflix…) yasal olarak izlenen filmler
         if (kind != Tab.SERIES && vm.freeFilms.isNotEmpty()) {
             val recent = vm.freeFilms.filter { (it.year ?: 0) >= 2000 }
-            item { ExpandRow("Ücretsiz platformlarda yeni filmler", recent.take(30), wide, pad,
-                onAll = { vm.openAll("Ücretsiz filmler", recent) }, onOpen = open) }
-            item(key = "free_note") { Text("Ücretsiz platform verileri: TMDB ve JustWatch. Filmler hak sahibi platformda açılır.",
-                style = MaterialTheme.typography.bodySmall, color = Muted, modifier = Modifier.padding(horizontal = pad)) }
+            // Not aynı öğede: seçilemeyen ayrı bir öğe kumandayla inerken ara durak oluyordu
+            item(key = "free_films") { Column {
+                trackedRow("free_films", "Ücretsiz platformlarda yeni filmler", recent.take(30)) { vm.openAll("Ücretsiz filmler", recent) }
+                if (!wide) Spacer(Modifier.height(16.dp))
+                Text("Ücretsiz platform verileri: TMDB ve JustWatch. Filmler hak sahibi platformda açılır.",
+                style = MaterialTheme.typography.bodySmall, color = Muted, modifier = Modifier.padding(horizontal = pad))
+            } }
         }
         // Türkiye'de ücretsiz izlenebilen diziler (puhutv, JustWatch TV, Crunchyroll, Shahid…): platformda açılır
         if (vm.freeSeries.isNotEmpty()) {
             val tr = vm.freeSeries.filter { it.language == "tr" }
             val recentSeries = vm.freeSeries.filter { (it.year ?: 0) >= 2015 }
             if (kind == Tab.HOME) {
-                if (tr.size >= 4) item(key = "fs_tr_home") { ExpandRow("Türk dizileri", tr.take(30), wide, pad,
-                    onAll = { vm.openAll("Türk dizileri", tr, inTab = Tab.SERIES) }, onOpen = open) }
+                if (tr.size >= 4) item(key = "fs_tr_home") {
+                    trackedRow("fs_tr_home", "Türk dizileri", tr.take(30)) { vm.openAll("Türk dizileri", tr, inTab = Tab.SERIES) }
+                }
             }
             if (kind == Tab.SERIES) {
                 if (!wide || recentSeries.isNotEmpty()) item(key = "fs_new") {
-                    trackedSeriesRow("fs_new", "Yeni diziler", recentSeries.take(40)) {
+                    trackedRow("fs_new", "Yeni diziler", recentSeries.take(40)) {
                         vm.openAll("Yeni diziler", recentSeries, inTab = Tab.SERIES)
                     }
                 }
                 if (tr.size >= 4) item(key = "fs_tr") {
-                    trackedSeriesRow("fs_tr", "Türk dizileri", tr.take(40)) { vm.openAll("Türk dizileri", tr, inTab = Tab.SERIES) }
+                    trackedRow("fs_tr", "Türk dizileri", tr.take(40)) { vm.openAll("Türk dizileri", tr, inTab = Tab.SERIES) }
                 }
                 vm.freeSeries.groupBy { it.group }.entries.sortedByDescending { it.value.size }.forEach { (g, list) ->
                     if (list.size >= 6) item(key = "fs_$g") {
-                        trackedSeriesRow("fs_$g", "$g dizileri", list.take(40)) { vm.openAll("Diziler", vm.freeSeries, group = g, inTab = Tab.SERIES) }
+                        trackedRow("fs_$g", "$g dizileri", list.take(40)) { vm.openAll("Diziler", vm.freeSeries, group = g, inTab = Tab.SERIES) }
                     }
                 }
             }
@@ -1123,14 +1154,16 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
         // Sahip 2026-12-15: en çok izlenen 100 dizi, altında Türk TV dizileri, Netflix, Amazon Prime, HBO Max
         if (kind == Tab.SERIES) pinnedSeries.forEachIndexed { si, (title, list) ->
             item(key = "ss_$title") {
-                trackedSeriesRow("ss_$title", title, list.take(if (si == 0) 100 else 40), numbered = si == 0) {
+                trackedRow("ss_$title", title, list.take(if (si == 0) 100 else 40), numbered = si == 0) {
                     vm.openAll(title, list, inTab = Tab.SERIES)
                 }
             }
         }
         // Sağlayıcının kategori sıraları kaldırıldı: geri kalan diziler "Karışık diziler" sırasında (sahip 2026-12-15)
-        if (kind == Tab.HOME && vm.homeMovieChannels.isNotEmpty()) item {
-            LiveRow("7/24 film kanalları", vm.homeMovieChannels, wide, pad) { i -> playLive(vm.homeMovieChannels, i) }
+        if (kind == Tab.HOME && vm.homeMovieChannels.isNotEmpty()) item(key = "movie_channels") {
+            TrackedBlock("movie_channels") {
+                LiveRow("7/24 film kanalları", vm.homeMovieChannels, wide, pad) { i -> playLive(vm.homeMovieChannels, i) }
+            }
         }
     }
     }
@@ -1334,57 +1367,42 @@ private fun GenreTile(name: String, wide: Boolean, count: Int? = null, onClick: 
 private const val STEAMY_ROW = 20
 private const val STEAMY_TITLE = "Tutkulu filmler"
 
-@Composable
-private fun SteamyRow(vm: MainViewModel, wide: Boolean, pad: Dp, open: (Channel) -> Unit) =
-    ExpandRow(STEAMY_TITLE, vm.steamyFilms, wide, pad, onAll = { vm.openAll(STEAMY_TITLE, vm.steamyFilms) }, onOpen = open)
-
-// Retain 356 movie width on normal TV viewports; reclaim the left label.
-internal data class TopEightGeometry(val cardWidth: Dp, val gap: Dp, val panelWidth: Dp, val inset: Dp)
-internal fun topEightGeometry(screenW: Dp, pad: Dp): TopEightGeometry {
-    val oldSpace = screenW - pad * 2 - 88.dp * 2 - 10.dp * 7
-    val oldInset = ((oldSpace / 6) * 0.04f + 2.dp).coerceAtLeast(4.dp)
-    val oldCard = ((oldSpace - oldInset * 2) / 6).coerceAtLeast(1.dp)
-    val gap = 3.dp
-    val panel = 40.dp
-    val inset = 8.dp
-    // Reclaim both side margins and button width first. Preserve old width
-    // wherever eight cards fit; reduce width only for mathematically necessary fit.
-    // Two dp reserve absorbs per-card pixel rounding; no ninth partial card.
-    val fit = ((screenW - 12.dp - panel - gap * 8 - inset * 2 - 2.dp) / 8).coerceAtLeast(1.dp)
-    return TopEightGeometry(minOf(oldCard, fit), gap, panel, inset)
+/**
+ * TV ana sayfa şeridi (sahip 2026-12-23): 8 eşit geniş ekran film, sağda dar TOP / 1000 / TÜMÜ kutusu. Şeridin iki ucu büyük
+ * film kartının kenarlarıyla ([edge]) aynı hizada; tüm aralıklar eşit. Kart eni tam dp: yuvarlama 8. kartı kesemez, artan pay kutunundur.
+ */
+internal data class TopEightGeometry(val cardWidth: Dp, val gap: Dp, val panelWidth: Dp, val edge: Dp)
+internal const val TOP_STRIP_FILMS = 8
+internal fun topEightGeometry(screenW: Dp): TopEightGeometry {
+    val edge = 12.dp
+    val gap = 6.dp
+    val room = screenW - edge * 2 - gap * TOP_STRIP_FILMS
+    val card = kotlin.math.floor((room - 42.dp).value / TOP_STRIP_FILMS).coerceAtLeast(1f).dp
+    return TopEightGeometry(card, gap, room - card * TOP_STRIP_FILMS, edge)
 }
 
+/** Şeridin sağındaki tek düğme: alt alta TOP, 1000, TÜMÜ; en yüksek puanlı 1000 filmin tamamını açar. */
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
-private fun TopEightControls(labelW: Dp, shape: RoundedCornerShape, top: FocusRequester, all: FocusRequester,
-    leftTarget: FocusRequester, upTarget: FocusRequester = FocusRequester.Default,
-    onTopFocus: (Boolean) -> Unit = {}, onAllFocus: (Boolean) -> Unit = {},
-    onTop: () -> Unit, onAll: () -> Unit) {
-    val panelBackground = Brush.verticalGradient(listOf(Color(0xFF2A0A0E), Color(0xFF111111)))
-    Column(Modifier.width(labelW).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Box(Modifier.fillMaxWidth().weight(1f).testTag("ftv_top1000_upper")
-            .focusRequester(top).focusProperties { this.left = leftTarget; this.up = upTarget; this.down = all; right = FocusRequester.Cancel }
-            .onFocusChanged { onTopFocus(it.isFocused) }
-            .semantics { contentDescription = "TOP 1000" }
-            .tvCard(outline = false, shape = shape, focusScale = 1f, focusShadow = 0.dp, onClick = onTop)
-            .border(1.dp, Accent1, shape).background(panelBackground), contentAlignment = Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("TOP", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 10.sp, maxLines = 1, softWrap = false)
-                Text("1000", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 10.sp, maxLines = 1, softWrap = false)
-            }
-        }
-        Box(Modifier.fillMaxWidth().weight(1f).testTag("ftv_top1000_all")
-            .focusRequester(all).focusProperties { this.left = leftTarget; this.up = top; right = FocusRequester.Cancel }
-            .onFocusChanged { onAllFocus(it.isFocused) }
-            .semantics { contentDescription = "TÜMÜ" }
-            .tvCard(outline = false, shape = shape, focusScale = 1f, focusShadow = 0.dp, onClick = onAll)
-            .border(1.dp, Accent1, shape).background(panelBackground), contentAlignment = Alignment.Center) {
-            Text("TÜMÜ", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 10.sp, maxLines = 1, softWrap = false)
+private fun TopAllButton(width: Dp, shape: RoundedCornerShape, focus: FocusRequester, leftTarget: FocusRequester,
+    upTarget: FocusRequester = FocusRequester.Default, onFocus: (Boolean) -> Unit = {}, onClick: () -> Unit) {
+    val textSize = with(androidx.compose.ui.platform.LocalDensity.current) { 12.dp.toSp() }
+    val line = with(androidx.compose.ui.platform.LocalDensity.current) { 16.dp.toSp() }
+    Box(Modifier.width(width).fillMaxHeight().testTag("ftv_top1000_all")
+        .focusRequester(focus).focusProperties { left = leftTarget; up = upTarget; right = FocusRequester.Cancel }
+        .onFocusChanged { onFocus(it.isFocused) }
+        .semantics { contentDescription = "TOP 1000 TÜMÜ" }
+        .tvCard(outline = false, shape = shape, focusScale = 1f, focusShadow = 0.dp, onClick = onClick)
+        .border(1.5.dp, Accent1, shape).background(Brush.verticalGradient(listOf(Color(0xFF2A0A0E), Color(0xFF111111)))),
+        contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            for (word in listOf("TOP", "1000", "TÜMÜ")) Text(word, color = Color.White, fontWeight = FontWeight.Bold,
+                maxLines = 1, softWrap = false, textAlign = TextAlign.Center, style = TextStyle(fontSize = textSize, lineHeight = line))
         }
     }
 }
 
-/** TV ana sayfa TOP 1000 sırası (sahip 2026-12-20): ekranda 6 geniş (yatay resimli) kart, solda "TOP 1000", sağda "TÜMÜ". */
+/** TV ana sayfa TOP 1000 sırası (sahip 2026-12-23): 8 eşit geniş (yatay resimli) kart, sağda tek TOP 1000 TÜMÜ kutusu. */
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun TopWideRow(list: List<Channel>, pad: Dp, rowHeight: Dp, firstFocus: FocusRequester, firstReady: androidx.compose.runtime.MutableState<Boolean>,
@@ -1392,8 +1410,8 @@ private fun TopWideRow(list: List<Channel>, pad: Dp, rowHeight: Dp, firstFocus: 
     val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
     val pv = NoPoster.version
     // Açılış koruması (2026-12-20): aynı adres iki kez gelirse sıra çökmesin (kimlikler benzersiz olmalı)
-    val shown = remember(list, pv) { list.withPosters().filter { it.backdrop != null }.distinctBy { it.url }.take(8) }
-    val geometry = topEightGeometry(screenW, pad)
+    val shown = remember(list, pv) { list.withPosters().filter { it.backdrop != null }.distinctBy { it.url }.take(TOP_STRIP_FILMS) }
+    val geometry = topEightGeometry(screenW)
     val gap = geometry.gap
     val labelW = geometry.panelWidth
     val cardW = geometry.cardWidth
@@ -1403,8 +1421,6 @@ private fun TopWideRow(list: List<Channel>, pad: Dp, rowHeight: Dp, firstFocus: 
     val attachedCards = remember { mutableMapOf<String, FocusRequester>() }
     var focusedCardKey by remember { mutableStateOf<String?>(null) }
     var allFocused by remember { mutableStateOf(false) }
-    var topFocused by remember { mutableStateOf(false) }
-    val topControl = remember { FocusRequester() }
     val allControl = remember { FocusRequester() }
     val eighthCard = remember { FocusRequester() }
     val currentOnRowHandle = androidx.compose.runtime.rememberUpdatedState(onRowHandle)
@@ -1432,25 +1448,20 @@ private fun TopWideRow(list: List<Channel>, pad: Dp, rowHeight: Dp, firstFocus: 
             restore
         }
         currentOnRowHandle.value(TvRowFocusHandle(
-            { focusedCardKey != null || topFocused || allFocused }, requestVisible, { coordinates }, captureRestore,
-            verticalWithin = { down ->
-                if (down && topFocused) { runCatching { allControl.requestFocus() }; allFocused }
-                else if (!down && allFocused) { runCatching { topControl.requestFocus() }; topFocused }
-                else false
-            }))
+            { focusedCardKey != null || allFocused }, requestVisible, { coordinates }, captureRestore))
         onDispose { currentOnRowHandle.value(null) }
     }
     // Do not snap a just-focused TOP1000 card back to a clipped position.
     // The parent reveals this measured row before requesting a real leaf.
+    // Sıranın iki yanındaki bir aralıklık pay, uçtaki kartın odak çerçevesi ve gölgesi içindir; sağdaki pay kutuyla aradaki boşluktur
     Row(Modifier.fillMaxWidth().onGloballyPositioned { coordinates = it }
-        .padding(vertical = 3.dp).height(rowHeight), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center) {
-        androidx.compose.foundation.lazy.LazyRow(Modifier.width(cardW * 8 + gap * 7 + geometry.inset * 2 + 2.dp).fillMaxHeight()
+        .padding(start = geometry.edge - gap, end = geometry.edge, top = 3.dp, bottom = 3.dp).height(rowHeight), verticalAlignment = Alignment.CenterVertically) {
+        androidx.compose.foundation.lazy.LazyRow(Modifier.width((cardW + gap) * TOP_STRIP_FILMS + gap).fillMaxHeight()
             .testTag("ftv_top1000_eight"), state = rowState,
-            contentPadding = PaddingValues(horizontal = geometry.inset),
+            contentPadding = PaddingValues(horizontal = gap),
             horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
             itemsIndexed(shown, key = { _, c -> c.url }) { i, c ->
-                val entry = remember(c.url, i == 0, i == 7, firstFocus) { when (i) { 0 -> firstFocus; 7 -> eighthCard; else -> FocusRequester() } }
+                val entry = remember(c.url, i == 0, i == TOP_STRIP_FILMS - 1, firstFocus) { when (i) { 0 -> firstFocus; TOP_STRIP_FILMS - 1 -> eighthCard; else -> FocusRequester() } }
                 androidx.compose.runtime.DisposableEffect(c.url, entry) {
                     attachedCards[c.url] = entry
                     if (i == 0) firstReady.value = true
@@ -1462,7 +1473,7 @@ private fun TopWideRow(list: List<Channel>, pad: Dp, rowHeight: Dp, firstFocus: 
                 }
                 Box(Modifier.width(cardW).fillMaxHeight().testTag("ftv_top1000_card_"+i)
                     .focusRequester(entry)
-                    .focusProperties { if (i == 0) left = FocusRequester.Cancel; if (i == shown.lastIndex) right = topControl }
+                    .focusProperties { if (i == 0) left = FocusRequester.Cancel; if (i == shown.lastIndex) right = allControl }
                     .onFocusChanged {
                         if (it.isFocused) focusedCardKey = c.url
                         else if (focusedCardKey == c.url) focusedCardKey = null
@@ -1481,10 +1492,8 @@ private fun TopWideRow(list: List<Channel>, pad: Dp, rowHeight: Dp, firstFocus: 
                 }
             }
         }
-        Spacer(Modifier.width(gap))
-        TopEightControls(labelW, shape, topControl, allControl, if (shown.size == 8) eighthCard else FocusRequester.Default,
-            onTopFocus = { topFocused = it }, onAllFocus = { allFocused = it },
-            onTop = onAll, onAll = onAll)
+        TopAllButton(labelW, shape, allControl, if (shown.size == TOP_STRIP_FILMS) eighthCard else FocusRequester.Default,
+            onFocus = { allFocused = it }, onClick = onAll)
     }
 }
 
@@ -1519,7 +1528,6 @@ private class TvRowFocusHandle(
     val focusVisibleLeaf: () -> Boolean,
     val coordinates: () -> androidx.compose.ui.layout.LayoutCoordinates?,
     val captureRestore: () -> (() -> Boolean)? = { null },
-    val verticalWithin: (Boolean) -> Boolean = { false },
 )
 
 /** Kart sırası: TV'de odaklanan kart yataya genişler, altında bilgisi görünür. */
@@ -1559,6 +1567,7 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
     // Kumanda (sahip videosu 2026-12-12): aşağı inince sıraya hep ilk filmden girilir; sıradan çıkınca sıra başa döner
     val ownFirst = remember { FocusRequester() }
     val firstReq = firstFocus ?: ownFirst
+    val firstAttached = remember { mutableStateOf(false) }
     // A wide catalog row can move on screen while focus changes, so directional
     // geometry alone can select a different card after the previous scroll.
     val trackCards = wide && onRowFocus != null
@@ -1673,7 +1682,7 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
         }
         androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides rowSpec) {
         LazyRow(state = rowState, modifier = (if (wide) Modifier.padding(horizontal = pad - 6.dp) else Modifier)
-                .focusProperties { if (wide) enter = { if (rowState.firstVisibleItemIndex == 0) firstReq else FocusRequester.Default } },
+                .focusProperties { if (wide) enter = { if (firstAttached.value && rowState.firstVisibleItemIndex == 0) firstReq else FocusRequester.Default } },
             contentPadding = PaddingValues(start = if (wide) 6.dp else pad, end = if (wide) 6.dp else pad, top = if (wide && rowHeight != null) 3.dp else 6.dp, bottom = if (wide && rowHeight != null) 1.dp else 6.dp), horizontalArrangement = Arrangement.spacedBy(gap),
             verticalAlignment = Alignment.Bottom) {
             itemsIndexed(shown, key = if (trackCards) ({ i, _ -> cardKeys[i] }) else null) { i, c ->
@@ -1690,6 +1699,8 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
                         }
                     }
                 }
+                // Çökme raporu (1.0.350, "FocusRequester is not initialized"): sıra boşalmışken ya da ilk kart çizilmemişken ona odak verilmez
+                if (i == 0) androidx.compose.runtime.DisposableEffect(Unit) { firstAttached.value = true; onDispose { firstAttached.value = false } }
                 if (i == 0 && firstReady != null) androidx.compose.runtime.DisposableEffect(Unit) { firstReady.value = true; onDispose { firstReady.value = false } }
                 // Sahip 2026-12-19 ("bastığın zaman görüntü değişiyor, büyük ekranda tamamını göstermiyor"): seçilen kart genişleyip
                 // geniş (kırpılmış) resme geçmez; afişin tamamı kalır, kart yalnız büyür ve beyaz çerçeve alır (tvCard)
@@ -2557,21 +2568,16 @@ private fun EmptyPersonalTopRow(wide: Boolean, pad: Dp, height: Dp, focus: Focus
     val shape = RoundedCornerShape(if (wide) 12.dp else 6.dp)
     if (wide) {
         val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
-        val geometry = topEightGeometry(screenW, pad)
+        val geometry = topEightGeometry(screenW)
         val gap = geometry.gap
         val labelW = geometry.panelWidth
-        val all = remember { FocusRequester() }
-        Row(Modifier.fillMaxWidth().padding(vertical = 3.dp).height(height),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-            Spacer(Modifier.width(geometry.inset))
-            repeat(8) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = geometry.edge, vertical = 3.dp).height(height),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) {
+            repeat(TOP_STRIP_FILMS) {
                 Box(Modifier.width(geometry.cardWidth).fillMaxHeight().clip(shape).background(SurfaceColor)
                     .border(1.dp, Color.White.copy(alpha = 0.16f), shape))
-                if (it < 7) Spacer(Modifier.width(gap))
             }
-            Spacer(Modifier.width(geometry.inset + 2.dp + gap))
-            TopEightControls(labelW, shape, focus, all, FocusRequester.Cancel, up,
-                onTop = onAdd, onAll = onAdd)
+            TopAllButton(labelW, shape, focus, FocusRequester.Cancel, up, onClick = onAdd)
         }
     } else Column {
         Row(Modifier.fillMaxWidth().padding(start = pad, end = pad / 2), verticalAlignment = Alignment.CenterVertically) {

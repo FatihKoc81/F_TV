@@ -1,0 +1,68 @@
+name: TV kumanda testi
+
+# Kumandayla gezinme ve zıplama ölçümü (sahip 2026-12-23). Android TV öykünücüsünde gerçek tuşlarla, uydurma katalogla çalışır;
+# yayın yapmaz, imza anahtarı kullanmaz. "once" yayındaki 1.0.357'nin koduyla yalnız ölçer (düşmez), "sonra" zıplama varsa düşer.
+on:
+  push:
+    branches: ['claude/**']
+    paths: ['app/**', '.github/workflows/tv-gezinme.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tv-gezinme-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gezinme:
+    name: ${{ matrix.hal }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        hal: ${{ fromJSON((github.event_name == 'push' && contains(github.event.head_commit.message, '[once]')) && '["once","sonra"]' || '["sonra"]') }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Yayındaki 1.0.357'nin kodu (önceki hâl)
+        if: matrix.hal == 'once'
+        run: git checkout da6b2fac1e6c91496c75bbfe81b5bbeee39ddc3a -- app/src/main
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Derle
+        run: |
+          chmod +x gradlew; mkdir -p out
+          ./gradlew --no-daemon assembleFtvDebug assembleFtvDebugAndroidTest -PversionCode=999 -PtestRunner=com.iptvplayer.app.DownJumpProbe
+          cp app/build/outputs/apk/ftv/debug/*.apk out/app.apk
+          cp app/build/outputs/apk/androidTest/ftv/debug/*.apk out/zipla.apk
+          if [ "${{ matrix.hal }}" = sonra ]; then
+            ./gradlew --no-daemon testFtvDebugUnitTest assembleFtvDebugAndroidTest -PversionCode=999
+            cp app/build/outputs/apk/androidTest/ftv/debug/*.apk out/gezinme.apk
+          fi
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Android TV 12
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 31
+          target: android-tv
+          arch: x86
+          profile: tv_1080p
+          ram-size: 2048M
+          emulator-boot-timeout: 300
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save
+          script: bash tools/tv-gezinme.sh ${{ matrix.hal }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tv-gezinme-${{ matrix.hal }}
+          path: out/kanit
+          retention-days: 14

@@ -302,17 +302,24 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         val firstBounds=requireNotNull(visible["ftv_top1000_card_0"]).bounds
         val lastBounds=requireNotNull(visible["ftv_top1000_card_7"]).bounds
         val density=runningActivity.resources.displayMetrics.density
-        check(firstBounds.left-row.left >= (7*density).toInt() && row.right-lastBounds.right >= (7*density).toInt()) {
+        check(firstBounds.left-row.left >= (5*density).toInt() && row.right-lastBounds.right >= (5*density).toInt()) {
             "Focus halo safety inset missing: row=$row first=$firstBounds last=$lastBounds"
         }
-        val top=requireNotNull(tagged()["ftv_top1000_upper"]).bounds
-        val all=requireNotNull(tagged()["ftv_top1000_all"]).bounds
-        check(top.bottom < all.top && top.left == all.left && top.right == all.right && top.left >= row.right) {
-            "Separate TOP 1000/TÜMÜ controls do not fit at right: top=$top all=$all row=$row"
-        }
+        // Sahip 2026-12-23: sekiz kart aynı boyda ve yatay, aralıklar eşit; şerit büyük kartla aynı hizada; kutu alt alta TOP/1000/TÜMÜ
+        val cards=(0 until 8).map { requireNotNull(visible["ftv_top1000_card_"+it]).bounds }
+        check(cards.all { kotlin.math.abs(it.width()-cards[0].width())<=1 && it.height()==cards[0].height() && it.top==cards[0].top }) { "Cards differ in size: $cards" }
+        check(cards[0].width() > cards[0].height()*1.4) { "Cards are not wide-screen shaped: ${cards[0]}" }
+        val allNode=requireNotNull(tagged()["ftv_top1000_all"])
+        val all=allNode.bounds
+        val gaps=cards.zipWithNext().map { (a,b) -> b.left-a.right } + (all.left-cards.last().right)
+        check(gaps.max()-gaps.min()<=2 && gaps.min()>0) { "Uneven gaps: $gaps" }
+        check(kotlin.math.abs(cards[0].left-initial.left)<=2 && kotlin.math.abs(all.right-initial.right)<=2) { "Strip not aligned with hero: first=${cards[0]} all=$all hero=$initial" }
+        check(all.top==cards[0].top && all.bottom==cards[0].bottom && all.width()<cards[0].width()) { "Box size wrong: $all vs ${cards[0]}" }
+        check(allNode.text==listOf("TOP","1000","TÜMÜ")) { "Box text wrong: ${allNode.text}" }
+        sendStatus(2, Bundle().apply { putString("stream", "STRIP density=$density hero=$initial cards=${cards.map { "${it.left}-${it.right}x${it.height()}" }} gaps=$gaps box=$all\n") })
         val first=key(KeyEvent.KEYCODE_DPAD_DOWN)
         check(card(first)==CardId(1,1)) { "First TOP1000 film not reached" }
-        check("TOP 1000" in first.labels && "TÜMÜ" in first.labels) { "Separate right controls missing" }
+        check("TOP 1000 TÜMÜ" in first.labels) { "Right box missing" }
         assertHeroFrame(initial)
         screenshotEvidence("top1000-left-edge",first,true)
         var state=first
@@ -323,11 +330,10 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         screenshotEvidence("top1000-right-edge",state,true)
         assertHeroFrame(initial)
         state=key(KeyEvent.KEYCODE_DPAD_RIGHT)
-        check(state.focus?.bounds?.let { top.contains(it.centerX(),it.centerY()) } == true) { "Right from eighth film did not focus TOP 1000: "+state.focus }
-        state=key(KeyEvent.KEYCODE_DPAD_DOWN)
-        check(state.focus?.bounds?.let { all.contains(it.centerX(),it.centerY()) } == true) { "DOWN did not reach distinct TÜMÜ button: "+state.focus }
-        state=key(KeyEvent.KEYCODE_DPAD_UP)
-        check(state.focus?.bounds?.let { top.contains(it.centerX(),it.centerY()) } == true) { "UP did not return to TOP 1000: "+state.focus }
+        check(state.focus?.bounds?.let { all.contains(it.centerX(),it.centerY()) } == true) { "Right from eighth film did not focus the TOP 1000 TÜMÜ box: "+state.focus }
+        screenshotEvidence("top1000-box",state)
+        state=key(KeyEvent.KEYCODE_DPAD_RIGHT)
+        check(state.focus?.bounds?.let { all.contains(it.centerX(),it.centerY()) } == true) { "RIGHT escaped the last box: "+state.focus }
         state=key(KeyEvent.KEYCODE_DPAD_LEFT)
         check(card(state)==CardId(1,8)) { "LEFT did not return to eighth film" }
         for (n in 7 downTo 1) {
@@ -346,7 +352,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         assertHeroFrame(initial)
         key(KeyEvent.KEYCODE_DPAD_UP)
         until("hero after ranked/continue/action regression") { it.heroFocused() }
-        sendStatus(2, Bundle().apply { putString("stream", "Eight ranked films fully visible; separate TOP 1000/TÜMÜ controls, focus edge outlines, pinned hero and Continue Watching passed.\n") })
+        sendStatus(2, Bundle().apply { putString("stream", "Eight equal ranked films fully visible; single TOP/1000/TÜMÜ box, focus edge outlines, pinned hero and Continue Watching passed.\n") })
     }
 
     private fun testStatsNavbarGap(activity: MainActivity) {
@@ -701,7 +707,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                             "First DOWN did not enter actual TOP1000 first card: ${state.focus}; ${diagnostics()}"
                         }
                         if (cycle == 0) {
-                            check("TÜMÜ" in state.labels && "TOP 1000" in state.labels) { "Horizontal TOP 1000 / Tümü labels missing" }
+                            check("TOP 1000 TÜMÜ" in state.labels) { "Horizontal TOP 1000 / Tümü labels missing" }
                             screenshotEvidence("top1000-focus", state, true)
                         }
                     }
