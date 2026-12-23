@@ -89,6 +89,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         runOnMainSync {
             val vm = ViewModelProvider(activity)[MainViewModel::class.java]
             check(requireNotNull(vm.viewModelScope.coroutineContext[Job]).children.none())
+            vm.message = null // iptal edilen yüklemenin "Katalog yüklenemedi" penceresi testin önünü kapatmasın
             // Personal flavor also loads a built-in live-channel row; it is
             // irrelevant to the populated-film D-pad oracle.
             for (name in listOf("homeLive", "homeMovieChannels", "homeSeries", "youtubeFilms", "freeFilms", "freeSeries", "steamyFilms")) {

@@ -184,10 +184,13 @@ class DownJumpProbe : Instrumentation() {
     }
     private val order = mutableListOf<String>()
     private fun learn(l: Look) {
-        var previous: String? = null
-        for ((title, _) in l.rows.entries.sortedBy { it.value }) {
-            if (title !in order) { val at = previous?.let { order.indexOf(it) + 1 } ?: 0; order.add(at.coerceAtMost(order.size), title) }
-            previous = title
+        // Ekranda üst üste görünen başlıklardan sayfa sırası çıkarılır: yeni başlık üstündekinin altına, yoksa altındakinin üstüne girer
+        val seen = l.rows.entries.sortedBy { it.value }.map { it.key }
+        seen.forEachIndexed { i, title ->
+            if (title in order) return@forEachIndexed
+            val above = seen.take(i).lastOrNull { it in order }
+            val below = seen.drop(i + 1).firstOrNull { it in order }
+            order.add(when { above != null -> order.indexOf(above) + 1; below != null -> order.indexOf(below); else -> order.size }, title)
         }
     }
     private fun rowOf(l: Look): String? = l.focus?.let { l.rows.entries.filter { e -> e.value <= l.focusTop + 4f }.maxByOrNull { it.value }?.key }
@@ -303,6 +306,20 @@ class DownJumpProbe : Instrumentation() {
                 if (i == 5) runOnMainSync { set(vm(), "seriesSections", vm().seriesSections.map { (t, l) -> t to l.drop(1) }) }
             }
             measure(Tab.SERIES, "Diziler ücretsizle", 15)
+            // Seçili kart ve seçili sıranın tamamı gözümüzün önünde kalksın: seçim yerinde kalmalı, sayfa başa dönmemeli
+            runOnMainSync { set(vm(), "freeSeries", emptyList<Channel>()) }
+            enter(Tab.SERIES)
+            walkDown("Diziler seçili kart silinince", 6, 1100) { i ->
+                if (i == 2 || i == 4) { SystemClock.sleep(600); runOnMainSync {
+                    set(vm(), "seriesSections", vm().seriesSections.map { (t, l) -> t to l.drop(1) }) } }
+            }
+            if (rowOf(look()) != sectionNames[5]) problems += "Seçili kart silinince: 6 basış sonunda ${rowOf(look())}"
+            enter(Tab.SERIES)
+            walkDown("Diziler seçili sıra kalkınca", 5, 1100) { i ->
+                if (i == 3) { SystemClock.sleep(600); runOnMainSync { set(vm(), "seriesSections", vm().seriesSections.filterIndexed { n, _ -> n != 2 }) } }
+            }
+            if (rowOf(look()) !in listOf(sectionNames[5], sectionNames[4])) problems += "Seçili sıra kalkınca: ${rowOf(look())}"
+            runOnMainSync { set(vm(), "seriesSections", sections()) }
             // Güncelleme kartı görünürken
             runOnMainSync { set(vm(), "freeSeries", emptyList<Channel>()); set(vm(), "update", UpdateInfo(999, "1.0.999", "https://fixture.invalid/a.apk", "", 1L)) }
             measure(Tab.SERIES, "Diziler güncelleme kartıyla", 9)

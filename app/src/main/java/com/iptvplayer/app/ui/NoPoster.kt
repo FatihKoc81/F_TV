@@ -82,6 +82,9 @@ fun List<Channel>.withPosters(): List<Channel> = if (all(NoPoster::ok)) this els
 /** Ana sayfa: afişi olmayan da, afişi düzgün (dik) olmayan da yok. */
 fun List<Channel>.goodPosters(): List<Channel> = withPosters().let { l -> if (l.none(NoPoster::isWide)) l else l.filterNot(NoPoster::isWide) }
 
+/** Sırada gösterilecek en az bir kart var mı ([goodPosters] boş değil mi); ilk uygun kartta durur. */
+fun List<Channel>.anyPoster(): Boolean = NoPoster.version >= 0 && any { NoPoster.ok(it) && !NoPoster.isWide(it) } // sürüm okunur: eleme oldukça yeniden bakılsın
+
 /** "Tümü" sayfası: afişi düzgün olmayanlar ilk [n] sıraya girmez, ondan sonra gelir. */
 fun List<Channel>.widesAfter(n: Int = 20): List<Channel> {
     if (none(NoPoster::isWide)) return this
