@@ -31,6 +31,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     var playlists by mutableStateOf(store.playlists()); private set
     var openPlaylist by mutableStateOf<Playlist?>(null); private set
+    var topStripReturnPending by mutableStateOf(false)
     var channels by mutableStateOf<List<Channel>>(emptyList()); private set
     var favorites by mutableStateOf(store.favorites()); private set
     var loading by mutableStateOf(false); private set
@@ -1131,6 +1132,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun selectTab(t: Tab) {
+        if (t != Tab.HOME) topStripReturnPending = false
         if (t == tab && openPlaylist != null && t != Tab.LISTS) return
         tab = t
         when (t) {

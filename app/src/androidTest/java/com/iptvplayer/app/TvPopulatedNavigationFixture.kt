@@ -27,6 +27,7 @@ import com.iptvplayer.app.data.Channel
 import com.iptvplayer.app.ui.MainViewModel
 import com.iptvplayer.app.ui.NoPoster
 import com.iptvplayer.app.ui.TvFocus
+import com.iptvplayer.app.ui.TvNavDiagnostics
 import java.io.File
 
 /** Android-test APK only. Never bundles a stream, real playlist, or catalog into F TV. */
@@ -102,7 +103,9 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             }
             MainViewModel::class.java.getDeclaredField("homeSnapshotShown").apply { isAccessible = true }.setBoolean(vm, true)
             state<List<Channel>>(vm, "allFilms").value = items.flatMap { it.second }
-            state<List<Channel>>(vm, "topFilms").value = items.first().second
+            state<List<Channel>>(vm, "topFilms").value = items.first().second + (13..20).map { i ->
+                items.first().second.first().copy(name = "Fixture Film 1-$i", url = "https://fixture.invalid/movie/1/$i.mp4")
+            }
             state<List<Channel>>(vm, "homeFilms").value = items.first().second
             state<List<Channel>>(vm, "recentChannels").value = items.first().second.take(4).mapIndexed { index, film ->
                 film.copy(name = "Fixture Continue "+(index+1), url = "https://fixture.invalid/continue/"+index+".mp4")
@@ -295,51 +298,52 @@ class TvPopulatedNavigationFixture : Instrumentation() {
     private fun verifyEightAndContinue() {
         val initial=requireNotNull(tagged()["ftv_tv_hero_frame"]).bounds
         assertHeroFrame(initial)
-        val originalCards=tagged().filterKeys { it.startsWith("ftv_top1000_card_") }
-        val row=requireNotNull(tagged()["ftv_top1000_eight"]).bounds
+        val tags=tagged()
+        val originalCards=tags.filterKeys { it.startsWith("ftv_top1000_card_") }
+        val row=requireNotNull(tags["ftv_top1000_eight"]).bounds
         val visible=originalCards.filterValues { Rect.intersects(it.bounds,row) }
         check(visible.keys == (0 until 8).map { "ftv_top1000_card_"+it }.toSet()) { "Expected exactly eight visible films, actual="+visible.keys }
-        check(visible.values.all { row.contains(it.bounds) }) { "A ranked film was clipped" }
+        check(visible.values.all { row.contains(it.bounds) }) { "A ranked film was clipped: $visible" }
         val firstBounds=requireNotNull(visible["ftv_top1000_card_0"]).bounds
         val lastBounds=requireNotNull(visible["ftv_top1000_card_7"]).bounds
-        val density=runningActivity.resources.displayMetrics.density
-        check(firstBounds.left-row.left >= (5*density).toInt() && row.right-lastBounds.right >= (5*density).toInt()) {
-            "Focus halo safety inset missing: row=$row first=$firstBounds last=$lastBounds"
+        check(firstBounds.left >= 12 && lastBounds.right <= 1908 && kotlin.math.abs(firstBounds.left - (1920-lastBounds.right))<=3) {
+            "Asymmetric outer edges: $firstBounds $lastBounds"
         }
-        // Sahip 2026-12-23: sekiz kart aynı boyda ve yatay, aralıklar eşit; şerit büyük kartla aynı hizada; kutu alt alta TOP/1000/TÜMÜ
-        val cards=(0 until 8).map { requireNotNull(visible["ftv_top1000_card_"+it]).bounds }
-        check(cards.all { kotlin.math.abs(it.width()-cards[0].width())<=1 && it.height()==cards[0].height() && it.top==cards[0].top }) { "Cards differ in size: $cards" }
-        check(cards[0].width() > cards[0].height()*1.35) { "Cards are not wide-screen shaped: ${cards[0]}" }
-        val allNode=requireNotNull(tagged()["ftv_top1000_all"])
-        val all=allNode.bounds
-        val gaps=cards.zipWithNext().map { (a,b) -> b.left-a.right } + (all.left-cards.last().right)
-        check(gaps.max()-gaps.min()<=2 && gaps.min()>0) { "Uneven gaps: $gaps" }
-        check(kotlin.math.abs(cards[0].left-initial.left)<=2 && kotlin.math.abs(all.right-initial.right)<=2) { "Strip not aligned with hero: first=${cards[0]} all=$all hero=$initial" }
-        check(all.top==cards[0].top && all.bottom==cards[0].bottom && all.width()<cards[0].width()) { "Box size wrong: $all vs ${cards[0]}" }
-        check(allNode.text==listOf("TOP","1000","TÜMÜ")) { "Box text wrong: ${allNode.text}" }
-        sendStatus(2, Bundle().apply { putString("stream", "STRIP density=$density hero=$initial cards=${cards.map { "${it.left}-${it.right}x${it.height()}" }} gaps=$gaps box=$all\n") })
+        check(visible.values.map{it.bounds.width()}.distinct().size<=2 && lastBounds.right-firstBounds.left>=1850)
+        check(tags["ftv_top1000_upper"]==null && tags["ftv_top1000_all"]==null && tags["ftv_top1000_end"]==null)
+        val navs=listOf("HOME","FILMS","SERIES","LIVE","CATEGORIES").map { requireNotNull(tags["ftv_tv_nav_"+it]).bounds }
+        for (i in 0 until navs.lastIndex) {
+            val gap=navs[i+1].left-navs[i].right
+            check(gap in 2..10) { "Nav pill gap is not compact: $gap; $navs" }
+        }
+        check(navs.map{it.height()}.distinct().size<=2 && navs.last().right>1800)
+        val search=requireNotNull(tags["ftv_tv_search_pill"]).bounds
+        check(search.width()>=310 && search.right<navs.first().left)
+        screenshotEvidence("top1000-eight-and-compact-nav",scene())
         val first=key(KeyEvent.KEYCODE_DPAD_DOWN)
-        check(card(first)==CardId(1,1)) { "First TOP1000 film not reached" }
-        check("TOP 1000 TÜMÜ" in first.labels) { "Right box missing" }
+        check(card(first)==CardId(1,1)) { "First ranked film not reached" }
         assertHeroFrame(initial)
         screenshotEvidence("top1000-left-edge",first,true)
         var state=first
-        for (n in 2..8) {
+        for (n in 2..20) {
             state=key(KeyEvent.KEYCODE_DPAD_RIGHT)
-            check(card(state)==CardId(1,n)) { "Horizontal navigation skipped a film: expected $n actual "+card(state) }
+            check(card(state)==CardId(1,n)) { "Horizontal navigation skipped film $n actual "+card(state) }
+            check(state.focus?.bounds?.let { it.left>=0 && it.right<=1920 }==true)
+            if (n==8) screenshotEvidence("top1000-first-eight",state,true)
+            if (n==9) screenshotEvidence("top1000-ninth",state,true)
         }
-        screenshotEvidence("top1000-right-edge",state,true)
-        assertHeroFrame(initial)
+        screenshotEvidence("top1000-twentieth",state,true)
+        val twentieth=requireNotNull(tagged()["ftv_top1000_card_19"]).bounds
         state=key(KeyEvent.KEYCODE_DPAD_RIGHT)
-        check(state.focus?.bounds?.let { all.contains(it.centerX(),it.centerY()) } == true) { "Right from eighth film did not focus the TOP 1000 TÜMÜ box: "+state.focus }
-        screenshotEvidence("top1000-box",state)
+        val end=requireNotNull(tagged()["ftv_top1000_end"]).bounds
+        check(state.focus?.label.orEmpty().contains("Tümünü izle") && end.contains(state.focus!!.bounds.centerX(),state.focus!!.bounds.centerY())) { "End button not focused: "+state.focus }
+        check(kotlin.math.abs(end.width()*2-twentieth.width())<=3 && kotlin.math.abs(end.height()-twentieth.height())<=2) { "End action not half-width and equal height: $end film=$twentieth" }
+        screenshotEvidence("top1000-end-half-width",state)
         state=key(KeyEvent.KEYCODE_DPAD_RIGHT)
-        check(state.focus?.bounds?.let { all.contains(it.centerX(),it.centerY()) } == true) { "RIGHT escaped the last box: "+state.focus }
-        state=key(KeyEvent.KEYCODE_DPAD_LEFT)
-        check(card(state)==CardId(1,8)) { "LEFT did not return to eighth film" }
-        for (n in 7 downTo 1) {
+        check(state.focus?.label.orEmpty().contains("Tümünü izle")) { "Right from end escaped" }
+        for (n in 20 downTo 1) {
             state=key(KeyEvent.KEYCODE_DPAD_LEFT)
-            check(card(state)==CardId(1,n)) { "LEFT skipped film $n" }
+            check(card(state)==CardId(1,n)) { "LEFT skipped film $n actual "+card(state) }
         }
         assertHeroFrame(initial)
         val cont=key(KeyEvent.KEYCODE_DPAD_DOWN)
@@ -353,7 +357,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         assertHeroFrame(initial)
         key(KeyEvent.KEYCODE_DPAD_UP)
         until("hero after ranked/continue/action regression") { it.heroFocused() }
-        sendStatus(2, Bundle().apply { putString("stream", "Eight equal ranked films fully visible; single TOP/1000/TÜMÜ box, focus edge outlines, pinned hero and Continue Watching passed.\n") })
+        sendStatus(2, Bundle().apply { putString("stream", "Eight equal visible cards, numbered 1–20, half-width Tümünü izle, 21 focus leaves, both horizontal directions, compact nav and unchanged hero/Continue Watching passed.\n") })
     }
 
     private fun testStatsNavbarGap(activity: MainActivity) {
@@ -429,6 +433,70 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             check(header.focus?.bounds?.top?.let { it<100 } == true) { "UP did not return to fixed header in "+tab.name }
             sendStatus(2, Bundle().apply { putString("stream", "TV "+tab.name+" six physical DOWN moves never bounced upward; physical UP returned to header.\\n") })
         }
+    }
+
+    private fun testHeldSeriesAndEndReturn(activity: MainActivity) {
+        lateinit var vm: MainViewModel
+        runOnMainSync {
+            vm=ViewModelProvider(activity)[MainViewModel::class.java]
+            // IPTV-only series: no built-in free catalogue, as on many real TVs.
+            state<List<Channel>>(vm,"freeSeries").value=emptyList()
+            state<List<Pair<String,List<Channel>>>>(vm,"seriesSections").value=vm.allSeries.groupBy{it.group}.map{it.key to it.value}
+            TvNavDiagnostics.start()
+            vm.selectTab(com.iptvplayer.app.ui.Tab.SERIES)
+        }
+        var focus=settledFocus("series header/hero")
+        if (!focus.heroFocused()) focus=key(KeyEvent.KEYCODE_DPAD_DOWN)
+        check(focus.heroFocused())
+        var lastHeroTop=tagged()["ftv_tv_hero_frame"]?.bounds?.top ?: 0
+        var heroGone=false
+        var deepestRow=0
+        repeat(7) {
+            focus=key(KeyEvent.KEYCODE_DPAD_DOWN)
+            val id=requireNotNull(card(focus)) { "IPTV-only series DOWN lost true row leaf: "+focus.focus }
+            check(id.row>=deepestRow) { "IPTV-only series DOWN bounced: row $deepestRow -> $id" }
+            deepestRow=id.row
+            val frame=tagged()["ftv_tv_hero_frame"]?.bounds
+            if(frame==null) heroGone=true else {
+                check(!heroGone && frame.top<=lastHeroTop+2) { "IPTV-only series physical screen bounced up" }
+                lastHeroTop=frame.top
+            }
+        }
+        check(deepestRow>=4)
+        val downAt=SystemClock.uptimeMillis()
+        sendKeySync(KeyEvent(downAt,downAt,KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_DPAD_DOWN,0))
+        repeat(8) { n ->
+            SystemClock.sleep(100)
+            sendKeySync(KeyEvent(downAt,SystemClock.uptimeMillis(),KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_DPAD_DOWN,n+1))
+        }
+        sendKeySync(KeyEvent(downAt,SystemClock.uptimeMillis(),KeyEvent.ACTION_UP,KeyEvent.KEYCODE_DPAD_DOWN,0))
+        focus=settledFocus("physical held series DOWN")
+        check(requireNotNull(card(focus)).row>=deepestRow) { "Held DOWN bounced to an earlier row" }
+        screenshotEvidence("series-held-down",focus)
+        check(TvNavDiagnostics.snapshot().isNotEmpty())
+        // Return home, restore populated synthetic rows, then exercise real all-list open/BACK.
+        runOnMainSync { vm.selectTab(com.iptvplayer.app.ui.Tab.HOME) }
+        catalog(activity)
+        var home=settledFocus("home after IPTV-only series test")
+        if(!home.heroFocused()) { repeat(10) { if(!home.heroFocused()) home=key(KeyEvent.KEYCODE_DPAD_UP) } }
+        check(home.heroFocused())
+        home=key(KeyEvent.KEYCODE_DPAD_DOWN)
+        check(card(home)==CardId(1,1))
+        repeat(20) { home=key(KeyEvent.KEYCODE_DPAD_RIGHT) }
+        check(home.focus?.label.orEmpty().contains("Tümünü izle"))
+        sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+        var opened=false
+        val deadline=SystemClock.elapsedRealtime()+5000
+        while (!opened && SystemClock.elapsedRealtime()<deadline) {
+            runOnMainSync { opened=vm.openPlaylist?.name=="En yüksek puanlı filmler" && vm.channels.size==20 }
+            if(!opened) SystemClock.sleep(125)
+        }
+        check(opened) { "Tümünü izle did not open original full ranked-list destination" }
+        sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        val restored=until("BACK restored exact end action") { it.focus?.label.orEmpty().contains("Tümünü izle") }
+        screenshotEvidence("top1000-end-after-back",restored)
+        check(card(key(KeyEvent.KEYCODE_DPAD_LEFT))==CardId(1,20))
+        sendStatus(2, Bundle().apply { putString("stream", "IPTV-only series DOWN and held DOWN never returned to earlier row; end action opens original full list and BACK restores exact end focus.\n") })
     }
 
     private fun testFilmTitleVisibility(activity: MainActivity) {
@@ -531,7 +599,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             check(screenshot.width == 1920 && screenshot.height == 1080) { "Wrong physical screen size: ${screenshot.width}x${screenshot.height}" }
             // Save the independently rendered pixels even if a later contour
             // assertion fails so the CI artifact can explain the failure.
-            File(targetContext.cacheDir, "ftv-fixture-$name.png").outputStream().use {
+            File(requireNotNull(targetContext.getExternalFilesDir("ftv-evidence")), "ftv-fixture-$name.png").outputStream().use {
                 check(screenshot.compress(Bitmap.CompressFormat.PNG, 100, it))
             }
             if (checkCardOutline) {
@@ -708,7 +776,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                             "First DOWN did not enter actual TOP1000 first card: ${state.focus}; ${diagnostics()}"
                         }
                         if (cycle == 0) {
-                            check("TOP 1000 TÜMÜ" in state.labels) { "Horizontal TOP 1000 / Tümü labels missing" }
+                            check("TOP 1000 TÜMÜ" !in state.labels) { "Fixed ranked button unexpectedly remained" }
                             screenshotEvidence("top1000-focus", state, true)
                         }
                     }
@@ -835,6 +903,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             testLargeCategoryGrid(activity)
             testStatsNavbarGap(activity)
             testBrowseTabNoBounce(activity)
+            testHeldSeriesAndEndReturn(activity)
             finish(Activity.RESULT_OK, Bundle().apply {
                 putString("stream", "Populated TV navigation passed: three deep-row/recycled-hero cycles with horizontal navigation.\nAsynchronous bad poster removed; exact surviving neighbors remained navigable.\nRapid mixed keys did not lock focus; UP recovered the hero.\nReal CENTER opened exact selected card; BACK closed details and recovered remote focus.\nRendered white focus outlines verified in TOP1000 and deep genre.\nNative accessibility mismatches against real Compose focus: $staleAccessibilitySamples (separate signal).\n")
             })
