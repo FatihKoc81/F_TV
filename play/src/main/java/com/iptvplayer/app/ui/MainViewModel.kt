@@ -352,7 +352,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return list.filter { it.score != null && (it.votes ?: 0) >= 10_000 && (it.year ?: MIN_YEAR) >= MIN_YEAR }
             .sortedByDescending { c -> val v = (c.votes ?: 0).toDouble(); v / (v + m) * c.score!! + m / (v + m) * avg }
             .distinctBy { normTitle(it.originalName ?: it.name) + "|" + (it.year ?: 0) }
-            .take(limit)
+            .take(limit).let { best -> if (best.size >= 10) best else best + byProvider(list, best, limit - best.size) }
+    }
+
+    /** Bilgi listesinde eşleşme azsa sıra boş kalmaz: sağlayıcının puanına göre, puansızlar en sonda. */
+    private fun byProvider(list: List<Channel>, best: List<Channel>, limit: Int): List<Channel> {
+        val have = best.mapTo(HashSet()) { it.url }
+        return list.filter { it.url !in have && !it.logo.isNullOrBlank() }.distinctBy { normTitle(it.name) + "|" + (it.year ?: 0) }
+            .sortedWith(compareByDescending<Channel> { it.rating ?: 0.0 }.thenByDescending { it.year ?: 0 }).take(limit)
     }
 
     private fun bayesRating(c: Channel): Double {
@@ -442,9 +449,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun loadIptvCatalog() {
-        if (metaIndex.isEmpty() && streamAll.isNotEmpty()) metaIndex = HashMap<String, MutableList<Channel>>().also { m ->
-            // Teyit kaynakları: platform kataloğu + IMDb puanlı teyit listesi
-            for (c in streamAll.filter { it.kind != "show" } + com.iptvplayer.app.data.StreamSource.meta) {
+        // Play: film bilgisi listesi (puan, oy, yatay resim, Türkçe ad) yalnız kullanıcının kendi filmlerini eşleştirmek içindir; katalogda
+        // gösterilmez. Bu olmadan ana sayfadaki 8 filmlik şerit ve büyük kart gerçek hesapta boş kalıyordu (2026-12-23)
+        if (metaIndex.isEmpty()) metaIndex = HashMap<String, MutableList<Channel>>().also { m ->
+            val info = com.iptvplayer.app.data.StreamSource.load(getApplication())
+            for (c in info.filter { it.kind != "show" } + com.iptvplayer.app.data.StreamSource.meta) {
                 if (c.score == null) continue
                 for (key in setOfNotNull(normTitle(c.name), c.originalName?.let(::normTitle))) {
                     val l = m.getOrPut(key) { ArrayList() }
@@ -625,7 +634,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         .replace(RX_SEASON_TAIL, "").trim().trimEnd('|', '-', '–', ':', '.', ' ').trim()
 
     private fun reloadIptvCatalog() {
-        viewModelScope.launch { runCatching { withContext(Dispatchers.Default) { loadIptvCatalog() } }; composeCatalog() }
+        browseLoading = true // liste eklenince ana sayfa "liste ekle" yerine yükleniyor gösterir
+        viewModelScope.launch {
+            try { withContext(Dispatchers.IO) { loadIptvCatalog() }; composeCatalogNow() }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { message = "Listelerin içeriği hazırlanamadı." }
+            finally { browseLoading = false; catalogReady = true }
+        }
     }
 
     private var composeJob: kotlinx.coroutines.Job? = null

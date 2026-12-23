@@ -17,11 +17,13 @@ if [ "$1" = zipla ]; then
 elif [ "$1" = http ]; then
   while read -r ad boyut yogunluk; do
     adb shell wm size "$boyut" </dev/null; adb shell wm density "$yogunluk" </dev/null; sleep 4; fresh </dev/null
-    adb shell am instrument -w -e suffix "-$ad" $T </dev/null | tee "$OUT/http-$ad.txt"
+    ADLAR=bilinen; [ "$ad" = tv-genis ] && ADLAR=bilinmeyen
+    adb shell am instrument -w -e suffix "-$ad" -e adlar $ADLAR $T </dev/null | tee "$OUT/http-$ad.txt"
     pull </dev/null
     grep -q 'HTTP DENEMESI TAMAM' "$OUT/http-$ad.txt" || { echo "HTTP TESTİ GEÇMEDİ ($ad)"; RC=1; }
   done <<'L'
 tv 1920x1080 320
+tv-genis 1920x1080 240
 telefon-dik 1080x2400 420
 L
 else

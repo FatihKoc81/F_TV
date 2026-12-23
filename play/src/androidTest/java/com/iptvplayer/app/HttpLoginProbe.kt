@@ -27,7 +27,8 @@ import java.util.concurrent.ConcurrentLinkedQueue
  */
 class HttpLoginProbe : Instrumentation() {
     private var suffix = ""
-    override fun onCreate(arguments: Bundle?) { super.onCreate(arguments); suffix = arguments?.getString("suffix") ?: ""; start() }
+    private var known = true
+    override fun onCreate(arguments: Bundle?) { super.onCreate(arguments); suffix = arguments?.getString("suffix") ?: ""; known = arguments?.getString("adlar") != "bilinmeyen"; start() }
     private fun say(text: String) = sendStatus(2, Bundle().apply { putString("stream", text + "\n") })
 
     private val requests = ConcurrentLinkedQueue<String>()
@@ -35,9 +36,9 @@ class HttpLoginProbe : Instrumentation() {
     private val api = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
     private val base = "http://127.0.0.1:${api.localPort}"
 
-    /** 30 saniyelik ses: görüntü çözücüsü olmayan öykünücüde de oynar. */
+    /** 20 dakikalık ses (çok kısa film boş sayılıp kapanır): görüntü çözücüsü olmayan öykünücüde de oynar. */
     private val sound: ByteArray by lazy {
-        val n = 8000 * 30
+        val n = 8000 * 60 * 20
         fun le(v: Int, bytes: Int) = ByteArray(bytes) { (v shr (8 * it)).toByte() }
         ByteArrayOutputStream().apply {
             write("RIFF".toByteArray()); write(le(36 + n, 4)); write("WAVEfmt ".toByteArray()); write(le(16, 4)); write(le(1, 2)); write(le(1, 2))
@@ -47,6 +48,12 @@ class HttpLoginProbe : Instrumentation() {
     private val poster: ByteArray by lazy {
         val b = Bitmap.createBitmap(200, 300, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF2E7D4F.toInt()) }
         ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+    }
+
+    /** Bilinen adlar film bilgisi listesiyle (puan, yatay resim) eşleşir; bilinmeyenler yalnız sağlayıcının afişi ve puanıyla kalır. */
+    private val names by lazy {
+        (if (known) listOf("The Matrix (1999)", "The Prestige (2006)", "Shutter Island (2010)", "Dune (2021)", "Sinners (2025)", "The Holiday (2006)",
+            "Suicide Squad (2016)", "Spider-Man: Homecoming (2017)", "Constantine (2005)", "Anora (2024)") else emptyList()).let { l -> l + (l.size + 1..12).map { "HTTP Film $it" } }
     }
 
     private fun serve(server: ServerSocket, answer: (String) -> Triple<String, String, ByteArray>) = Thread {
@@ -75,7 +82,7 @@ class HttpLoginProbe : Instrumentation() {
                 !line.contains("/player_api.php") -> Triple("404 Not Found", "", ByteArray(0))
                 else -> Triple("200 OK", "Content-Type: application/json\r\n", when {
                     !ok -> """{"user_info":{"auth":0}}"""
-                    line.contains("get_vod_streams") -> (1..12).joinToString(",", "[", "]") { """{"stream_id":"$it","name":"HTTP Film $it","category_id":"1","container_extension":"wav","stream_icon":"$base/poster$it.png","rating_5based":"4"}""" }
+                    line.contains("get_vod_streams") -> (1..12).joinToString(",", "[", "]") { """{"stream_id":"$it","name":"${names[it - 1]}","category_id":"1","container_extension":"wav","stream_icon":"$base/poster$it.png","rating_5based":"4"}""" }
                     line.contains("get_vod_categories") -> """[{"category_id":"1","category_name":"Aksiyon"}]"""
                     line.contains("action=") -> "[]"
                     else -> """{"user_info":{"auth":1,"status":"Active","active_cons":"0","max_connections":"1"}}"""
@@ -92,10 +99,10 @@ class HttpLoginProbe : Instrumentation() {
         return out
     }
     private fun has(text: String) = nodes().any { it.text?.contains(text) == true }
-    private fun <T : Any> wait(what: String, ms: Long = 30_000, probe: () -> T?): T {
+    private fun <T : Any> wait(what: String, ms: Long = 30_000, note: () -> String = { "" }, probe: () -> T?): T {
         val end = SystemClock.uptimeMillis() + ms
         while (SystemClock.uptimeMillis() < end) { probe()?.let { return it }; SystemClock.sleep(200) }
-        error("$what olmadı. Ekran: " + nodes().mapNotNull { it.text }.take(40))
+        error("$what olmadı ${note()}. Ekran: " + nodes().mapNotNull { it.text }.take(40))
     }
     private fun press(text: String) {
         val node = wait("\"$text\" düğmesi") { nodes().lastOrNull { it.text?.toString() == text } }
@@ -134,8 +141,18 @@ class HttpLoginProbe : Instrumentation() {
             val films = runBlocking { store.channels(list) }.filter { it.kind == "movie" }
             check(films.size == 12 && films.all { it.url.startsWith("$base/movie/") && it.logo?.startsWith("$base/poster") == true }) { "Filmler: ${films.take(2)}" }
             say("HTTP GİRİŞ TAMAM: hesap ve ${films.size} film geldi")
-            SystemClock.sleep(6000)
-            runOnMainSync { ViewModelProvider(activity)[MainViewModel::class.java].run { message = null; selectTab(Tab.HOME) } }
+            val vm = ViewModelProvider(activity)[MainViewModel::class.java]
+            wait("Kataloğun hazırlanması", 90_000) { if (!vm.browseLoading && vm.allFilms.size == 12) true else null }
+            runOnMainSync { vm.message = null; vm.selectTab(Tab.HOME) }
+            SystemClock.sleep(4000)
+            val matched = vm.topFilms.count { it.votes != null && it.backdrop != null }
+            check(vm.topFilms.size >= 10 && (if (known) matched >= 8 else matched == 0)) { "TOP listesi: ${vm.topFilms.size} film, $matched eşleşme" }
+            check(!has("KENDİ YAYINLARIN")) { "Hesap ekliyken ana sayfa boş" }
+            if (activity.resources.configuration.screenWidthDp >= 840) wait("8 filmlik şerit") {
+                val texts = nodes().mapNotNull { it.text?.toString() }
+                if ((1..8).all { "$it" in texts }) true else null
+            }
+            say("ANA SAYFA TAMAM: ${vm.topFilms.size} film, $matched bilgi eşleşmesi")
             wait("HTTP afişlerin yüklenmesi") { requests.firstOrNull { it.contains("/poster") } }
             SystemClock.sleep(3000)
             shot("http-ana-sayfa")
@@ -144,9 +161,9 @@ class HttpLoginProbe : Instrumentation() {
             val screen = requireNotNull(waitForMonitorWithTimeout(monitor, 15_000)) { "Oynatıcı açılmadı" }
             val field = PlayerActivity::class.java.getDeclaredField("player").apply { isAccessible = true }
             var state = ""
-            wait("HTTP yayının oynaması ($state)", 40_000) {
+            wait("HTTP yayının oynaması", 40_000, { state }) {
                 var ok = false
-                runOnMainSync { (field.get(screen) as ExoPlayer?)?.let { p -> state = "durum ${p.playbackState} hata ${p.playerError}"; ok = p.isPlaying && p.currentPosition > 1500 } }
+                runOnMainSync { (field.get(screen) as ExoPlayer?)?.let { p -> state = "durum ${p.playbackState} konum ${p.currentPosition} oynuyor ${p.isPlaying} hata ${p.playerError}"; ok = p.isPlaying && p.currentPosition > 1500 } }
                 if (ok) true else null
             }
             check(requests.any { it.startsWith("MEDYA") }) { "Yönlendirilen HTTP yayın açılmadı" }
