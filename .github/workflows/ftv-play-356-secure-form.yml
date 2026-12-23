@@ -1,4 +1,4 @@
-name: F TV 356 Play secure input, TV regression, signed AAB
+name: F TV 357 Play secure input, TV regression, signed AAB
 on:
   push:
     branches: [verify/ftv-play-356-secure-input]
@@ -35,8 +35,8 @@ jobs:
                    buildConfigField("String", "FLAVOR", "\"ftv\"")
           -        versionCode = providers.gradleProperty("ftvVersionCode").orNull?.toInt() ?: 355
           -        versionName = providers.gradleProperty("ftvVersionName").orNull ?: "1.0.355"
-          +        versionCode = providers.gradleProperty("ftvVersionCode").orNull?.toInt() ?: 356
-          +        versionName = providers.gradleProperty("ftvVersionName").orNull ?: "1.0.356"
+          +        versionCode = providers.gradleProperty("ftvVersionCode").orNull?.toInt() ?: 357
+          +        versionName = providers.gradleProperty("ftvVersionName").orNull ?: "1.0.357"
                }
                val upload = listOf("FTV_PLAY_UPLOAD_KEYSTORE", "FTV_PLAY_UPLOAD_STORE_PASSWORD",
                    "FTV_PLAY_UPLOAD_KEY_ALIAS", "FTV_PLAY_UPLOAD_KEY_PASSWORD").map { System.getenv(it) }
@@ -59,7 +59,7 @@ jobs:
            import com.iptvplayer.app.data.Channel
            import com.iptvplayer.app.ui.MainViewModel
            import com.iptvplayer.app.ui.NoPoster
-          @@ -62,8 +67,38 @@
+          @@ -62,13 +67,47 @@
                            )
                        }
                    }
@@ -98,7 +98,17 @@ jobs:
                        MainViewModel::class.java.getDeclaredField("homeSnapshotShown").apply { isAccessible = true }.setBoolean(vm, true)
                        state<List<Channel>>(vm, "allFilms").value = items.flatMap { it.second }
                        state<List<Channel>>(vm, "topFilms").value = items.first().second
-          @@ -176,6 +211,114 @@
+                       state<List<Channel>>(vm, "homeFilms").value = items.first().second
+          -            state<List<Pair<String,List<Channel>>>>(vm, "homeGenresState").value = items
+          +            state<List<Channel>>(vm, "recentChannels").value = items.first().second.take(4).mapIndexed { index, film ->
+          +                film.copy(name = "Fixture Continue "+(index+1), url = "https://fixture.invalid/continue/"+index+".mp4")
+          +            }
+          +            check(vm.continueWatching().size == 4)
+          +            state<List<Pair<String,List<Channel>>>>(vm, "homeGenresState").value = listOf("Aksiyon" to items.first().second) + items.drop(1)
+                       state<Boolean>(vm, "browseLoading").value = false
+                       state<Boolean>(vm, "catalogReady").value = true
+                   }
+          @@ -176,6 +215,202 @@
                    return result
                }
            
@@ -134,6 +144,94 @@ jobs:
           +            result = GridScene(viewport, cells.filterValues { cell -> viewport?.let { Rect.intersects(it, cell.bounds) } == true })
           +        }
           +        return result
+          +    }
+          +
+          +    private data class Tagged(val bounds: Rect, val text: List<String>, val desc: List<String>)
+          +    private fun tagged(): Map<String, Tagged> {
+          +        val result = linkedMapOf<String, Tagged>()
+          +        runOnMainSync {
+          +            val (view, root) = composeRoot(runningActivity.window.decorView) ?: return@runOnMainSync
+          +            val screen = IntArray(2).also(view::getLocationOnScreen)
+          +            val window = IntArray(2).also(view::getLocationInWindow)
+          +            val dx = screen[0]-window[0]; val dy = screen[1]-window[1]
+          +            fun walk(node: SemanticsNode) {
+          +                val tag = node.config.getOrNull(SemanticsProperties.TestTag)
+          +                if (tag != null) {
+          +                    val b=node.boundsInWindow
+          +                    val bounds=Rect(kotlin.math.floor(b.left).toInt()+dx,kotlin.math.floor(b.top).toInt()+dy,
+          +                        kotlin.math.ceil(b.right).toInt()+dx,kotlin.math.ceil(b.bottom).toInt()+dy)
+          +                    val text=node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text }
+          +                    val desc=node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+          +                    if (!bounds.isEmpty) result[tag]=Tagged(bounds,text,desc)
+          +                }
+          +                node.children.forEach(::walk)
+          +            }
+          +            walk(root.semanticsOwner.rootSemanticsNode)
+          +        }
+          +        return result
+          +    }
+          +    private fun assertHeroFrame(original: Rect) {
+          +        val actual=requireNotNull(tagged()["ftv_tv_hero_frame"]).bounds
+          +        check(actual==original) { "Hero frame moved from $original to $actual" }
+          +        check(kotlin.math.abs(actual.width().toFloat()/actual.height()-2.06f)<0.02f) { "Original 350 hero ratio lost: $actual" }
+          +        val capture=requireNotNull(uiAutomation.takeScreenshot())
+          +        try {
+          +            // Original red top border must remain visible. Sample the first 6
+          +            // physical scanlines, ignoring rounded corners and possible nav text.
+          +            val red=(actual.left+45 until actual.right-45).count { x ->
+          +                (actual.top until (actual.top+7).coerceAtMost(capture.height)).any { y ->
+          +                    val color=capture.getPixel(x,y)
+          +                    Color.red(color)>180 && Color.red(color)>Color.green(color)*1.7 && Color.red(color)>Color.blue(color)*1.3
+          +                }
+          +            }
+          +            check(red>actual.width()/3) { "Original red hero top frame clipped or absent (red columns $red)" }
+          +        } finally { capture.recycle() }
+          +    }
+          +
+          +    private fun verifySevenAndContinue() {
+          +        val initial=requireNotNull(tagged()["ftv_tv_hero_frame"]).bounds
+          +        assertHeroFrame(initial)
+          +        val originalCards=tagged().filterKeys { it.startsWith("ftv_top1000_card_") }
+          +        val row=requireNotNull(tagged()["ftv_top1000_seven"]).bounds
+          +        val visible=originalCards.filterValues { Rect.intersects(it.bounds,row) }
+          +        check(visible.keys == (0 until 7).map { "ftv_top1000_card_"+it }.toSet()) { "Expected exactly seven visible films, actual="+visible.keys }
+          +        check(visible.values.all { row.contains(it.bounds) }) { "A ranked film was clipped" }
+          +        val first=key(KeyEvent.KEYCODE_DPAD_DOWN)
+          +        check(card(first)==CardId(1,1)) { "First TOP1000 film not reached" }
+          +        check("TOP 1000" in first.labels && "TÜMÜ" in first.labels) { "Combined right label missing" }
+          +        assertHeroFrame(initial)
+          +        key(KeyEvent.KEYCODE_DPAD_RIGHT)
+          +        assertHeroFrame(initial)
+          +        key(KeyEvent.KEYCODE_DPAD_LEFT)
+          +        assertHeroFrame(initial)
+          +        val cont=key(KeyEvent.KEYCODE_DPAD_DOWN)
+          +        check(cont.focus?.label.orEmpty().contains("Fixture Continue")) { "Skipped populated Continue Watching row: "+cont.focus }
+          +        val action=key(KeyEvent.KEYCODE_DPAD_DOWN)
+          +        check(card(action)==CardId(1,1)) { "DOWN from Continue Watching failed to enter Aksiyon: "+action.focus }
+          +        val prev=key(KeyEvent.KEYCODE_DPAD_UP)
+          +        check(prev.focus?.label.orEmpty().contains("Fixture Continue")) { "UP skipped Continue Watching" }
+          +        val back=key(KeyEvent.KEYCODE_DPAD_UP)
+          +        check(card(back)==CardId(1,1)) { "UP did not return to ranked strip" }
+          +        assertHeroFrame(initial)
+          +        key(KeyEvent.KEYCODE_DPAD_UP)
+          +        until("hero after ranked/continue/action regression") { it.heroFocused() }
+          +        sendStatus(2, Bundle().apply { putString("stream", "Seven ranked films and original hero geometry pinned; populated Continue Watching and Aksiyon adjacency passed.\n") })
+          +    }
+          +
+          +    private fun testFilmTitleVisibility(activity: MainActivity) {
+          +        runOnMainSync {
+          +            val vm=ViewModelProvider(activity)[MainViewModel::class.java]
+          +            vm.openAll("Fixture Filmleri", vm.allFilms, inTab=com.iptvplayer.app.ui.Tab.FILMS)
+          +        }
+          +        val deadline=SystemClock.elapsedRealtime()+5000
+          +        var tile=tagged()["ftv_tv_vod_card_0"]
+          +        while (tile==null && SystemClock.elapsedRealtime()<deadline) { SystemClock.sleep(125); tile=tagged()["ftv_tv_vod_card_0"] }
+          +        val first=requireNotNull(tile)
+          +        check(first.text.none { it.contains("Fixture Film") }) { "Duplicate white film title present" }
+          +        check(first.desc.any { it.contains("Fixture Film") }) { "Film accessibility title removed" }
+          +        check(first.text.any { it.contains("2025") && it.contains("★") }) { "Year and rating metadata removed" }
+          +        runOnMainSync { ViewModelProvider(activity)[MainViewModel::class.java].back() }
+          +        sendStatus(2, Bundle().apply { putString("stream", "TV film grid duplicate titles hidden; accessible titles and year/rating retained.\n") })
           +    }
           +
           +    private fun testLargeCategoryGrid(activity: MainActivity) {
@@ -213,7 +311,7 @@ jobs:
                private var staleAccessibilitySamples = 0
                // Independently validate a visibly rendered white focus outline against the
                // actual semantic cell's physical bounds. Synthetic posters are dark red:
-          @@ -291,8 +434,22 @@
+          @@ -291,14 +526,42 @@
                    }
                }
            
@@ -226,7 +324,20 @@ jobs:
           +        check(attempts == listOf("https://example.test:8080", "https://example.test"))
           +        check(endpoint.find("http://example.test:8080") { false } == null)
           +        check(runCatching { endpoint.candidates("https://user:pass@example.test") }.isFailure)
-          +        check(runCatching { com.iptvplayer.app.data.XtreamSource.encode("http://example.test", "u", "p") }.isFailure)
+          +        val xtream = com.iptvplayer.app.data.XtreamSource
+          +        val secure = xtream.decode(xtream.encode("https://example.test", "u", "p"))
+          +        check(secure.server == "https://example.test" && secure.user == "u" && secure.pass == "p")
+          +        // The legacy encode() serializes a committed source only. decode() is
+          +        // the first HTTPS validation in buildM3u(), before any network request.
+          +        val plaintext = xtream.encode("http://127.0.0.1:9", "u", "p")
+          +        fun refused(failure: Throwable?) = failure is IllegalArgumentException &&
+          +            failure.message.orEmpty().contains("HTTPS")
+          +        check(refused(runCatching { xtream.decode(plaintext) }.exceptionOrNull())) {
+          +            "Unsafe account was accepted by the real decoder"
+          +        }
+          +        check(refused(runCatching { xtream.buildM3u(plaintext) }.exceptionOrNull())) {
+          +            "Unsafe account reached the real catalog request path"
+          +        }
           +        sendStatus(2, Bundle().apply { putString("stream", "Secure-only Xtream input: HTTPS candidates and HTTP credential refusal passed.\n") })
           +    }
           +
@@ -236,27 +347,35 @@ jobs:
                        check(targetContext.packageManager.hasSystemFeature("android.software.leanback"))
                        val activity = startActivitySync(Intent(targetContext, MainActivity::class.java)
                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
-          @@ -310,7 +467,10 @@
+                       runningActivity = activity
+                       catalog(activity)
+                       until { it.labels.any { label -> label.contains("Oynat") } && it.focus != null }
+          +            verifySevenAndContinue()
+                       val heroLabel = { state: Scene -> state.labels.any { it == "Oynat" } }
+                       repeat(3) { cycle ->
+                           var state = scene()
+          @@ -310,7 +573,10 @@
                                    check(card(state) == CardId(1, 1) && !state.heroFocused()) {
                                        "First DOWN did not enter actual TOP1000 first card: ${state.focus}; ${diagnostics()}"
                                    }
           -                        if (cycle == 0) screenshotEvidence("top1000-focus", state, true)
           +                        if (cycle == 0) {
-          +                            check("Tümü" in state.labels && "TOP 1000" in state.labels) { "Horizontal TOP 1000 / Tümü labels missing" }
+          +                            check("TÜMÜ" in state.labels && "TOP 1000" in state.labels) { "Horizontal TOP 1000 / Tümü labels missing" }
           +                            screenshotEvidence("top1000-focus", state, true)
           +                        }
                                }
                                state.labels.filterTo(deep) { it.startsWith("Fixture Sıra ") }
                                val lower = card(state)
-          @@ -431,6 +591,7 @@
+          @@ -431,6 +697,8 @@
                        var returned = key(KeyEvent.KEYCODE_DPAD_UP)
                        repeat(14) { if (!returned.heroFocused()) returned = key(KeyEvent.KEYCODE_DPAD_UP) }
                        check(returned.heroFocused()) { "Remote did not recover hero after actual card selection and BACK" }
+          +            testFilmTitleVisibility(activity)
           +            testLargeCategoryGrid(activity)
                        finish(Activity.RESULT_OK, Bundle().apply {
                            putString("stream", "Populated TV navigation passed: three deep-row/recycled-hero cycles with horizontal navigation.\nAsynchronous bad poster removed; exact surviving neighbors remained navigable.\nRapid mixed keys did not lock focus; UP recovered the hero.\nReal CENTER opened exact selected card; BACK closed details and recovered remote focus.\nRendered white focus outlines verified in TOP1000 and deep genre.\nNative accessibility mismatches against real Compose focus: $staleAccessibilitySamples (separate signal).\n")
                        })
-          @@ -439,3 +600,4 @@
+          @@ -439,3 +707,4 @@
                    }
                }
            }
@@ -318,91 +437,258 @@ jobs:
           +}
           --- a/play/src/main/java/com/iptvplayer/app/ui/Home.kt
           +++ b/play/src/main/java/com/iptvplayer/app/ui/Home.kt
-          @@ -1244,8 +1244,13 @@
+          @@ -104,6 +104,7 @@
+           import androidx.compose.ui.layout.ContentScale
+           import androidx.compose.ui.layout.layout
+           import androidx.compose.ui.platform.LocalContext
+          +import androidx.compose.ui.platform.testTag
+           import androidx.compose.material.icons.rounded.Share
+           import androidx.compose.material.icons.outlined.ThumbUp
+           import androidx.compose.material.icons.outlined.Info
+          @@ -538,6 +539,8 @@
+               val pinnedGenres = remember(vm.homeGenres, vm.allSeries, vm.allFilms) { com.iptvplayer.app.Brand.pinRows(vm.homeGenres, vm.allSeries + vm.allFilms + vm.streamAll) }
+               val pinnedSeries = remember(vm.seriesSections, vm.allSeries) { com.iptvplayer.app.Brand.pinRows(vm.seriesSections, vm.allSeries + vm.streamAll) }
+               val firstRowHasFocus = remember { mutableStateOf(false) }
+          +    val recentFilms = vm.continueWatching()
+          +    val continueKey = "browse_continue_watching"
+               // The viewport may show a preceding row while focus is centered on another one.
+               // Keep a stable LazyColumn key and use actual focus, not firstVisibleItemIndex.
+               val focusedGenre = remember(kind) { mutableStateOf<String?>(null) }
+          @@ -569,7 +572,7 @@
+                           item.index == 1 && rowReady.value -> rowFocus
+                           else -> null
+                       }
+          -    val topFocusInset = with(density) { 12.dp.toPx() }
+          +    val topFocusInset = 0f // Focus outline stays inside the unchanged card bounds
+               fun firstRowHasLeaf(): Boolean =
+                   if (wide && kind == Tab.HOME && vm.topFilms.size >= 10)
+                       genreLeafTargets["browse_top_films"]?.hasLeaf() == true
+          @@ -664,7 +667,9 @@
+                   verticalJob?.cancel()
+                   verticalJob = scope.launch {
+                       try {
+          -                if (listState.layoutInfo.visibleItemsInfo.none { it.index == target }) {
+          +                if (intendedKey == "browse_top_films" && kind == Tab.HOME) {
+          +                    listState.scrollToItem(0)
+          +                } else if (listState.layoutInfo.visibleItemsInfo.none { it.index == target }) {
+                               listState.scrollToItem(target)
+                           }
+                           repeat(8) {
+          @@ -682,10 +687,12 @@
+                                       // TOP1000 stays alongside the hero whenever it fits;
+                                       // scroll just enough to expose the entire real card
+                                       // and focus border. Deep genre rows retain centering.
+          -                            val distance = if (entry.key == "browse_top_films") when {
+          -                                bottom > screenBottomPx - topFocusInset -> bottom - screenBottomPx + topFocusInset
+          -                                top < navPx + topFocusInset -> top - navPx - topFocusInset
+          -                                else -> 0f
+          +                            val distance = if (entry.key == "browse_top_films" && kind == Tab.HOME) {
+          +                                if (listState.firstVisibleItemIndex != 0 || listState.firstVisibleItemScrollOffset != 0) {
+          +                                    listState.scrollToItem(0)
+          +                                    androidx.compose.runtime.withFrameNanos { }
+          +                                }
+          +                                0f
+                                       } else top + coordinate.size.height / 2f - screenCenterPx
+                                       if (distance.isFinite() && kotlin.math.abs(distance) > 4f) {
+                                           // Bring the actual composed row above clipping first. Request
+          @@ -758,11 +765,12 @@
+                   verticalEpoch++
+                   // This row has a stable slot just after the hero, even when the lazy
+                   // layout has not created a beyond-bounds item for native focus search.
+          +        scrollJob?.cancel()
+                   val next = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "browse_top_films" }
+                   val index = next?.index ?: 1
+                   intendedIndex = index
+                   intendedKey = "browse_top_films"
+          -        if (next == null || !focusVisibleItem(next)) {
+          +        if (next == null || listState.firstVisibleItemIndex != 0 || listState.firstVisibleItemScrollOffset != 0 || !focusVisibleItem(next)) {
+                       seekAndFocus(index, true, androidx.compose.ui.focus.FocusDirection.Down, "browse_top_films")
+                   }
+                   return true
+          @@ -820,6 +828,18 @@
+                       else focusedGenre.value ?: genreLeafTargets.entries.firstOrNull { it.value.hasLeaf() }?.key
+                   val active = layout.visibleItemsInfo.firstOrNull { it.key == focusedKey }
+                   val step = if (down) 1 else -1
+          +        if (wide && kind == Tab.HOME && recentFilms.isNotEmpty()) {
+          +            if (down && focusedKey == "browse_top_films") {
+          +                val next = layout.visibleItemsInfo.firstOrNull { it.key == continueKey }
+          +                val index = next?.index ?: (active?.index ?: 1) + 1
+          +                seekAndFocus(index, true, dir, continueKey)
+          +                return true
+          +            }
+          +            if (!down && focusedKey == continueKey) {
+          +                seekAndFocus(1, false, dir, "browse_top_films")
+          +                return true
+          +            }
+          +        }
+                   val maxIndex = layout.totalItemsCount - 1
+                   // A vertical key inside a named catalog row belongs to the adjacent row.
+                   // Prefer its first card when already composed; otherwise compose it then focus.
+          @@ -944,10 +964,27 @@
+                           onAdd = { vm.selectTab(Tab.LISTS) })
+                   }
+                   // İzlemeye devam et (sahip 2026-12-19): dizi bölümleri de görünür; açınca kaldığı saniyeden sürer
+          -        val recentFilms = vm.continueWatching()
+          -        if (kind == Tab.HOME && recentFilms.isNotEmpty()) item {
+          +        if (kind == Tab.HOME && recentFilms.isNotEmpty()) item(key = continueKey) {
+                       val rowScope = androidx.compose.runtime.rememberCoroutineScope()
+          -            ExpandRow("İzlemeye devam et", recentFilms, wide, pad) { c ->
+          +            val rowEntry = remember(continueKey) { FocusRequester() }
+          +            androidx.compose.runtime.DisposableEffect(continueKey, rowEntry, wide) {
+          +                if (wide) genreFocusTargets[continueKey] = rowEntry
+          +                onDispose {
+          +                    if (genreFocusTargets[continueKey] === rowEntry) genreFocusTargets.remove(continueKey)
+          +                    if (focusedGenre.value == continueKey) focusedGenre.value = null
+          +                }
+          +            }
+          +            ExpandRow("İzlemeye devam et", recentFilms, wide, pad,
+          +                firstFocus = rowEntry, verticalEpoch = { verticalEpoch },
+          +                onRowHandle = { handle ->
+          +                    if (handle != null) genreLeafTargets[continueKey] = handle
+          +                    else genreLeafTargets.remove(continueKey)
+          +                }, onRowFocus = { hasFocus ->
+          +                    if (wide && hasFocus) {
+          +                        focusedGenre.value = continueKey
+          +                        listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == continueKey }?.let { previousGenreIndex = it.index }
+          +                    } else if (focusedGenre.value == continueKey) focusedGenre.value = null
+          +                }) { c ->
+                           if (c.url.startsWith(ArchiveSource.SCHEME)) open(c)
+                           else rowScope.launch { val (q, qi) = vm.continueQueue(c); PlayerActivity.start(context, q, qi) }
+                       }
+          @@ -1084,6 +1121,7 @@
+               val neon = SolidColor(Color(0xFFFF2A35))
+               Box((if (wide) Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp) else Modifier.padding(horizontal = pad))
+                   .fillMaxWidth().then(if (wide) Modifier.aspectRatio(HERO_RATIO_TV) else Modifier.height(height)) // 2026-12-15 (sahip): TV'de kart 2.06:1
+          +        .then(if (wide) Modifier.testTag("ftv_tv_hero_frame") else Modifier)
+                   .shadow(24.dp, shape, ambientColor = Accent1, spotColor = Accent1)
+                   .clip(shape).border(if (wide) 2.5.dp else 2.dp, neon, shape)) {
+                   androidx.compose.animation.Crossfade(targetState = if (wide) c.backdrop ?: c.logo else c.logo ?: c.backdrop, label = "hero") { img ->
+          @@ -1234,6 +1272,28 @@
+           private fun SteamyRow(vm: MainViewModel, wide: Boolean, pad: Dp, open: (Channel) -> Unit) =
+               ExpandRow(STEAMY_TITLE, vm.steamyFilms, wide, pad, onAll = { vm.openAll(STEAMY_TITLE, vm.steamyFilms) }, onOpen = open)
+           
+          +// Retain 356 movie width on normal TV viewports; reclaim the left label.
+          +internal data class TopSevenGeometry(val cardWidth: Dp, val gap: Dp, val panelWidth: Dp)
+          +internal fun topSevenGeometry(screenW: Dp, pad: Dp): TopSevenGeometry {
+          +    val oldSpace = screenW - pad * 2 - 88.dp * 2 - 10.dp * 7
+          +    val oldInset = ((oldSpace / 6) * 0.04f + 2.dp).coerceAtLeast(4.dp)
+          +    val oldCard = ((oldSpace - oldInset * 2) / 6).coerceAtLeast(1.dp)
+          +    val gap = 4.dp
+          +    val panel = 56.dp
+          +    val fit = ((screenW - 24.dp - panel - gap * 7) / 7).coerceAtLeast(1.dp)
+          +    return TopSevenGeometry(minOf(oldCard, fit), gap, panel)
+          +}
+          +
+          +@Composable
+          +private fun TopSevenLabel() {
+          +    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+          +        Text("TOP 1000", color = Color.White, fontWeight = FontWeight.Bold,
+          +            fontSize = 11.sp, maxLines = 1, softWrap = false)
+          +        Text("TÜMÜ", color = Color.White, fontWeight = FontWeight.Bold,
+          +            fontSize = 11.sp, maxLines = 1, softWrap = false)
+          +    }
+          +}
+          +
+           /** TV ana sayfa TOP 1000 sırası (sahip 2026-12-20): ekranda 6 geniş (yatay resimli) kart, solda "TOP 1000", sağda "TÜMÜ". */
+           @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+           @Composable
+          @@ -1243,9 +1303,10 @@
+               val pv = NoPoster.version
                // Açılış koruması (2026-12-20): aynı adres iki kez gelirse sıra çökmesin (kimlikler benzersiz olmalı)
                val shown = remember(list, pv) { list.withPosters().filter { it.backdrop != null }.distinctBy { it.url }.take(ROW_LIMIT) }
-               val gap = 10.dp
+          -    val gap = 10.dp
           -    val labelW = 28.dp // sahip 2026-12-20: yazılar aşağı doğru, az yer kaplasın
           -    val cardW = (screenW - pad * 2 - labelW * 2 - gap * 7) / 6
-          +    // Eş boyutlu yatay TOP 1000 / Tümü kutuları; ana görsel ve raf yüksekliği aynı.
-          +    val labelW = 88.dp
-          +    val sixCardSpace = screenW - pad * 2 - labelW * 2 - gap * 7
-          +    // Odak animasyonu kartı %8 büyütür. LazyRow'un iki ucuna simetrik
-          +    // güvenli pay bırakılır; ilk kartın sol kenarı ve beyaz odağı kesilmez.
-          +    val focusInset = ((sixCardSpace / 6) * 0.04f + 2.dp).coerceAtLeast(4.dp)
-          +    val cardW = ((sixCardSpace - focusInset * 2) / 6).coerceAtLeast(1.dp)
+          +    val geometry = topSevenGeometry(screenW, pad)
+          +    val gap = geometry.gap
+          +    val labelW = geometry.panelWidth
+          +    val cardW = geometry.cardWidth
                val shape = RoundedCornerShape(12.dp)
                val rowState = androidx.compose.foundation.lazy.rememberLazyListState()
                var coordinates by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
-          @@ -1284,12 +1289,18 @@
+          @@ -1283,13 +1344,11 @@
+               // Do not snap a just-focused TOP1000 card back to a clipped position.
                // The parent reveals this measured row before requesting a real leaf.
                Row(Modifier.fillMaxWidth().onGloballyPositioned { coordinates = it }
-                   .padding(horizontal = pad, vertical = 3.dp).height(rowHeight), verticalAlignment = Alignment.CenterVertically) {
+          -        .padding(horizontal = pad, vertical = 3.dp).height(rowHeight), verticalAlignment = Alignment.CenterVertically) {
           -        Box(Modifier.width(labelW).fillMaxHeight().clip(shape).background(Accent1), contentAlignment = Alignment.Center) {
           -            VerticalLabel("TOP1000")
-          +        Box(Modifier.width(labelW).fillMaxHeight().clip(shape)
-          +            .border(1.5.dp, Accent1, shape)
-          +            .background(Brush.verticalGradient(listOf(Color(0xFF2A0A0E), Color(0xFF111111)))),
-          +            contentAlignment = Alignment.Center) {
-          +            Text("TOP 1000", color = Color.White, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
-          +                style = MaterialTheme.typography.titleSmall, maxLines = 1, softWrap = false,
-          +                overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 6.dp))
-                   }
-                   Spacer(Modifier.width(gap))
+          -        }
+          -        Spacer(Modifier.width(gap))
           -        androidx.compose.foundation.lazy.LazyRow(Modifier.weight(1f).fillMaxHeight(), state = rowState, horizontalArrangement = Arrangement.spacedBy(gap),
           -            verticalAlignment = Alignment.CenterVertically) {
-          +        androidx.compose.foundation.lazy.LazyRow(Modifier.weight(1f).fillMaxHeight(), state = rowState,
-          +            contentPadding = PaddingValues(horizontal = focusInset),
+          +        .padding(vertical = 3.dp).height(rowHeight), verticalAlignment = Alignment.CenterVertically,
+          +        horizontalArrangement = Arrangement.Center) {
+          +        androidx.compose.foundation.lazy.LazyRow(Modifier.width(cardW * 7 + gap * 6).fillMaxHeight()
+          +            .testTag("ftv_top1000_seven"), state = rowState,
           +            horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
                        itemsIndexed(shown, key = { _, c -> c.url }) { i, c ->
                            val entry = remember(c.url, i == 0, firstFocus) { if (i == 0) firstFocus else FocusRequester() }
                            androidx.compose.runtime.DisposableEffect(c.url, entry) {
-          @@ -1327,7 +1338,9 @@
-                       .tvCard(outline = false, shape = shape, onClick = onAll)
+          @@ -1301,7 +1360,7 @@
+                                   if (i == 0) firstReady.value = false
+                               }
+                           }
+          -                Box(Modifier.width(cardW).fillMaxHeight()
+          +                Box(Modifier.width(cardW).fillMaxHeight().testTag("ftv_top1000_card_"+i)
+                               .focusRequester(entry)
+                               .then(if (i == 0) Modifier.focusProperties { left = FocusRequester.Cancel } else Modifier)
+                               .onFocusChanged {
+          @@ -1309,7 +1368,7 @@
+                                   else if (focusedCardKey == c.url) focusedCardKey = null
+                               }
+                               .semantics { contentDescription = displayTitle(c) }
+          -                    .tvCard(outline = false, shape = shape) { onOpen(c) }
+          +                    .tvCard(outline = false, shape = shape, focusScale = 1f) { onOpen(c) }
+                               .border(1.dp, Color.White.copy(alpha = 0.3f), shape)
+                               .background(SurfaceColor)) {
+                               coil.compose.AsyncImage(model = c.backdrop, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+          @@ -1324,10 +1383,10 @@
+                   }
+                   Spacer(Modifier.width(gap))
+                   Box(Modifier.width(labelW).fillMaxHeight().onFocusChanged { allFocused = it.isFocused }
+          -            .tvCard(outline = false, shape = shape, onClick = onAll)
+          +            .tvCard(outline = false, shape = shape, focusScale = 1f, onClick = onAll)
                        .border(1.5.dp, Accent1, shape).background(Brush.verticalGradient(listOf(Color(0xFF2A0A0E), Color(0xFF111111)))),
                        contentAlignment = Alignment.Center) {
           -            VerticalLabel("TÜMÜ>>")
-          +            Text("Tümü", color = Color.White, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
-          +                style = MaterialTheme.typography.titleSmall, maxLines = 1, softWrap = false,
-          +                overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 6.dp))
+          +            TopSevenLabel()
                    }
                }
            }
-          @@ -2399,14 +2412,29 @@
+          @@ -2398,15 +2457,23 @@
+               androidx.compose.runtime.DisposableEffect(wide) { onReady(wide); onDispose { onReady(false) } }
                val shape = RoundedCornerShape(if (wide) 12.dp else 6.dp)
                if (wide) {
-                   val gap = 10.dp
+          -        val gap = 10.dp
           -        val labelW = 28.dp
-          +        val labelW = 88.dp
-          +        val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
-          +        val focusInset = (((screenW - pad * 2 - labelW * 2 - gap * 7) / 6) * 0.04f + 2.dp).coerceAtLeast(4.dp)
-          +        val panelBackground = Brush.verticalGradient(listOf(Color(0xFF2A0A0E), Color(0xFF111111)))
-                   Row(Modifier.fillMaxWidth().padding(horizontal = pad, vertical = 3.dp).height(height),
-                       verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) {
+          -        Row(Modifier.fillMaxWidth().padding(horizontal = pad, vertical = 3.dp).height(height),
+          -            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) {
           -            Box(Modifier.width(labelW).fillMaxHeight().clip(shape).background(Accent1), contentAlignment = Alignment.Center) { VerticalLabel("TOP1000") }
           -            repeat(6) { Box(Modifier.weight(1f).fillMaxHeight().clip(shape).background(SurfaceColor).border(1.dp, Color.White.copy(alpha = 0.16f), shape)) }
-          +            Box(Modifier.width(labelW).fillMaxHeight().clip(shape).border(1.5.dp, Accent1, shape)
-          +                .background(panelBackground), contentAlignment = Alignment.Center) {
-          +                Text("TOP 1000", color = Color.White, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
-          +                    style = MaterialTheme.typography.titleSmall, maxLines = 1, softWrap = false,
-          +                    overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 6.dp))
-          +            }
-          +            Row(Modifier.weight(1f).fillMaxHeight().padding(horizontal = focusInset),
-          +                horizontalArrangement = Arrangement.spacedBy(gap)) {
-          +                repeat(6) { Box(Modifier.weight(1f).fillMaxHeight().clip(shape).background(SurfaceColor).border(1.dp, Color.White.copy(alpha = 0.16f), shape)) }
+          +        val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
+          +        val geometry = topSevenGeometry(screenW, pad)
+          +        val gap = geometry.gap
+          +        val labelW = geometry.panelWidth
+          +        val panelBackground = Brush.verticalGradient(listOf(Color(0xFF2A0A0E), Color(0xFF111111)))
+          +        Row(Modifier.fillMaxWidth().padding(vertical = 3.dp).height(height),
+          +            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+          +            repeat(7) {
+          +                Box(Modifier.width(geometry.cardWidth).fillMaxHeight().clip(shape).background(SurfaceColor)
+          +                    .border(1.dp, Color.White.copy(alpha = 0.16f), shape))
+          +                Spacer(Modifier.width(gap))
           +            }
                        Box(Modifier.width(labelW).fillMaxHeight().focusRequester(focus).focusProperties { this.up = up }
-                           .tvCard(outline = false, shape = shape, onClick = onAdd)
+          -                .tvCard(outline = false, shape = shape, onClick = onAdd)
           -                .border(1.5.dp, Accent1, shape).background(Color(0xFF2A0A0E)), contentAlignment = Alignment.Center) { VerticalLabel("TÜMÜ>>") }
+          +                .tvCard(outline = false, shape = shape, focusScale = 1f, onClick = onAdd)
           +                .border(1.5.dp, Accent1, shape).background(panelBackground), contentAlignment = Alignment.Center) {
-          +                Text("Tümü", color = Color.White, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
-          +                    style = MaterialTheme.typography.titleSmall, maxLines = 1, softWrap = false,
-          +                    overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 6.dp))
+          +                TopSevenLabel()
           +            }
                    }
                } else Column {
                    Row(Modifier.fillMaxWidth().padding(start = pad, end = pad / 2), verticalAlignment = Alignment.CenterVertically) {
-          @@ -2427,3 +2455,4 @@
+          @@ -2427,3 +2494,4 @@
                    }
                }
            }
@@ -419,12 +705,14 @@ jobs:
            import androidx.compose.ui.Alignment
            import androidx.compose.ui.Modifier
            import androidx.compose.ui.focus.FocusRequester
-          @@ -73,9 +76,12 @@
+          @@ -73,9 +76,14 @@
            import androidx.compose.ui.graphics.Color
            import androidx.compose.ui.layout.ContentScale
            import androidx.compose.ui.platform.LocalContext
           +import androidx.compose.ui.platform.LocalConfiguration
           +import androidx.compose.ui.platform.testTag
+          +import androidx.compose.ui.semantics.semantics
+          +import androidx.compose.ui.semantics.contentDescription
            import androidx.compose.ui.text.font.FontWeight
            import androidx.compose.ui.text.style.TextAlign
            import androidx.compose.ui.text.style.TextOverflow
@@ -432,7 +720,7 @@ jobs:
            import androidx.compose.ui.unit.dp
            import androidx.compose.ui.unit.sp
            import coil.compose.SubcomposeAsyncImage
-          @@ -261,6 +267,25 @@
+          @@ -261,6 +269,25 @@
                var server by remember { mutableStateOf("") }
                var xuser by remember { mutableStateOf("") }
                var xpass by remember { mutableStateOf("") }
@@ -458,7 +746,7 @@ jobs:
            
                val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
                    if (uri != null) {
-          @@ -281,29 +306,36 @@
+          @@ -281,29 +308,36 @@
                                    val sel = xtream == x
                                    Text(label, fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
                                        color = if (sel) Color.Black else Color.White,
@@ -508,7 +796,7 @@ jobs:
                                isError = error != null,
                                supportingText = error?.let { { Text(it) } },
                                modifier = Modifier.fillMaxWidth(),
-          @@ -322,16 +354,18 @@
+          @@ -322,16 +356,18 @@
                        }
                    },
                    confirmButton = {
@@ -534,7 +822,7 @@ jobs:
                    },
                    dismissButton = { TextButton(onClick = onDismiss) { Text("Vazgeç") } },
                )
-          @@ -545,36 +579,58 @@
+          @@ -545,36 +581,59 @@
                val pv = NoPoster.version
                val keep = remember(list, pv) { if (list.all(NoPoster::ok)) null else list.indices.filter { NoPoster.ok(list[it]) } }
                val vod = list.firstOrNull()?.isVod == true
@@ -577,6 +865,7 @@ jobs:
                    items(keep?.size ?: list.size, key = { k -> (keep?.get(k) ?: k).let { i -> "$i|${list[i].url}" } }) { k ->
                        val i = keep?.get(k) ?: k
                        val c = list[i]
+          +            val hideFilmTitle = tvPosterGrid && vm.tab == Tab.FILMS && !c.isSeries
           +            val cardModifier = if (tvPosterGrid) Modifier.testTag("ftv_tv_vod_card_$k") else Modifier
                        if (k == 0) {
                            // Üst bardan aşağı basınca seçici ilk kanala gelir (sahip isteği 2026-11-30)
@@ -593,9 +882,9 @@ jobs:
           -internal fun ChannelCard(c: Channel, favorite: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, modifier: Modifier = Modifier) {
           -    if (c.isVod) { PosterCard(c, favorite, onClick, onLongClick, modifier = modifier); return }
           +                ChannelCard(c, c.url in vm.favorites, onClick = { play(i) }, onLongClick = { menu(i) },
-          +                    modifier = cardModifier.focusRequester(first.first), tvPosterHeight = tvPosterHeight)
+          +                    modifier = cardModifier.focusRequester(first.first), tvPosterHeight = tvPosterHeight, hideFilmTitle = hideFilmTitle)
           +            } else ChannelCard(c, c.url in vm.favorites, onClick = { play(i) }, onLongClick = { menu(i) },
-          +                modifier = cardModifier, tvPosterHeight = tvPosterHeight)
+          +                modifier = cardModifier, tvPosterHeight = tvPosterHeight, hideFilmTitle = hideFilmTitle)
           +        }
           +    }
           +    }
@@ -603,21 +892,22 @@ jobs:
           +
           +@Composable
           +internal fun ChannelCard(c: Channel, favorite: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, modifier: Modifier = Modifier,
-          +    tvPosterHeight: Dp? = null) {
-          +    if (c.isVod) { PosterCard(c, favorite, onClick, onLongClick, modifier = modifier, tvPosterHeight = tvPosterHeight); return }
+          +    tvPosterHeight: Dp? = null, hideFilmTitle: Boolean = false) {
+          +    if (c.isVod) { PosterCard(c, favorite, onClick, onLongClick, modifier = modifier, tvPosterHeight = tvPosterHeight, hideFilmTitle = hideFilmTitle); return }
                Column(
                    modifier
                        .tvCard(onLongClick = onLongClick, onClick = onClick)
-          @@ -799,15 +855,19 @@
+          @@ -799,19 +858,24 @@
            
            /** Film/dizi afişi: dil rozeti (Türkçe değilse), yıl, puan, izlenme. */
            @Composable
           -internal fun PosterCard(c: Channel, favorite: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, showTitle: Boolean = true, modifier: Modifier = Modifier) {
           +internal fun PosterCard(c: Channel, favorite: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, showTitle: Boolean = true,
-          +    modifier: Modifier = Modifier, tvPosterHeight: Dp? = null) {
+          +    modifier: Modifier = Modifier, tvPosterHeight: Dp? = null, hideFilmTitle: Boolean = false) {
                Box(
           -        modifier.fillMaxWidth().aspectRatio(2f / 3f)
           +        modifier.fillMaxWidth().then(if (tvPosterHeight != null) Modifier.height(tvPosterHeight) else Modifier.aspectRatio(2f / 3f))
+          +            .then(if (hideFilmTitle) Modifier.semantics { contentDescription = c.name } else Modifier)
                        .tvCard(outline = false, shape = RoundedCornerShape(6.dp), onLongClick = onLongClick, onClick = onClick)
                        .background(Brush.verticalGradient(listOf(Color(0xFF2A2A2A), Color(0xFF141414))))
                ) {
@@ -631,11 +921,18 @@ jobs:
                        onError = { NoPoster.mark(c) },
                        onSuccess = { r -> NoPoster.measured(c, r.result.drawable.intrinsicWidth, r.result.drawable.intrinsicHeight) },
                        error = { Box(Modifier.fillMaxSize().padding(10.dp), contentAlignment = Alignment.Center) {
-          @@ -828,9 +888,11 @@
+          -                Text(title, fontWeight = FontWeight.Black, color = Color.White, textAlign = TextAlign.Center, maxLines = 4) } },
+          +                if (!hideFilmTitle) Text(title, fontWeight = FontWeight.Black, color = Color.White, textAlign = TextAlign.Center, maxLines = 4) } },
+                   )
+                   if (showTitle) Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.5f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.92f))))
+                   val lang = c.language
+          @@ -827,10 +891,12 @@
+                   if (favorite) Icon(Icons.Default.Favorite, "Favori", tint = Accent1,
                        modifier = Modifier.align(Alignment.TopEnd).padding(5.dp).size(16.dp))
                    if (showTitle) Column(Modifier.align(Alignment.BottomStart).padding(8.dp)) {
-                       Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis, color = Color.White,
+          -            Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis, color = Color.White,
           -                style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+          +            if (!hideFilmTitle) Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis, color = Color.White,
           +                style = if (tvPosterHeight != null) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall,
           +                fontWeight = FontWeight.Bold)
                        val meta = listOfNotNull(c.year?.toString(), c.score?.let { "★ %.1f".format(it) } ?: c.rating?.let { "★ %.1f".format(it) }).joinToString(" · ")
@@ -648,6 +945,26 @@ jobs:
           +        }
           +    }
           +}
+          --- a/play/src/main/java/com/iptvplayer/app/ui/Theme.kt
+          +++ b/play/src/main/java/com/iptvplayer/app/ui/Theme.kt
+          @@ -70,10 +70,11 @@
+               outline: Boolean = true,
+               shape: Shape = RoundedCornerShape(16.dp),
+               onLongClick: (() -> Unit)? = null,
+          +    focusScale: Float = 1.08f,
+               onClick: () -> Unit,
+           ): Modifier {
+               var focused by remember { mutableStateOf(false) }
+          -    val scale by animateFloatAsState(if (focused) 1.08f else 1f, label = "scale")
+          +    val scale by animateFloatAsState(if (focused) focusScale else 1f, label = "scale")
+               val borderColor = when {
+                   focused -> Color.White
+                   selected -> Color.White.copy(alpha = 0.35f)
+          @@ -88,3 +89,4 @@
+                   .clip(shape)
+                   .combinedClickable(onLongClick = onLongClick, onClick = onClick)
+           }
+          +
           PATCH
           git apply --check "$RUNNER_TEMP/fused.patch"
           git apply "$RUNNER_TEMP/fused.patch"
@@ -663,7 +980,7 @@ jobs:
           assert not any('TestHttpPolicy' in p.read_text() for p in Path('play/src/main').rglob('*.kt'))
           PYTEST
       - name: Build unsigned Play bundle plus transient test APKs
-        run: bash ./gradlew --no-daemon -p play assembleDebug assembleDebugAndroidTest bundleRelease -PftvVersionCode=356 -PftvVersionName=1.0.356
+        run: bash ./gradlew --no-daemon -p play assembleDebug assembleDebugAndroidTest bundleRelease -PftvVersionCode=357 -PftvVersionName=1.0.357
       - name: Assert independent Play package, HTTPS-only and no bundled content
         run: |
           python3 - <<'PY'
@@ -689,8 +1006,8 @@ jobs:
               assert not forbidden.intersection(x.attrib.get(ns+"name") for x in root.findall("uses-permission"))
               sdk = root.find("uses-sdk")
               assert sdk is not None and sdk.attrib[ns + "minSdkVersion"] == "24", (manifest, sdk.attrib if sdk is not None else None)
-              assert root.attrib[ns + "versionCode"] == "356" and root.attrib[ns + "versionName"] == "1.0.356", (manifest, root.attrib)
-          print(f"Verified {expected}, 1.0.356 (356), minSdk 24")
+              assert root.attrib[ns + "versionCode"] == "357" and root.attrib[ns + "versionName"] == "1.0.357", (manifest, root.attrib)
+          print(f"Verified {expected}, 1.0.357 (357), minSdk 24")
           bundles = list(pathlib.Path("play/build/outputs/bundle/release").glob("*.aab"))
           assert len(bundles) == 1, bundles
           with zipfile.ZipFile(bundles[0]) as bundle:
@@ -713,7 +1030,7 @@ jobs:
           s=s.replace('"selected-details", "returned-card")','"selected-details", "returned-card", "category-8x3")')
           old="test \"$instrument_status\" -eq 0"
           assert s.count(old)==1
-          s=s.replace(old,old+"\ngrep -Fq 'Secure-only Xtream input: HTTPS candidates and HTTP credential refusal passed.' /tmp/ftv-populated-result.txt\ngrep -Fq 'TV category grid verified: 8 columns, 3 fully visible rows, fourth row initially hidden; hardware D-pad scrolled to item 24 and returned.' /tmp/ftv-populated-result.txt")
+          s=s.replace(old,old+"\ngrep -Fq 'Secure-only Xtream input: HTTPS candidates and HTTP credential refusal passed.' /tmp/ftv-populated-result.txt\ngrep -Fq 'Seven ranked films and original hero geometry pinned; populated Continue Watching and Aksiyon adjacency passed.' /tmp/ftv-populated-result.txt\ngrep -Fq 'TV film grid duplicate titles hidden; accessible titles and year/rating retained.' /tmp/ftv-populated-result.txt\ngrep -Fq 'TV category grid verified: 8 columns, 3 fully visible rows, fourth row initially hidden; hardware D-pad scrolled to item 24 and returned.' /tmp/ftv-populated-result.txt")
           p.write_text(s)
           PYTEST
           bash -n play/smoke-populated-tv-355.sh
@@ -746,7 +1063,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: F-TV-356-Play-regression-evidence
+          name: F-TV-357-Play-regression-evidence
           path: |
             play-tv-screens/
             /tmp/ftv-populated-result.txt
@@ -819,18 +1136,18 @@ jobs:
           shopt -s nullglob
           aabs=(play/build/outputs/bundle/release/*.aab)
           test "${#aabs[@]}" -eq 1
-          bash "$RUNNER_TEMP/sign-pinned-aab.sh" "${aabs[0]}" verified/F-TV-1.0.356-PLAY-SIGNED.aab
+          bash "$RUNNER_TEMP/sign-pinned-aab.sh" "${aabs[0]}" verified/F-TV-1.0.357-PLAY-SIGNED.aab
           python3 - <<'PYTEST'
           import pathlib, zipfile
           unsigned=list(pathlib.Path("play/build/outputs/bundle/release").glob("*.aab"))[0]
           def payload(file):
               with zipfile.ZipFile(file) as z:
                   return {n:z.read(n) for n in z.namelist() if not n.upper().startswith("META-INF/")}
-          assert payload(unsigned)==payload("verified/F-TV-1.0.356-PLAY-SIGNED.aab")
+          assert payload(unsigned)==payload("verified/F-TV-1.0.357-PLAY-SIGNED.aab")
           PYTEST
       - uses: actions/upload-artifact@v4
         with:
-          name: F-TV-1.0.356-PLAY-SIGNED
-          path: verified/F-TV-1.0.356-PLAY-SIGNED.aab
+          name: F-TV-1.0.357-PLAY-SIGNED
+          path: verified/F-TV-1.0.357-PLAY-SIGNED.aab
           if-no-files-found: error
           retention-days: 7
