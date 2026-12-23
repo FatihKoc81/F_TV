@@ -742,7 +742,7 @@ jobs:
           ram-size: 2048M
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save
-          script: test "$(adb shell getprop ro.build.version.sdk | tr -d "\r")" = 31 && adb shell cmd connectivity airplane-mode enable && adb shell svc wifi disable && adb shell svc data disable && bash play/smoke-tv-355.sh && bash play/smoke-populated-tv-355.sh
+          script: test "$(adb shell getprop ro.build.version.sdk | tr -d "\r")" = 31 && adb shell cmd connectivity airplane-mode enable && adb shell svc wifi disable && bash play/smoke-tv-355.sh && bash play/smoke-populated-tv-355.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
