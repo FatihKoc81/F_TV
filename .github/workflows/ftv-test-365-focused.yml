@@ -1,0 +1,146 @@
+name: F TV Test 365 focused exact signed verification
+on:
+  push:
+    branches: [verify/ftv-test-365-catalogue]
+    paths: ['.github/workflows/ftv-test-365-focused.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ftv-test-365-focused
+  cancel-in-progress: true
+env:
+  SRC: 7580a831cba1441d71ab51d5043f07a9f33f6651
+  SHA: cbb5e9122f09b83dd718667b16f280f3c408084e2636e52a1a092e324fc54036
+  CERT: 6120e0e237eb3da1b5c872ea2beddff3389e7a2fb7cddd3ae433618034935283
+  PKG: com.fatihkoc.ftvtest
+jobs:
+  focused:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify original tested application source unchanged
+        run: |
+          set -euo pipefail
+          git diff --quiet "$SRC" HEAD -- app/src/main app/src/ftv app/build.gradle.kts build.gradle.kts gradle
+          git diff --check "$SRC" HEAD
+      - uses: actions/download-artifact@v4
+        with:
+          name: F-TV-Test-365-build
+          path: verified
+          run-id: 51450581206
+          github-token: ${{ github.token }}
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Verify exact pre-signed artifact, compile only updated instrumentation
+        env:
+          KEYSTORE_BASE64: ${{ secrets.F_TV_TEST_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.F_TV_TEST_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.F_TV_TEST_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.F_TV_TEST_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test "$(cat verified/evidence/source.txt)" = "$SRC"
+          printf '%s  %s\n' "$SHA" verified/F-TV-Test.apk | sha256sum --check
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          "$BT/apksigner" verify --print-certs verified/F-TV-Test.apk | grep -Fi "Signer #1 certificate SHA-256 digest: $CERT"
+          "$BT/aapt" dump badging verified/F-TV-Test.apk | grep -F "package: name='$PKG' versionCode='365' versionName='1.0.365'"
+          umask 077
+          signing="$(mktemp "$RUNNER_TEMP/ftv-focus365.XXXXXX")"
+          trap 'rm -f "$signing"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$signing"
+          unset KEYSTORE_BASE64
+          chmod +x gradlew
+          ./gradlew --no-daemon --max-workers=2 :app:assembleFtvDebugAndroidTest -PtestApp -PversionCode=365 -PupdateRepo=FatihKoc81/F_TV -PtestRunner=com.iptvplayer.app.TvPopulatedNavigationFixture
+          mapfile -t tests < <(find app/build/outputs/apk/androidTest/ftv/debug -maxdepth 1 -name '*.apk')
+          test "${#tests[@]}" -eq 1
+          "$BT/apksigner" sign --ks "$signing" --ks-key-alias "$RELEASE_KEY_ALIAS" --ks-pass env:RELEASE_STORE_PASSWORD --key-pass env:RELEASE_KEY_PASSWORD --out verified/focused.apk "${tests[0]}"
+          "$BT/apksigner" verify --print-certs verified/focused.apk | grep -Fi "Signer #1 certificate SHA-256 digest: $CERT"
+      - name: Enable emulator KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+      - name: Prepare focused physical validation
+        run: |
+          mkdir -p evidence
+          cat > focus.sh <<'SMOKE'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          adb shell wm size 1920x1080
+          adb shell wm density 240
+          adb shell wm dismiss-keyguard
+          adb install verified/F-TV-Test.apk
+          adb install verified/focused.apk
+          adb shell cmd connectivity airplane-mode enable
+          adb shell svc wifi disable
+          adb shell am instrument -w -e focused365 1 "$PKG.test/com.iptvplayer.app.TvPopulatedNavigationFixture" | tee evidence/focused.txt
+          adb pull "/sdcard/Android/data/$PKG/files/ftv-evidence" evidence/screenshots
+          grep -Fq 'Continue Watching newest series episode only; unrelated tile and actual stored resume positions preserved.' evidence/focused.txt
+          grep -Fq 'TV logo physical short CENTER opened Home, held CENTER opened Settings without Home.' evidence/focused.txt
+          grep -Fq 'Focused exact-source Test365 checks passed.' evidence/focused.txt
+          test -s evidence/screenshots/ftv-fixture-continue-dedup-real-history.png
+          test -s evidence/screenshots/ftv-fixture-logo-long-press-settings.png
+          SMOKE
+          bash -n focus.sh
+      - name: Real Android TV focused
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 31
+          target: android-tv
+          arch: x86
+          profile: tv_1080p
+          ram-size: 2048M
+          emulator-boot-timeout: 600
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save
+          script: bash focus.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: F-TV-Test365-focused-evidence
+          path: evidence
+          retention-days: 7
+  publish:
+    needs: focused
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: F-TV-Test-365-build
+          path: verified
+          run-id: 51450581206
+          github-token: ${{ github.token }}
+      - name: Cross-check original broad TV results and publish exact same signed APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/verify/ftv-test-365-catalogue
+          test "$(cat verified/evidence/source.txt)" = "$SRC"
+          printf '%s  %s\n' "$SHA" verified/F-TV-Test.apk | sha256sum --check
+          gh run view 51450581206 -R "$GITHUB_REPOSITORY" --job 158993737012 --log > prior-navigation.txt
+          for message in 'Eight equal visible cards, numbered 1–20' 'TV movie catalogue verified: exact 8x3, symmetric measured gaps' 'TV category grid verified: 8 columns, 3 fully visible rows' 'TV FILMS six physical DOWN moves never bounced upward' 'TV SERIES six physical DOWN moves never bounced upward' 'IPTV-only series DOWN and held DOWN never returned to earlier row'; do
+            grep -Fq "$message" prior-navigation.txt
+          done
+          for i in $(seq 1 30); do
+            conclusion="$(gh api "repos/$GITHUB_REPOSITORY/actions/jobs/158993736981" --jq .conclusion)"
+            if [ "$conclusion" = success ]; then break; fi
+            test "$conclusion" = null || test -z "$conclusion" || exit 1
+            sleep 20
+          done
+          test "$conclusion" = success
+          gh run view 51450581206 -R "$GITHUB_REPOSITORY" --job 158993736981 --log | grep -F 'ZIPLAMA YOK'
+          if gh release view ftv-test-v1.0.365 -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then exit 1; fi
+          gh release create ftv-test-v1.0.365 verified/F-TV-Test.apk -R "$GITHUB_REPOSITORY" --target "$SRC" --prerelease --latest=false --title "F TV Test 1.0.365" --notes "TV film kataloğu: 8 sütun ve üç tam sıra, simetrik boşluklar, dördüncü sıraya kumandayla kaydırma. Dört eşit üst menü butonu; logo kısa basış ana sayfa ve uzun basış ayarlar. İzlemeye devam et aynı dizinin en yeni bölümünü gösterir; gerçek ilerleme/geçmiş korunur. 364 ile aynı Test imzası; Play ve normal APK değişmedi."
+          gh release view ftv-test-v1.0.365 -R "$GITHUB_REPOSITORY" --json isPrerelease,tagName,assets

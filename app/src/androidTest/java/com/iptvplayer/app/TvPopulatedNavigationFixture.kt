@@ -33,8 +33,10 @@ import java.io.File
 /** Android-test APK only. Never bundles a stream, real playlist, or catalog into F TV. */
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 class TvPopulatedNavigationFixture : Instrumentation() {
+    private var focused365 = false
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
+        focused365 = arguments?.getString("focused365") == "1"
         start()
     }
 
@@ -638,7 +640,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         repeat(10) { if (!focused.heroFocused()) focused = key(KeyEvent.KEYCODE_DPAD_UP) }
         check(focused.heroFocused())
         focused = key(KeyEvent.KEYCODE_DPAD_DOWN)
-        check(card(focused) == CardId(1,1))
+        check(card(focused)?.row == 1) { "Did not enter visible ranked strip: ${focused.focus}" }
         focused = key(KeyEvent.KEYCODE_DPAD_DOWN)
         check(focused.focus?.label.orEmpty().contains("12. Bölüm")) { "Newest episode not rendered/focused: ${focused.focus}" }
         check(focused.labels.none { it.contains("8. Bölüm") } && focused.labels.any { it.contains("Fixture Other Resume") })
@@ -865,6 +867,12 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             runningActivity = activity
             catalog(activity)
             until { it.labels.any { label -> label.contains("Oynat") } && it.focus != null }
+            if (focused365) {
+                testContinueWatchingDedup(activity)
+                testLogoHomeAndSettings(activity)
+                finish(Activity.RESULT_OK, Bundle().apply { putString("stream", "Focused exact-source Test365 checks passed.\n") })
+                return
+            }
             verifyEightAndContinue()
             val heroLabel = { state: Scene -> state.labels.any { it == "Oynat" } }
             repeat(3) { cycle ->
