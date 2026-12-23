@@ -1,0 +1,9 @@
+HTTP GİRİŞ TAMAM: hesap ve 12 film geldi
+ANA SAYFA TAMAM: 11 film, 9 bilgi eşleşmesi
+java.lang.IllegalStateException: HTTP afişlerin yüklenmesi olmadı . Ekran: [TATİL, PUAN, 7.0, 2006  •  2 sa 16 dk, Aşk hayatlarını bir türlü yola koyamamış ve erkeklerle başları dertte olan iki kadın, Amanda ve Iris... Biri Los Angelas'ta, diğeri de İngiltere'de yaşayan bu iki genç kadın, hayatlarının gidişatından çok sıkılmışlardır. Kendileri için bir değişiklik yapmanın planlarını kurarken internette ev değişimi üzerine bir site vasıtasıyla belli bir süre için evlerini takas etmeye karar verirler. Tüm istedikleri, hayatlarında biraz farklılık yaratmak ve belki de yeni insanlarla tanışabilme imkanı sağlamaktır.Kadınlar Ne İster? ve Aşkta Herşey Mümkün gibi romantik komedi türündeki filmlerin başarılı yönetmeni Nancy Meyers, yine kadınları merkezine aldığı, eğlenceli bir film ile beyazperdede!, Oynat, Detaylar, Listeme Ekle, Matrix, 1, Prestij, 2, Zindan Adası, 3, Dune: Çöl Gezegeni, 4, Günahkârlar, 5, Örümcek-Adam: Eve Dönüş, 6, Constantine, 7, Tatil, 8, TOP, 1000, TÜMÜ, Ara, Ana Sayfa, Filmler, Diziler, Canlı TV, Kategoriler]
+	at com.iptvplayer.app.HttpLoginProbe.wait(HttpLoginProbe.kt:105)
+	at com.iptvplayer.app.HttpLoginProbe.wait$default(HttpLoginProbe.kt:102)
+	at com.iptvplayer.app.HttpLoginProbe.onStart(HttpLoginProbe.kt:156)
+	at android.app.Instrumentation$InstrumentationThread.run(Instrumentation.java:2248)
+
+istekler: [GET /player_api.php?username=fixture-user&password=fixture-p, GET /player_api.php?username=fixture-user&password=fixture-p, GET /player_api.php?username=fixture-user&password=fixture-p, GET /player_api.php?username=fixture-user&password=fixture-p, GET /player_api.php?username=fixture-user&password=fixture-p, GET /player_api.php?username=fixture-user&password=fixture-p, GET /player_api.php?username=fixture-user&password=fixture-p]
