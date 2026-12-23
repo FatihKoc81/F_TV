@@ -428,7 +428,7 @@ jobs:
                   until("hero after ranked/continue/action regression") { it.heroFocused() }
                   sendStatus(2, Bundle().apply { putString("stream", "Eight equal visible cards, numbered 1–20, half-width Tümünü izle, 21 focus leaves, both horizontal directions, compact nav and unchanged hero/Continue Watching passed.\\n") })
               }
-              
+          
           ''' + s[b:]
           marker="    private fun testFilmTitleVisibility(activity: MainActivity) {"
           assert s.count(marker)==1
@@ -495,7 +495,7 @@ jobs:
                   check(card(key(KeyEvent.KEYCODE_DPAD_LEFT))==CardId(1,20))
                   sendStatus(2, Bundle().apply { putString("stream", "IPTV-only series DOWN and held DOWN never returned to earlier row; end action opens original full list and BACK restores exact end focus.\\n") })
               }
-              
+          
           ''' + marker)
           # Import the opt-in content-free diagnostics for synthetic fixture only.
           rep("import com.iptvplayer.app.ui.TvFocus","import com.iptvplayer.app.ui.TvFocus\nimport com.iptvplayer.app.ui.TvNavDiagnostics")
