@@ -213,7 +213,7 @@ class DownJumpProbe : Instrumentation() {
             val row = rowOf(now)
             if (row != candidate) { candidate = row; since = SystemClock.uptimeMillis() }
             if (row == null) lost++
-            else if (row != path.last() && (SystemClock.uptimeMillis() - since >= 150 || order.indexOf(row) > order.indexOf(path.last()) == down)) {
+            else if (row != path.last() && SystemClock.uptimeMillis() - since >= 150) {
                 val a = order.indexOf(path.last()); val b = order.indexOf(row)
                 if (path.last() != "-" && a >= 0 && (if (down) b < a else b > a)) { jumps++; notes += "$press. basış: seçim ${path.last()} → $row" }
                 path += row
@@ -274,19 +274,6 @@ class DownJumpProbe : Instrumentation() {
         toHero(tab)
     }
 
-    /** Ölçmeden hızlı gezinme: ana iş parçacığının harcadığı işlemci süresi (iki sürüm aynı makinede karşılaştırılır). */
-    private fun perf() {
-        fun cpu(): Long { var t = 0L; runOnMainSync { t = SystemClock.currentThreadTimeMillis() }; return t }
-        for (tab in listOf(Tab.HOME, Tab.FILMS, Tab.SERIES)) {
-            enter(tab)
-            val t0 = cpu()
-            repeat(11) { sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN); SystemClock.sleep(260) }
-            SystemClock.sleep(800)
-            say("ISLEMCI ${tab.name} aşağı=${cpu() - t0} ms son=${rowOf(look())}")
-        }
-        finish(Activity.RESULT_OK, Bundle().apply { putString("stream", "ISLEMCI TAMAM\n") })
-    }
-
     override fun onStart() {
         try {
             serve()
@@ -294,7 +281,6 @@ class DownJumpProbe : Instrumentation() {
             quiet(); seed()
             SystemClock.sleep(7000)
             shot("ana-sayfa")
-            if (mode == "perf") { perf(); return }
             if (mode == "home") {
                 sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN); SystemClock.sleep(900)
                 repeat(7) { sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT); SystemClock.sleep(350) }

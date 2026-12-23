@@ -42,3 +42,10 @@
   Kod: `MainViewModel.animationOnly` — `genreRows` sonunda ve `homeGenres` her atamada (kayıtlı ana sayfa dahil) çalışır.
 - İBRAHİM'de Aksiyon sırasının ilk kartı her zaman Eşref'tir (`app/src/ibrahim/.../Brand.kt` `pinRows`); `homeGenres`
   her atamada ve Kategoriler sayfasında uygulanır. Bu iki kural hiçbir değişiklikle kaldırılmaz/atlanmaz.
+
+## TV ana sayfa şeridi ve kumandayla gezinme (sahip 2026-12-23)
+- Büyük film kartının altında 8 eşit, geniş (yatay) film; sağda tek dar kutu, alt alta TOP / 1000 / TÜMÜ (`TopWideRow`, `topEightGeometry`).
+- "Diziler'de aşağıya basınca ekran zıplıyor": gezinmeye kayıtlı olmayan sıra seçiliyken gecikmeli odak kurtarma sayfayı geri çekiyordu.
+  `BrowsePage`'e eklenen her sıra `trackedRow` ya da `TrackedBlock` ile çizilir. Hiç afişi kalmayan sıra çizilmez.
+- Test: `.github/workflows/tv-gezinme.yml` (Android TV öykünücüsü): `DownJumpProbe` zıplamayı, `TvPopulatedNavigationFixture` gezinmeyi ölçer.
+- 1.0.351-1.0.357 main dışında (verify/ftv-personal-*) yayınlanmıştı; kaynağı 2026-12-23'te main'e alındı. Yayın yalnız main'den yapılır.
