@@ -40,26 +40,55 @@ jobs:
             test -n "${!name:-}" || { echo "Original F TV signing input missing: $name"; exit 1; }
           done
           keyfile="$(mktemp "$RUNNER_TEMP/ftv-personal-key.XXXXXX")"
-          trap 'rm -f "$keyfile"' EXIT
+          test_manifest=app/src/androidTest/AndroidManifest.xml
+          gradle_file=app/build.gradle.kts
+          manifest_backup="$RUNNER_TEMP/ftv-personal-androidTest-manifest.xml"
+          gradle_backup="$RUNNER_TEMP/ftv-personal-build.gradle.kts"
+          cleanup() {
+            rm -f "$keyfile"
+            if test -f "$manifest_backup"; then mv "$manifest_backup" "$test_manifest"; fi
+            if test -f "$gradle_backup"; then cp "$gradle_backup" "$gradle_file"; fi
+          }
+          trap cleanup EXIT
           printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$keyfile"
           unset RELEASE_KEYSTORE_BASE64
           test -s "$keyfile"
           export RELEASE_STORE_FILE="$keyfile"
           chmod +x gradlew
+          mkdir -p verified/test-evidence
+          # AGP generates one instrumentation runner from defaultConfig and may
+          # override a second declaration in a test manifest. Build two separate
+          # test APKs instead; each has exactly the selected generated runner.
+          test -f "$test_manifest"
+          mv "$test_manifest" "$manifest_backup"
+          cp "$gradle_file" "$gradle_backup"
+          grep -Fq 'testInstrumentationRunner = "com.iptvplayer.app.TvPopulatedNavigationFixture"' "$gradle_file"
           ./gradlew --no-daemon :app:testFtvDebugUnitTest :app:assembleFtvRelease :app:assembleFtvDebugAndroidTest -PversionCode=356 -PupdateRepo=FatihKoc81/F_TV
-          mkdir -p verified
           mapfile -t built < <(find app/build/outputs/apk/ftv/release -maxdepth 1 -name '*.apk')
           test "${#built[@]}" -eq 1
           cp "${built[0]}" verified/F-TV-1.0.356-personal.apk
           mapfile -t tests < <(find app/build/outputs/apk/androidTest/ftv/debug -maxdepth 1 -name '*.apk')
           test "${#tests[@]}" -eq 1
+          cp "${tests[0]}" "$RUNNER_TEMP/navigation-unsigned-test.apk"
+
+          sed -i 's/testInstrumentationRunner = "com.iptvplayer.app.TvPopulatedNavigationFixture"/testInstrumentationRunner = "com.iptvplayer.app.PersonalUpgradeFixture"/' "$gradle_file"
+          grep -Fq 'testInstrumentationRunner = "com.iptvplayer.app.PersonalUpgradeFixture"' "$gradle_file"
+          ./gradlew --no-daemon :app:assembleFtvDebugAndroidTest -PversionCode=356 -PupdateRepo=FatihKoc81/F_TV
+          mapfile -t tests < <(find app/build/outputs/apk/androidTest/ftv/debug -maxdepth 1 -name '*.apk')
+          test "${#tests[@]}" -eq 1
+          cp "${tests[0]}" "$RUNNER_TEMP/upgrade-unsigned-test.apk"
+          cp "$gradle_backup" "$gradle_file"
+          mv "$manifest_backup" "$test_manifest"
+
           SIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
-          # Release and instrumentation must have same signature: the test can
-          # seed an actual signed v350 and verify the same data on the signed update.
-          "$SIGNER" sign --ks "$keyfile" --ks-key-alias "$RELEASE_KEY_ALIAS" \
-            --ks-pass env:RELEASE_STORE_PASSWORD --key-pass env:RELEASE_KEY_PASSWORD \
-            --out verified/personal-instrumentation.apk "${tests[0]}"
-          for p in verified/F-TV-1.0.356-personal.apk verified/personal-instrumentation.apk; do
+          # Both test APKs and the release have the original 350 signature.
+          # Only the release APK is uploaded after CI passes.
+          for test_kind in navigation upgrade; do
+            "$SIGNER" sign --ks "$keyfile" --ks-key-alias "$RELEASE_KEY_ALIAS" \
+              --ks-pass env:RELEASE_STORE_PASSWORD --key-pass env:RELEASE_KEY_PASSWORD \
+              --out "verified/personal-${test_kind}-instrumentation.apk" "$RUNNER_TEMP/${test_kind}-unsigned-test.apk"
+          done
+          for p in verified/F-TV-1.0.356-personal.apk verified/personal-navigation-instrumentation.apk verified/personal-upgrade-instrumentation.apk; do
             "$SIGNER" verify --print-certs "$p" > "$RUNNER_TEMP/ftv-cert.txt"
             grep -Fiqx "Signer #1 certificate SHA-256 digest: $EXPECTED_CERT" "$RUNNER_TEMP/ftv-cert.txt" || {
               echo "Signing certificate differs from the installed v350; refusing artifact"
@@ -69,13 +98,22 @@ jobs:
           done
           AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
           "$AAPT" dump badging verified/F-TV-1.0.356-personal.apk > verified/manifest-summary.txt
-          grep -Fq "package: name='com.iptvplayer.app' versionCode='356' versionName='1.0.356'" verified/manifest-summary.txt
-          grep -Fq "sdkVersion:'21'" verified/manifest-summary.txt
-          "$AAPT" dump xmltree verified/F-TV-1.0.356-personal.apk AndroidManifest.xml > "$RUNNER_TEMP/ftv-manifest.txt"
-          grep -Fq 'android.intent.category.LEANBACK_LAUNCHER' "$RUNNER_TEMP/ftv-manifest.txt"
-          "$AAPT" dump xmltree verified/personal-instrumentation.apk AndroidManifest.xml > "$RUNNER_TEMP/ftv-runners.txt"
-          grep -Fq 'com.iptvplayer.app.PersonalUpgradeFixture' "$RUNNER_TEMP/ftv-runners.txt"
-          grep -Fq 'com.iptvplayer.app.TvPopulatedNavigationFixture' "$RUNNER_TEMP/ftv-runners.txt"
+          grep -Fq "package: name='com.iptvplayer.app' versionCode='356' versionName='1.0.356'" verified/manifest-summary.txt || { echo "Unexpected F TV package/version"; exit 1; }
+          grep -Fq "sdkVersion:'21'" verified/manifest-summary.txt || { echo "Unexpected F TV minimum SDK"; exit 1; }
+          grep -Fq "leanback-launchable-activity: name='com.iptvplayer.app.MainActivity'" verified/manifest-summary.txt || { echo "Android TV launcher missing"; exit 1; }
+          "$AAPT" dump xmltree verified/F-TV-1.0.356-personal.apk AndroidManifest.xml > verified/test-evidence/product-manifest.txt
+          grep -Fq 'android.intent.category.LEANBACK_LAUNCHER' verified/test-evidence/product-manifest.txt || { echo "Android TV launcher manifest category missing"; exit 1; }
+          for pair in navigation:TvPopulatedNavigationFixture upgrade:PersonalUpgradeFixture; do
+            test_kind="${pair%%:*}"
+            runner="com.iptvplayer.app.${pair#*:}"
+            runner_manifest="verified/test-evidence/runner-${test_kind}.txt"
+            "$AAPT" dump xmltree "verified/personal-${test_kind}-instrumentation.apk" AndroidManifest.xml > "$runner_manifest"
+            echo "Verifying generated runner $runner for $test_kind (target: com.iptvplayer.app)"
+            sed -n '/E: instrumentation/,/E: /p' "$runner_manifest"
+            grep -Fq "$runner" "$runner_manifest" || { echo "Expected generated runner missing: $runner"; exit 1; }
+            grep -Eq 'android:targetPackage[^=]*="com[.]iptvplayer[.]app"' "$runner_manifest" || { echo "Wrong or missing instrumentation target"; exit 1; }
+            test "$(grep -c 'E: instrumentation ' "$runner_manifest")" -eq 1 || { echo "Expected exactly one runner per APK"; exit 1; }
+          done
           sha256sum verified/F-TV-1.0.356-personal.apk
       - name: Fetch the exact original 350 and validate its signing identity
         shell: bash
@@ -86,6 +124,25 @@ jobs:
           printf '%s  %s\n' "$OLD_SHA" verified/F-TV-350.apk | sha256sum --check
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs verified/F-TV-350.apk > "$RUNNER_TEMP/ftv-original-cert.txt"
           grep -Fiqx "Signer #1 certificate SHA-256 digest: $EXPECTED_CERT" "$RUNNER_TEMP/ftv-original-cert.txt"
+      - name: Prepare the two-runner version of the existing emulator script
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          src = Path("tools/smoke-personal-356.sh").read_text()
+          old = "TEST=verified/personal-instrumentation.apk"
+          assert src.count(old) == 1
+          src = src.replace(old, "UPGRADE_TEST=verified/personal-upgrade-instrumentation.apk\nNAVIGATION_TEST=verified/personal-navigation-instrumentation.apk")
+          old = 'adb install -r "$TEST"'
+          assert src.count(old) == 1
+          src = src.replace(old, 'adb install -r "$UPGRADE_TEST"')
+          old = next(line for line in src.splitlines() if 'Clean synthetic D-pad test configuration ready.' in line)
+          assert src.count(old) == 1
+          src = src.replace(old, old + '\n# Replace only the dedicated test package; target data remains.\nadb install -r "$NAVIGATION_TEST"')
+          Path("verified/smoke-personal-356-two-runners.sh").write_text(src)
+          PY
+          bash -n verified/smoke-personal-356-two-runners.sh
       - name: Enable Android TV emulator KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -102,7 +159,7 @@ jobs:
           emulator-boot-timeout: 300
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save
-          script: bash tools/smoke-personal-356.sh
+          script: bash verified/smoke-personal-356-two-runners.sh
       - name: Upload independently captured emulator test evidence
         if: always()
         uses: actions/upload-artifact@v4
