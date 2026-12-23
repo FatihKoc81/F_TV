@@ -4,7 +4,8 @@
 set -u
 HAL="$1"; PKG=com.iptvplayer.app; T="$PKG.test"; OUT=out/kanit; RC=0
 mkdir -p "$OUT"
-adb shell cmd connectivity airplane-mode enable; adb shell svc wifi disable
+# Yalnız gezinme testi ağsız: resim yükleyici çevrimdışıyken ölçümün yerel afiş sunucusuna da gitmez
+[ "$HAL" = gezinme ] && { adb shell cmd connectivity airplane-mode enable; adb shell svc wifi disable; }
 adb shell wm dismiss-keyguard
 pull() { for f in $(adb shell run-as $PKG ls cache 2>/dev/null | tr -d '\r' | grep '^ftv-fixture-'); do adb exec-out run-as $PKG cat "cache/$f" > "$OUT/$f"; done; }
 fresh() { adb shell am force-stop $PKG; adb shell pm clear $PKG >/dev/null; }

@@ -132,6 +132,7 @@ class DownJumpProbe : Instrumentation() {
 
     private fun seed() = runOnMainSync {
         val vm = vm()
+        vm.message = null
         for (name in listOf("homeLive", "homeMovieChannels", "homeSeries", "youtubeFilms", "freeFilms", "freeSeries", "steamyFilms"))
             set(vm, name, emptyList<Channel>())
         set(vm, "composing", false); set(vm, "catalogTimedOut", false)

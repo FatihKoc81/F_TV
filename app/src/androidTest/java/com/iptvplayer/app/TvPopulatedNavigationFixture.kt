@@ -308,7 +308,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         // Sahip 2026-12-23: sekiz kart aynı boyda ve yatay, aralıklar eşit; şerit büyük kartla aynı hizada; kutu alt alta TOP/1000/TÜMÜ
         val cards=(0 until 8).map { requireNotNull(visible["ftv_top1000_card_"+it]).bounds }
         check(cards.all { kotlin.math.abs(it.width()-cards[0].width())<=1 && it.height()==cards[0].height() && it.top==cards[0].top }) { "Cards differ in size: $cards" }
-        check(cards[0].width() > cards[0].height()*1.4) { "Cards are not wide-screen shaped: ${cards[0]}" }
+        check(cards[0].width() > cards[0].height()*1.35) { "Cards are not wide-screen shaped: ${cards[0]}" }
         val allNode=requireNotNull(tagged()["ftv_top1000_all"])
         val all=allNode.bounds
         val gaps=cards.zipWithNext().map { (a,b) -> b.left-a.right } + (all.left-cards.last().right)

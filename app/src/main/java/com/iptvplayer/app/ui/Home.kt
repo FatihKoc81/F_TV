@@ -1369,15 +1369,17 @@ private const val STEAMY_TITLE = "Tutkulu filmler"
 
 /**
  * TV ana sayfa şeridi (sahip 2026-12-23): 8 eşit geniş ekran film, sağda dar TOP / 1000 / TÜMÜ kutusu. Şeridin iki ucu büyük
- * film kartının kenarlarıyla ([edge]) aynı hizada; tüm aralıklar eşit. Kart eni tam dp: yuvarlama 8. kartı kesemez, artan pay kutunundur.
+ * film kartının kenarlarıyla ([edge]) aynı hizada; tüm aralıklar eşit. Ölçüler tam piksele
+ * indirilir: yuvarlama 8. kartı kesemez, artan pay kutunundur.
  */
 internal data class TopEightGeometry(val cardWidth: Dp, val gap: Dp, val panelWidth: Dp, val edge: Dp)
 internal const val TOP_STRIP_FILMS = 8
-internal fun topEightGeometry(screenW: Dp): TopEightGeometry {
+internal fun topEightGeometry(screenW: Dp, density: Float): TopEightGeometry {
+    fun whole(d: Dp) = (kotlin.math.floor(d.value * density).coerceAtLeast(1f) / density).dp
     val edge = 12.dp
-    val gap = 6.dp
+    val gap = whole(6.dp)
     val room = screenW - edge * 2 - gap * TOP_STRIP_FILMS
-    val card = kotlin.math.floor((room - 42.dp).value / TOP_STRIP_FILMS).coerceAtLeast(1f).dp
+    val card = whole((room - 44.dp) / TOP_STRIP_FILMS)
     return TopEightGeometry(card, gap, room - card * TOP_STRIP_FILMS, edge)
 }
 
@@ -1411,7 +1413,7 @@ private fun TopWideRow(list: List<Channel>, pad: Dp, rowHeight: Dp, firstFocus: 
     val pv = NoPoster.version
     // Açılış koruması (2026-12-20): aynı adres iki kez gelirse sıra çökmesin (kimlikler benzersiz olmalı)
     val shown = remember(list, pv) { list.withPosters().filter { it.backdrop != null }.distinctBy { it.url }.take(TOP_STRIP_FILMS) }
-    val geometry = topEightGeometry(screenW)
+    val geometry = topEightGeometry(screenW, androidx.compose.ui.platform.LocalDensity.current.density)
     val gap = geometry.gap
     val labelW = geometry.panelWidth
     val cardW = geometry.cardWidth
@@ -2568,7 +2570,7 @@ private fun EmptyPersonalTopRow(wide: Boolean, pad: Dp, height: Dp, focus: Focus
     val shape = RoundedCornerShape(if (wide) 12.dp else 6.dp)
     if (wide) {
         val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
-        val geometry = topEightGeometry(screenW)
+        val geometry = topEightGeometry(screenW, androidx.compose.ui.platform.LocalDensity.current.density)
         val gap = geometry.gap
         val labelW = geometry.panelWidth
         Row(Modifier.fillMaxWidth().padding(horizontal = geometry.edge, vertical = 3.dp).height(height),
