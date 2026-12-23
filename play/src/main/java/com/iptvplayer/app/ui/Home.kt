@@ -1331,7 +1331,7 @@ private fun HeroCard(c: Channel, wide: Boolean, height: Dp, pad: Dp, focus: Focu
             }
             Spacer(Modifier.height(if (wide) 20.dp else 10.dp))
             Row(Modifier.focusProperties { this.down = down }.onFocusChanged { onFocused(it.hasFocus) }
-                .then(if (wide) Modifier.focusGroup() else Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState())),
+                .then(if (wide) Modifier.wrapContentWidth(Alignment.Start, unbounded = true).focusGroup() else Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState())),
                 horizontalArrangement = Arrangement.spacedBy(if (wide) 12.dp else 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Button(onClick = onPlay, modifier = Modifier.focusRequester(focus)
@@ -1588,9 +1588,10 @@ private fun TopWideRow(list: List<Channel>, pad: Dp, rowHeight: Dp, firstFocus: 
                     .tvCard(outline = false, shape = shape, focusScale = 1f, focusShadow = 0.dp, onClick = onAll)
                     .border(1.dp, Accent1, shape).background(Brush.verticalGradient(listOf(Color(0xFF2A0A0E), Color(0xFF111111)))),
                     contentAlignment = Alignment.Center) {
-                    Text("Tümünü izle", color = Color.White, fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center, fontSize = 13.sp, maxLines = 2,
-                        modifier = Modifier.padding(horizontal = 4.dp))
+                    // Kelime ortasından bölünmesin ("Tümün-ü"): iki satır elle ayrılır, yazı kutuya göre küçülür
+                    val label = with(androidx.compose.ui.platform.LocalDensity.current) { (cardW / 2 * 0.2f).coerceIn(9.dp, 14.dp).toSp() }
+                    Text("Tümünü\nizle", color = Color.White, fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center, fontSize = label, lineHeight = label * 1.35f, maxLines = 2, softWrap = false)
                 }
             }
         }

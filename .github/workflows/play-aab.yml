@@ -175,6 +175,14 @@ jobs:
       - name: Sürüme koy
         env:
           GH_TOKEN: ${{ github.token }}
+          MESAJ: ${{ github.event.head_commit.message }}
         run: |
+          # Henüz teslim edilmemiş aynı numara yalnız "[yenile]" yazılan gönderimle değiştirilir; yoksa numara artırılır
+          if gh release view "$ETIKET" -R "${{ github.repository }}" >/dev/null 2>&1; then
+            case "$MESAJ" in *"[yenile]"*) ;; *) echo "::error::$ETIKET zaten var, sürüm numarasını artır"; exit 1 ;; esac
+            gh release upload "$ETIKET" "$AAB" --clobber -R "${{ github.repository }}"
+            gh api -X PATCH "repos/${{ github.repository }}/git/refs/tags/$ETIKET" -f sha="${{ github.sha }}" -F force=true
+            exit 0
+          fi
           gh release create "$ETIKET" "$AAB" -R "${{ github.repository }}" --target "${{ github.sha }}" --latest=false \
             --title "F TV Play ${{ needs.derle.outputs.ad }}" --notes "Google Play Console'a yüklenecek paket (com.fatihkoc.ftvplayer). Telefona doğrudan kurulmaz."
