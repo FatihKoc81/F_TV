@@ -40,11 +40,21 @@ class MainActivity : ComponentActivity() {
             }
             return true
         }
+        if (event.action == android.view.KeyEvent.ACTION_DOWN &&
+            (event.keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN || event.keyCode == android.view.KeyEvent.KEYCODE_DPAD_UP) &&
+            (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK) ==
+                android.content.res.Configuration.UI_MODE_TYPE_TELEVISION) {
+            val down = event.keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN
+            deferTvFocusRecovery(down)
+            if (down && !vm.searchOpen && !vm.settingsOpen && !vm.updateDialog && vm.details == null && !vm.showStudio &&
+                vm.message == null && vm.updateMessage == null && !com.iptvplayer.app.ui.TvFocus.navFocused &&
+                com.iptvplayer.app.ui.TvFocus.populatedHeroDown?.invoke() == true) return true
+        }
         // Kumanda (2026-11-30): ekranda hiçbir şey seçili değilken ok/OK tuşu boşa gitmesin;
         // aşağı ok ilk sıranın ilk filmine, diğerleri büyük filmin Oynat düğmesine götürür
         // Üst bardan aşağı ok: her zaman büyük filme (ana sayfa) ya da ilk kanala (Canlı TV) iner
         if (event.action == android.view.KeyEvent.ACTION_DOWN && event.keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN &&
-            com.iptvplayer.app.ui.TvFocus.navFocused && vm.details == null && !vm.searchOpen && com.iptvplayer.app.ui.TvFocus.navDown()) return true
+            com.iptvplayer.app.ui.TvFocus.navFocused && vm.details == null && !vm.searchOpen && !vm.settingsOpen && !vm.updateDialog && com.iptvplayer.app.ui.TvFocus.navDown()) return true
         if (event.action == android.view.KeyEvent.ACTION_DOWN && !com.iptvplayer.app.ui.TvFocus.anyFocus) {
             val down = event.keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN
             val nav = down || event.keyCode == android.view.KeyEvent.KEYCODE_DPAD_UP || event.keyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT ||
@@ -55,12 +65,32 @@ class MainActivity : ComponentActivity() {
         return super.dispatchKeyEvent(event)
     }
 
+    private var tvRecovery: Runnable? = null
+    private fun deferTvFocusRecovery(down: Boolean) {
+        val view = window.decorView
+        tvRecovery?.let(view::removeCallbacks)
+        val task = Runnable {
+            if (!isFinishing && !isDestroyed && appStarted && hasWindowFocus() &&
+                !vm.searchOpen && !vm.settingsOpen && !vm.updateDialog && vm.details == null && !vm.showStudio &&
+                vm.message == null && vm.updateMessage == null) {
+                com.iptvplayer.app.ui.TvFocus.recoverAfterVertical(down)
+            }
+        }
+        tvRecovery = task
+        // Native and Compose focus can both be unsettled during the lazy scroll.
+        view.postDelayed(task, 300)
+        view.postDelayed(task, 650)
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (!appStarted) return
         // Pencere odağı gelince (açılış / geri dönüş) seçici büyük filme
         if (hasFocus && vm.details == null && !vm.searchOpen && !vm.settingsOpen)
-            window.decorView.postDelayed({ com.iptvplayer.app.ui.TvFocus.recover(false) }, 250)
+            window.decorView.postDelayed({
+                if (!com.iptvplayer.app.ui.TvFocus.anyFocus && vm.details == null && !vm.searchOpen && !vm.settingsOpen)
+                    com.iptvplayer.app.ui.TvFocus.recover(false)
+            }, 250)
     }
 
     override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent?): Boolean {
@@ -142,6 +172,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        tvRecovery?.let(window.decorView::removeCallbacks)
+        tvRecovery = null
         super.onDestroy()
         // Kapanan ekranın odak bağlantıları bırakılır: yoksa eski ekran ve tüm katalog bellekte kalıp ikinci açılışta TV'nin
         // belleği iki katalog taşıyordu
@@ -168,3 +200,4 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
+

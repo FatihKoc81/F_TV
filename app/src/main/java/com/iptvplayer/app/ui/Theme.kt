@@ -70,10 +70,11 @@ fun Modifier.tvCard(
     outline: Boolean = true,
     shape: Shape = RoundedCornerShape(16.dp),
     onLongClick: (() -> Unit)? = null,
+    focusScale: Float = 1.08f,
     onClick: () -> Unit,
 ): Modifier {
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(if (focused) 1.08f else 1f, label = "scale")
+    val scale by animateFloatAsState(if (focused) focusScale else 1f, label = "scale")
     val borderColor = when {
         focused -> Color.White
         selected -> Color.White.copy(alpha = 0.35f)
@@ -88,3 +89,4 @@ fun Modifier.tvCard(
         .clip(shape)
         .combinedClickable(onLongClick = onLongClick, onClick = onClick)
 }
+
