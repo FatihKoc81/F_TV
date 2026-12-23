@@ -28,7 +28,7 @@ jobs:
         with:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
       - uses: gradle/actions/setup-gradle@v4
-      - name: Verify isolated source and prepare artifact
+      - name: Verify isolated source and prepare artifact (catalogue reset)
         run: |
           set -euo pipefail
           git diff --check d563f03712b72881185aec5bd586fe1eda2c43a4 HEAD

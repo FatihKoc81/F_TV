@@ -633,6 +633,8 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             vm.selectTab(com.iptvplayer.app.ui.Tab.HOME)
         }
         var focused = settledFocus("home with real saved duplicate series history")
+        if (!focused.heroFocused() && focused.focus?.bounds?.top?.let { it < 100 } == true)
+            focused = key(KeyEvent.KEYCODE_DPAD_DOWN)
         repeat(10) { if (!focused.heroFocused()) focused = key(KeyEvent.KEYCODE_DPAD_UP) }
         check(focused.heroFocused())
         focused = key(KeyEvent.KEYCODE_DPAD_DOWN)

@@ -515,7 +515,9 @@ internal fun ChannelsScreen(vm: MainViewModel, playlist: Playlist) {
                     ) {
                         items(groups) { g -> GroupItem(g, g == vm.selectedGroup, Modifier.fillMaxWidth()) { vm.selectedGroup = g } }
                     }
-                    ChannelGrid(visible, vm, play, { menuFor = it }, Modifier.weight(1f))
+                    androidx.compose.runtime.key(playlist.id) {
+                        ChannelGrid(visible, vm, play, { menuFor = it }, Modifier.weight(1f))
+                    }
                 }
             } else {
                 if (!inline) LazyRow(
@@ -524,7 +526,9 @@ internal fun ChannelsScreen(vm: MainViewModel, playlist: Playlist) {
                 ) {
                     items(groups) { g -> GroupItem(g, g == vm.selectedGroup) { vm.selectedGroup = g } }
                 }
-                ChannelGrid(visible, vm, play, { menuFor = it }, Modifier.weight(1f))
+                androidx.compose.runtime.key(playlist.id) {
+                        ChannelGrid(visible, vm, play, { menuFor = it }, Modifier.weight(1f))
+                    }
             }
         }
     }
