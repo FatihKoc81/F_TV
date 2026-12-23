@@ -154,18 +154,21 @@ fun App(vm: MainViewModel) {
             screenH = maxHeight
             // Kumanda odağı: tanıtım kartının Oynat düğmesi (üst bardan aşağı basınca da buraya gelir)
             var measuredTvNavHeightPx by remember { mutableIntStateOf(0) }
+            var measuredTvPillBottomPx by remember { mutableIntStateOf(0) }
             val navDensity = androidx.compose.ui.platform.LocalDensity.current
             val tvListInset = if (wide) with(navDensity) { measuredTvNavHeightPx.toDp() } + 8.dp else 0.dp
+            val tvMovieInset = if (wide) with(navDensity) { measuredTvPillBottomPx.toDp() } + TV_MOVIE_CATALOGUE_GAP else 0.dp
             val heroFocus = remember { FocusRequester() }
             val heroReady = remember { mutableStateOf(false) }
             val firstItem = remember { FocusRequester() to mutableStateOf(false) }
             TvFocus.fallback = firstItem.first
             TvFocus.fallbackReady = { firstItem.second.value }
             androidx.compose.runtime.CompositionLocalProvider(LocalFirstItemFocus provides firstItem) {
-                TabContent(vm, wide, heroH, heroFocus, heroReady, tvListInset)
+                TabContent(vm, wide, heroH, heroFocus, heroReady, tvListInset, tvMovieInset)
             }
             TopNav(vm, wide, onSettings = { showSettings = true }, onHelp = { showHelp = true },
                 onMeasured = { if (wide) measuredTvNavHeightPx = it },
+                 onPillBottomMeasured = { if (wide) measuredTvPillBottomPx = it },
                 down = when {
                     vm.details != null || vm.searchOpen -> FocusRequester.Default
                     heroReady.value -> heroFocus
@@ -197,11 +200,13 @@ fun App(vm: MainViewModel) {
 }
 
 @Composable
-private fun TabContent(vm: MainViewModel, wide: Boolean, heroH: Dp, heroFocus: FocusRequester, heroReady: androidx.compose.runtime.MutableState<Boolean>, tvListInset: Dp) {
+private fun TabContent(vm: MainViewModel, wide: Boolean, heroH: Dp, heroFocus: FocusRequester, heroReady: androidx.compose.runtime.MutableState<Boolean>, tvListInset: Dp, tvMovieInset: Dp) {
     val open = vm.openPlaylist
     // Şeffaf barın altında kalmasın diye tanıtım alanı olmayan sayfalar bar yüksekliği kadar aşağıdan başlar
     val listStats = wide && vm.tab == Tab.LISTS && open == null
-    val inset = if (listStats) maxOf(navHeight(wide) + 8.dp, tvListInset) else navHeight(wide)
+    val movieCatalogue = open != null && isTvMovieCatalogue(vm, wide)
+    val inset = if (movieCatalogue) maxOf(navHeight(wide), tvMovieInset)
+        else if (listStats) maxOf(navHeight(wide) + 8.dp, tvListInset) else navHeight(wide)
     val below = Modifier.fillMaxSize().padding(top = inset)
     when {
         open == null && (vm.tab == Tab.HOME || vm.tab == Tab.FILMS || vm.tab == Tab.SERIES) -> {
@@ -346,7 +351,7 @@ private val LocalRowSnap = androidx.compose.runtime.staticCompositionLocalOf<(an
 
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
-private fun TopNav(vm: MainViewModel, wide: Boolean, onSettings: () -> Unit, onHelp: () -> Unit, down: FocusRequester, onMeasured: (Int) -> Unit = {}) {
+private fun TopNav(vm: MainViewModel, wide: Boolean, onSettings: () -> Unit, onHelp: () -> Unit, down: FocusRequester, onMeasured: (Int) -> Unit = {}, onPillBottomMeasured: (Int) -> Unit = {}) {
     // Sahibin tasarımı (2026-12-12): logo | ara + mikrofon tek kapsülde | kırmızı seçili sekmeler kapsülü; sağdaki simgeler yok
     // (Ayarlar logo menüsünde, Listem sekmelerde)
     val navDown = Modifier.focusProperties { this.down = down }
@@ -383,7 +388,10 @@ private fun TopNav(vm: MainViewModel, wide: Boolean, onSettings: () -> Unit, onH
         fun tab(t: Tab, slot: Modifier = Modifier) {
             val sel = vm.tab == t
             Row(
-                slot.then(if (wide) Modifier.height(35.dp).testTag("ftv_tv_nav_" + t.name) else Modifier)
+                slot.then(if (wide) Modifier.height(35.dp).testTag("ftv_tv_nav_" + t.name)
+                    .then(if (t == Tab.FILMS) Modifier.onGloballyPositioned {
+                        onPillBottomMeasured(kotlin.math.round(it.positionInRoot().y + it.size.height).toInt())
+                    } else Modifier) else Modifier)
                     .then(if (wide && sel) Modifier.shadow(14.dp, pill, ambientColor = Accent1, spotColor = Accent1) else Modifier)
                     .then(navDown.tvCard(outline = false, shape = pill, focusScale = if (wide) 1f else 1.08f, focusShadow = if (wide) 8.dp else 20.dp) { vm.selectTab(t) })
                     // TV: her sekme ayrı koyu kapsül, seçili olan parlak kırmızı (sahibin tasarımı 2026-12-15)
@@ -403,8 +411,8 @@ private fun TopNav(vm: MainViewModel, wide: Boolean, onSettings: () -> Unit, onH
         // TV: sekme kapsülü sağ kenara kadar uzar, sekmeler eşit aralıklı; Listem logo menüsünde (sahibin tasarımı 2026-12-12)
         if (wide) Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            val widths = listOf(255f, 210f, 210f, 235f, 275f)
-            NAV_TABS.filter { it != Tab.LISTS }.forEachIndexed { index, t -> tab(t, Modifier.weight(widths[index])) }
+            val tabs = NAV_TABS.filter { it != Tab.LISTS && it != Tab.HOME }
+            tabs.forEach { t -> tab(t, Modifier.weight(1f)) }
         }
         else LazyRow(
             Modifier.weight(1f, fill = false).then(pillMod),
@@ -431,12 +439,37 @@ private fun LogoMenu(vm: MainViewModel, wide: Boolean, onSettings: () -> Unit, o
     var open by remember { mutableStateOf(false) }
     var add by remember { mutableStateOf<Boolean?>(null) } // true = Xtream, false = M3U
     Box {
-        Row(
+        if (wide) Row(verticalAlignment = Alignment.CenterVertically) {
+            // Consume TV centre/enter down and up together so a held key cannot
+            // accidentally navigate HOME when the settings screen closes.
+            Box(Modifier.testTag("ftv_tv_logo_home")
+                .semantics { contentDescription = "Ana Sayfa" }
+                .onPreviewKeyEvent { event ->
+                    val key = event.nativeKeyEvent
+                    if (key.keyCode !in listOf(android.view.KeyEvent.KEYCODE_DPAD_CENTER, android.view.KeyEvent.KEYCODE_ENTER,
+                            android.view.KeyEvent.KEYCODE_NUMPAD_ENTER)) return@onPreviewKeyEvent false
+                    if (key.action == android.view.KeyEvent.ACTION_UP && !key.isCanceled) {
+                        if (key.eventTime - key.downTime >= android.view.ViewConfiguration.getLongPressTimeout()) {
+                            vm.settingsOpen = true; vm.settingsPage = null
+                        } else vm.selectTab(Tab.HOME)
+                    }
+                    true
+                }
+                .tvCard(outline = false, shape = RoundedCornerShape(14.dp), focusScale = 1f, focusShadow = 0.dp,
+                    onLongClick = { vm.settingsOpen = true; vm.settingsPage = null }) {
+                    vm.selectTab(Tab.HOME)
+                }.padding(3.dp)) { Logo(40) }
+            Box(Modifier.testTag("ftv_tv_logo_menu")
+                .tvCard(outline = false, shape = RoundedCornerShape(10.dp), focusScale = 1f, focusShadow = 0.dp) { open = true }
+                .padding(3.dp)) {
+                Icon(Icons.Rounded.ArrowDropDown, "Menü", tint = Color.White)
+            }
+        } else Row(
             Modifier.tvCard(outline = false, shape = RoundedCornerShape(14.dp)) { open = true }
                 .padding(3.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Logo(if (wide) 40 else 32)
+            Logo(32)
             Icon(Icons.Rounded.ArrowDropDown, "Menü", tint = Color.White)
         }
         androidx.compose.material3.DropdownMenu(

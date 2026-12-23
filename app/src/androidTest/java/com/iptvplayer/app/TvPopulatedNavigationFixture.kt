@@ -311,7 +311,9 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         }
         check(visible.values.map{it.bounds.width()}.distinct().size<=2 && lastBounds.right-firstBounds.left>=1850)
         check(tags["ftv_top1000_upper"]==null && tags["ftv_top1000_all"]==null && tags["ftv_top1000_end"]==null)
-        val navs=listOf("HOME","FILMS","SERIES","LIVE","CATEGORIES").map { requireNotNull(tags["ftv_tv_nav_"+it]).bounds }
+        val navs=listOf("FILMS","SERIES","LIVE","CATEGORIES").map { requireNotNull(tags["ftv_tv_nav_"+it]).bounds }
+        check(tags["ftv_tv_nav_HOME"] == null && tags["ftv_tv_logo_home"] != null && tags["ftv_tv_logo_menu"] != null)
+        check(navs.maxOf { it.width() } - navs.minOf { it.width() } <= 2) { "Unequal four TV navigation pills: $navs" }
         for (i in 0 until navs.lastIndex) {
             val gap=navs[i+1].left-navs[i].right
             check(gap in 2..10) { "Nav pill gap is not compact: $gap; $navs" }
@@ -515,7 +517,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         sendStatus(2, Bundle().apply { putString("stream", "TV film grid duplicate titles hidden; accessible titles and year/rating retained.\n") })
     }
 
-    private fun testLargeCategoryGrid(activity: MainActivity) {
+    private fun testLargeCategoryGrid(activity: MainActivity, movie: Boolean = false) {
         // Same openAll route used by the category/Tümü buttons, with the populated
         // 96-title synthetic catalog (no accounts, network streams, or real IPTV).
         runOnMainSync {
@@ -525,7 +527,8 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                     url = "archive-series://fixture/$index", kind = "series")
             }
             check(series.size >= 32 && series.all { it.isSeries && it.isVod })
-            vm.openAll("Fixture Dizileri", series, inTab = com.iptvplayer.app.ui.Tab.SERIES)
+            if (movie) vm.openAll("En yüksek puanlı filmler", vm.allFilms, inTab = com.iptvplayer.app.ui.Tab.FILMS)
+            else vm.openAll("Fixture Dizileri", series, inTab = com.iptvplayer.app.ui.Tab.SERIES)
         }
         val deadline = SystemClock.elapsedRealtime() + 5000L
         var view = gridScene()
@@ -556,8 +559,16 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         check((0 until 8).all { c -> rows.all { kotlin.math.abs(it[c].bounds.left - rows.first()[c].bounds.left) <= 2 } }) {
             "The eight columns are not aligned: $rows"
         }
-        // Capture physical rendering before selecting or scrolling a card.
-        screenshotEvidence("category-8x3", scene())
+        // Compare actual clipped semantic bounds of the first row, filter chip and nav pill.
+        if (movie) {
+            val tags = tagged()
+            val nav = requireNotNull(tags["ftv_tv_nav_FILMS"]).bounds
+            val filter = requireNotNull(tags["ftv_tv_movie_filter_all"]).bounds
+            val navGap = filter.top - nav.bottom
+            val gridGap = rows.first().first().bounds.top - filter.bottom
+            check(navGap >= 10 && kotlin.math.abs(navGap - gridGap) <= 2) { "Movie catalogue gaps asymmetric: nav=$navGap grid=$gridGap nav=$nav filter=$filter first=${rows.first().first().bounds}" }
+            screenshotEvidence("movie-catalogue-8x3-symmetric", scene())
+        } else screenshotEvidence("category-8x3", scene())
 
         // Start from the app's real first-item target, then use physical D-pad
         // movements; DOWN must cross rows and scroll beyond the first 24 posters.
@@ -584,9 +595,55 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             waitIndex(i)
         }
         check(24 in gridScene().visible) { "D-pad did not scroll the fourth row into view" }
+        if (movie) screenshotEvidence("movie-catalogue-row4", scene())
         sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_UP)
         waitIndex(16)
-        sendStatus(2, Bundle().apply { putString("stream", "TV category grid verified: 8 columns, 3 fully visible rows, fourth row initially hidden; hardware D-pad scrolled to item 24 and returned.\n") })
+        sendStatus(2, Bundle().apply { putString("stream", if (movie)
+            "TV movie catalogue verified: exact 8x3, symmetric measured gaps, fourth row hidden then scrolled and returned.\n"
+            else "TV category grid verified: 8 columns, 3 fully visible rows, fourth row initially hidden; hardware D-pad scrolled to item 24 and returned.\n") })
+    }
+
+    private fun testLogoHomeAndSettings(activity: MainActivity) {
+        lateinit var vm: MainViewModel
+        runOnMainSync { vm = ViewModelProvider(activity)[MainViewModel::class.java] }
+        fun selectFilmAndFocusLogo() {
+            runOnMainSync { vm.selectTab(com.iptvplayer.app.ui.Tab.FILMS) }
+            val logo = requireNotNull(tagged()["ftv_tv_logo_home"]).bounds
+            var focus = settledFocus("film before logo navigation")
+            // Reach header from content, then move left across search/account.
+            repeat(10) {
+                if (focus.focus?.bounds?.let { it.top < logo.bottom && it.bottom <= logo.bottom + 8 } != true)
+                    focus = key(KeyEvent.KEYCODE_DPAD_UP)
+            }
+            repeat(10) {
+                if (focus.focus?.bounds?.let { logo.contains(it.centerX(), it.centerY()) } != true)
+                    focus = key(KeyEvent.KEYCODE_DPAD_LEFT)
+            }
+            check(focus.focus?.bounds?.let { logo.contains(it.centerX(), it.centerY()) } == true) { "TV logo not reachable: ${focus.focus}" }
+        }
+        selectFilmAndFocusLogo()
+        sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+        var atHome = false
+        val deadline = SystemClock.elapsedRealtime() + 5000
+        while (!atHome && SystemClock.elapsedRealtime() < deadline) {
+            runOnMainSync { atHome = vm.tab == com.iptvplayer.app.ui.Tab.HOME && !vm.settingsOpen }
+            if (!atHome) SystemClock.sleep(125)
+        }
+        check(atHome) { "Short TV logo click did not navigate directly home" }
+        selectFilmAndFocusLogo()
+        val start = SystemClock.uptimeMillis()
+        sendKeySync(KeyEvent(start,start,KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_DPAD_CENTER,0))
+        SystemClock.sleep(android.view.ViewConfiguration.getLongPressTimeout().toLong() + 250)
+        sendKeySync(KeyEvent(start,SystemClock.uptimeMillis(),KeyEvent.ACTION_UP,KeyEvent.KEYCODE_DPAD_CENTER,0))
+        var settings = false
+        val limit = SystemClock.elapsedRealtime() + 5000
+        while (!settings && SystemClock.elapsedRealtime() < limit) {
+            runOnMainSync { settings = vm.settingsOpen && vm.tab == com.iptvplayer.app.ui.Tab.FILMS }
+            if (!settings) SystemClock.sleep(125)
+        }
+        check(settings) { "Held logo did not open settings directly, or also navigated home" }
+        screenshotEvidence("logo-long-press-settings", scene())
+        sendStatus(2, Bundle().apply { putString("stream", "TV logo physical short CENTER opened Home, held CENTER opened Settings without Home.\n") })
     }
 
     private var staleAccessibilitySamples = 0
@@ -900,10 +957,12 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             repeat(14) { if (!returned.heroFocused()) returned = key(KeyEvent.KEYCODE_DPAD_UP) }
             check(returned.heroFocused()) { "Remote did not recover hero after actual card selection and BACK" }
             testFilmTitleVisibility(activity)
+            testLargeCategoryGrid(activity, movie = true)
             testLargeCategoryGrid(activity)
             testStatsNavbarGap(activity)
             testBrowseTabNoBounce(activity)
             testHeldSeriesAndEndReturn(activity)
+            testLogoHomeAndSettings(activity)
             finish(Activity.RESULT_OK, Bundle().apply {
                 putString("stream", "Populated TV navigation passed: three deep-row/recycled-hero cycles with horizontal navigation.\nAsynchronous bad poster removed; exact surviving neighbors remained navigable.\nRapid mixed keys did not lock focus; UP recovered the hero.\nReal CENTER opened exact selected card; BACK closed details and recovered remote focus.\nRendered white focus outlines verified in TOP1000 and deep genre.\nNative accessibility mismatches against real Compose focus: $staleAccessibilitySamples (separate signal).\n")
             })

@@ -1,0 +1,209 @@
+name: F TV Test 365 TV catalogue symmetry and logo navigation
+on:
+  push:
+    branches: [verify/ftv-test-365-catalogue]
+    paths: ['.github/workflows/ftv-test-365-catalogue.yml']
+permissions:
+  contents: read
+concurrency:
+  group: ftv-test-365-layout
+  cancel-in-progress: false
+env:
+  VERSION: '365'
+  TEST_PKG: com.fatihkoc.ftvtest
+  CERT: 6120e0e237eb3da1b5c872ea2beddff3389e7a2fb7cddd3ae433618034935283
+  BASE364_SHA: 5d592763ce2ef4cd97606cec433732b42bc8ff584b95ba2762ca65a855e2216c
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Verify isolated source and prepare artifact
+        run: |
+          set -euo pipefail
+          git diff --check d563f03712b72881185aec5bd586fe1eda2c43a4 HEAD
+          mkdir -p verified/evidence
+          git rev-parse HEAD > verified/evidence/source.txt
+      - name: Build and sign the independent Test package and both physical test runners
+        env:
+          KEYSTORE_BASE64: ${{ secrets.F_TV_TEST_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.F_TV_TEST_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.F_TV_TEST_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.F_TV_TEST_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for key in KEYSTORE_BASE64 RELEASE_STORE_PASSWORD RELEASE_KEY_ALIAS RELEASE_KEY_PASSWORD; do test -n "${!key:-}" || exit 1; done
+          umask 077
+          keyfile="$(mktemp "$RUNNER_TEMP/ftv-test365.XXXXXX")"
+          trap 'rm -f "$keyfile"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$keyfile"
+          unset KEYSTORE_BASE64
+          export RELEASE_STORE_FILE="$keyfile"
+          chmod +x gradlew
+          ./gradlew --no-daemon --max-workers=2 :app:testFtvDebugUnitTest
+          ./gradlew --no-daemon --max-workers=2 :app:assembleFtvRelease :app:assembleFtvDebugAndroidTest -PtestApp -PversionCode="$VERSION" -PupdateRepo=FatihKoc81/F_TV -PtestRunner=com.iptvplayer.app.TvPopulatedNavigationFixture
+          mapfile -t built < <(find app/build/outputs/apk/ftv/release -maxdepth 1 -name '*.apk')
+          test "${#built[@]}" -eq 1
+          cp "${built[0]}" verified/F-TV-Test.apk
+          mapfile -t tests < <(find app/build/outputs/apk/androidTest/ftv/debug -maxdepth 1 -name '*.apk')
+          test "${#tests[@]}" -eq 1
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          "$BT/apksigner" sign --ks "$keyfile" --ks-key-alias "$RELEASE_KEY_ALIAS" --ks-pass env:RELEASE_STORE_PASSWORD --key-pass env:RELEASE_KEY_PASSWORD --out verified/test-navigation.apk "${tests[0]}"
+          ./gradlew --no-daemon --max-workers=2 :app:assembleFtvDebugAndroidTest -PtestApp -PversionCode="$VERSION" -PupdateRepo=FatihKoc81/F_TV -PtestRunner=com.iptvplayer.app.DownJumpProbe
+          mapfile -t tests < <(find app/build/outputs/apk/androidTest/ftv/debug -maxdepth 1 -name '*.apk')
+          test "${#tests[@]}" -eq 1
+          "$BT/apksigner" sign --ks "$keyfile" --ks-key-alias "$RELEASE_KEY_ALIAS" --ks-pass env:RELEASE_STORE_PASSWORD --key-pass env:RELEASE_KEY_PASSWORD --out verified/test-jump.apk "${tests[0]}"
+          for f in verified/F-TV-Test.apk verified/test-navigation.apk verified/test-jump.apk; do
+            "$BT/apksigner" verify --print-certs "$f" > "$RUNNER_TEMP/cert.txt"
+            grep -Fiqx "Signer #1 certificate SHA-256 digest: $CERT" "$RUNNER_TEMP/cert.txt"
+            ! grep -Fq 'Signer #2' "$RUNNER_TEMP/cert.txt"
+          done
+          "$BT/aapt" dump badging verified/F-TV-Test.apk > verified/evidence/manifest-summary.txt
+          grep -Fq "package: name='$TEST_PKG' versionCode='$VERSION' versionName='1.0.$VERSION'" verified/evidence/manifest-summary.txt
+          grep -Fq "application-label:'F TV Test'" verified/evidence/manifest-summary.txt
+          "$BT/aapt" dump xmltree verified/F-TV-Test.apk AndroidManifest.xml > verified/evidence/test-manifest.txt
+          grep -Eq 'usesCleartextTraffic.*0xffffffff' verified/evidence/test-manifest.txt
+          grep -Fq "$TEST_PKG.files" verified/evidence/test-manifest.txt
+          "$BT/aapt" dump xmltree verified/test-navigation.apk AndroidManifest.xml > verified/evidence/navigation-runner.txt
+          grep -Fq com.iptvplayer.app.TvPopulatedNavigationFixture verified/evidence/navigation-runner.txt
+          "$BT/aapt" dump xmltree verified/test-jump.apk AndroidManifest.xml > verified/evidence/jump-runner.txt
+          grep -Fq com.iptvplayer.app.DownJumpProbe verified/evidence/jump-runner.txt
+          sha256sum verified/F-TV-Test.apk | tee verified/evidence/sha256.txt
+          printf '%s\n' "$CERT" > verified/evidence/test-cert.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: F-TV-Test-365-build
+          path: verified/
+          if-no-files-found: error
+          retention-days: 7
+  tv:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [navigation, jump]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: F-TV-Test-365-build
+          path: verified
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - name: Verify original 364 APK prior to stable in-place upgrade
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release download ftv-test-v1.0.364 -p F-TV-Test.apk -O verified/previous.apk -R "$GITHUB_REPOSITORY"
+          printf '%s  %s\n' "$BASE364_SHA" verified/previous.apk | sha256sum --check
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs verified/previous.apk | grep -Fi "Signer #1 certificate SHA-256 digest: $CERT"
+      - name: Enable emulator KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+      - name: Prepare physical hardware-key validation script
+        shell: bash
+        run: |
+          mkdir -p evidence
+          cat > verify-tv.sh <<'SMOKE'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          MODE="$1"
+          OUT=evidence
+          PKG=com.fatihkoc.ftvtest
+          adb shell wm size 1920x1080
+          if [ "$MODE" = jump ]; then adb shell wm density 320; else adb shell wm density 240; fi
+          adb shell wm dismiss-keyguard
+          adb install verified/previous.apk
+          adb install -r verified/F-TV-Test.apk
+          adb shell dumpsys package "$PKG" | grep 'versionCode=365' | tee "$OUT/upgrade.txt"
+          adb shell pm list features | grep -F android.software.leanback
+          adb shell am start -W -n "$PKG/com.iptvplayer.app.MainActivity" | tee "$OUT/launch.txt"
+          grep -Fq 'Status: ok' "$OUT/launch.txt"
+          adb shell am force-stop "$PKG"
+          adb install "verified/test-$MODE.apk"
+          if [ "$MODE" = navigation ]; then
+            adb shell cmd connectivity airplane-mode enable
+            adb shell svc wifi disable
+            runner=com.iptvplayer.app.TvPopulatedNavigationFixture
+            adb shell am instrument -w "$PKG.test/$runner" | tee "$OUT/navigation.txt"
+            grep -Fq 'Eight equal visible cards, numbered 1–20, half-width Tümünü izle, 21 focus leaves, both horizontal directions, compact nav and unchanged hero/Continue Watching passed.' "$OUT/navigation.txt"
+            grep -Fq 'IPTV-only series DOWN and held DOWN never returned to earlier row; end action opens original full list and BACK restores exact end focus.' "$OUT/navigation.txt"
+            grep -Fq 'Populated TV navigation passed' "$OUT/navigation.txt"
+            grep -Fq 'TV movie catalogue verified: exact 8x3, symmetric measured gaps, fourth row hidden then scrolled and returned.' "$OUT/navigation.txt"
+            grep -Fq 'TV logo physical short CENTER opened Home, held CENTER opened Settings without Home.' "$OUT/navigation.txt"
+            grep -Fq 'TV FILMS six physical DOWN moves never bounced upward' "$OUT/navigation.txt"
+            grep -Fq 'TV SERIES six physical DOWN moves never bounced upward' "$OUT/navigation.txt"
+            adb logcat -d -s FTV-TV-NAV:I > "$OUT/focus-diagnostics.txt"
+            grep -Fq 'tab=SERIES action=DOWN' "$OUT/focus-diagnostics.txt"
+          else
+            runner=com.iptvplayer.app.DownJumpProbe
+            adb shell am instrument -w -e strict 1 "$PKG.test/$runner" | tee "$OUT/jump.txt"
+            grep -Fq 'ZIPLAMA YOK' "$OUT/jump.txt"
+          fi
+          adb pull "/sdcard/Android/data/$PKG/files/ftv-evidence" "$OUT/screenshots"
+          if [ "$MODE" = navigation ]; then
+            for f in top1000-eight-and-compact-nav top1000-ninth top1000-twentieth top1000-end-half-width top1000-end-after-back series-held-down movie-catalogue-8x3-symmetric movie-catalogue-row4 logo-long-press-settings; do
+              test -s "$OUT/screenshots/ftv-fixture-$f.png"
+            done
+          fi
+          SMOKE
+          bash -n verify-tv.sh
+      - name: Real Android TV 12
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 31
+          target: android-tv
+          arch: x86
+          profile: tv_1080p
+          ram-size: 2048M
+          emulator-boot-timeout: 600
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save
+          script: bash verify-tv.sh ${{ matrix.mode }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: F-TV-Test-365-${{ matrix.mode }}-evidence
+          path: evidence
+          retention-days: 7
+  publish:
+    needs: [build, tv]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: F-TV-Test-365-build
+          path: verified
+      - name: Publish exact verified Test-only release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/verify/ftv-test-365-catalogue
+          test "$(cat verified/evidence/source.txt)" = "$GITHUB_SHA"
+          test -s verified/F-TV-Test.apk
+          if gh release view ftv-test-v1.0.365 -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Test 365 already exists; refusing overwrite"
+            exit 1
+          fi
+          sha256sum --check verified/evidence/sha256.txt
+          gh release create ftv-test-v1.0.365 verified/F-TV-Test.apk -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "F TV Test 1.0.365" --notes "TV film kataloğunda 8 sütun ve 3 tam sıra, simetrik filtre boşlukları; logo kısa basış ana sayfa, uzun basış ayarlar ve dört eşit üst menü butonu. Ana sayfa içeriği korunuyor. 364 ile aynı Test imzası. Play ve normal APK değişmedi."
+          gh release view ftv-test-v1.0.365 -R "$GITHUB_REPOSITORY" --json isPrerelease,tagName,assets
