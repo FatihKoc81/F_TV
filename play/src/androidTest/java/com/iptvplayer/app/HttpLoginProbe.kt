@@ -153,7 +153,8 @@ class HttpLoginProbe : Instrumentation() {
                 if ((1..8).all { "$it" in texts }) true else null
             }
             say("ANA SAYFA TAMAM: ${vm.topFilms.size} film, $matched bilgi eşleşmesi")
-            wait("HTTP afişlerin yüklenmesi") { requests.firstOrNull { it.contains("/poster") } }
+            // Bilinen adların resmi film bilgisi listesinden gelir; sağlayıcının HTTP afişi bilinmeyen adlarda görünür
+            if (!known) wait("HTTP afişlerin yüklenmesi") { requests.firstOrNull { it.contains("/poster") } }
             SystemClock.sleep(3000)
             shot("http-ana-sayfa")
             val monitor = addMonitor(PlayerActivity::class.java.name, null, false)
