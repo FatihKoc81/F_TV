@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        hal: ${{ fromJSON((github.event_name == 'push' && contains(github.event.head_commit.message, '[once]')) && '["once","goruntu","zipla","gezinme"]' || '["goruntu","zipla","gezinme"]') }}
+        hal: ${{ fromJSON((github.event_name == 'push' && contains(github.event.head_commit.message, '[kiyas]')) && '["goruntu","zipla","gezinme","kiyas"]' || '["goruntu","zipla","gezinme"]') }}
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
@@ -40,6 +40,14 @@ jobs:
           ./gradlew --no-daemon assembleFtvDebug assembleFtvDebugAndroidTest -PversionCode=999 -PtestRunner=com.iptvplayer.app.$RUNNER_CLASS
           cp app/build/outputs/apk/ftv/debug/*.apk out/app.apk
           cp app/build/outputs/apk/androidTest/ftv/debug/*.apk out/test.apk
+      - name: Kıyas için eski kodu da derle
+        if: matrix.hal == 'kiyas'
+        run: |
+          mv out/app.apk out/yeni-app.apk; mv out/test.apk out/yeni-test.apk
+          git checkout da6b2fac1e6c91496c75bbfe81b5bbeee39ddc3a -- app/src/main
+          ./gradlew --no-daemon assembleFtvDebug assembleFtvDebugAndroidTest -PversionCode=999 -PtestRunner=com.iptvplayer.app.DownJumpProbe
+          cp app/build/outputs/apk/ftv/debug/*.apk out/eski-app.apk; cp app/build/outputs/apk/androidTest/ftv/debug/*.apk out/eski-test.apk
+          cp out/yeni-app.apk out/app.apk; cp out/yeni-test.apk out/test.apk
       - name: KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

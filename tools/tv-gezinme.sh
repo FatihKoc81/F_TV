@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # TV kumanda testi (.github/workflows/tv-gezinme.yml): ana sayfa görüntüleri (TV ve telefon oranı), zıplama ölçümü
-# ya da tam gezinme testi; "once" eski kodla görüntü + ölçüm. Kullanım: tv-gezinme.sh once|goruntu|zipla|gezinme
+# ya da tam gezinme testi; "once" eski kodla görüntü + ölçüm. Kullanım: tv-gezinme.sh once|goruntu|zipla|gezinme|kiyas
 set -u
 HAL="$1"; PKG=com.iptvplayer.app; T="$PKG.test"; OUT=out/kanit; RC=0
 mkdir -p "$OUT"
@@ -27,6 +27,13 @@ case "$HAL" in
     shots telefon-yatay 2400x1080 420; shots telefon-dik 1080x2400 420
     for f in "$OUT"/goruntu-*.txt; do grep -q 'GORUNTU TAMAM' "$f" || RC=1; done ;;
   zipla) jump 1; grep -q 'ZIPLAMA YOK' "$OUT/zipla.txt" || { echo "ZIPLAMA TESTİ GEÇMEDİ"; RC=1; } ;;
+  kiyas) # eski ve yeni kod aynı makinede, dönüşümlü
+    adb shell wm size 1920x1080; adb shell wm density 320
+    for tur in 1 2 3; do for k in eski yeni; do
+      adb uninstall $T >/dev/null; adb uninstall $PKG >/dev/null; adb install -r out/$k-app.apk >/dev/null; adb install -r out/$k-test.apk >/dev/null
+      echo "== $k $tur" | tee -a "$OUT/kiyas.txt"
+      adb shell am instrument -w -e mode perf $T/$PKG.DownJumpProbe | tee -a "$OUT/kiyas.txt"
+    done; done ;;
   gezinme)
     adb shell wm size 1920x1080
     for d in 320 240; do

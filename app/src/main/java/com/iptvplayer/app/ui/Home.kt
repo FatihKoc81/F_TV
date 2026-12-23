@@ -723,7 +723,9 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
                 if (intendedKey == "browse_top_films" && kind == Tab.HOME) {
                     listState.scrollToItem(0)
                 } else if (listState.layoutInfo.visibleItemsInfo.none { it.index == target }) {
-                    listState.scrollToItem(target)
+                    // Ekranda olmayan sıra doğrudan ortaya getirilir: önce tepeye konup sonra ortalanınca sayfa geri kayıyordu
+                    val height = listState.layoutInfo.visibleItemsInfo.lastOrNull { it.index > 0 }?.size ?: 0
+                    listState.scrollToItem(target, -(screenCenterPx - height / 2f).toInt().coerceAtLeast(0))
                 }
                 repeat(8) {
                     androidx.compose.runtime.withFrameNanos { }
@@ -1498,10 +1500,10 @@ private fun TopWideRow(list: List<Channel>, pad: Dp, rowHeight: Dp, firstFocus: 
                     if (i == 0) firstReady.value = true
                     onDispose {
                         if (attachedCards[c.url] === entry) attachedCards.remove(c.url)
-                        if (focusedCardKey == c.url) focusedCardKey = null
                         if (i == 0) firstReady.value = false
                     }
                 }
+                androidx.compose.runtime.DisposableEffect(c.url) { onDispose { if (focusedCardKey == c.url) focusedCardKey = null } }
                 Box(Modifier.width(cardW).fillMaxHeight().testTag("ftv_top1000_card_"+i)
                     .focusRequester(entry)
                     .focusProperties { if (i == 0) left = FocusRequester.Cancel; if (i == shown.lastIndex) right = allControl }
@@ -1755,11 +1757,11 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
                 if (cardKey != null && cardEntry != null) {
                     androidx.compose.runtime.DisposableEffect(cardKey, cardEntry) {
                         attachedCards[cardKey] = cardEntry
-                        onDispose {
-                            if (attachedCards[cardKey] === cardEntry) attachedCards.remove(cardKey)
-                            if (focusedCardKey == cardKey) focusedCardKey = null
-                        }
+                        onDispose { if (attachedCards[cardKey] === cardEntry) attachedCards.remove(cardKey) }
                     }
+                    // Ayrı: öndeki kart silinince seçili kart ilk sıraya geçer ve yalnız [cardEntry] değişir; seçim bilgisi silinmemeli
+                    // (silinince sıra "seçili değil" sanılıp sayfa her basışta bir sıra geri çekiliyordu)
+                    androidx.compose.runtime.DisposableEffect(cardKey) { onDispose { if (focusedCardKey == cardKey) focusedCardKey = null } }
                 }
                 // Çökme raporu (1.0.350, "FocusRequester is not initialized"): sıra boşalmışken ya da ilk kart çizilmemişken ona odak verilmez
                 if (i == 0) androidx.compose.runtime.DisposableEffect(Unit) { firstAttached.value = true; onDispose { firstAttached.value = false } }

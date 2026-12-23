@@ -125,7 +125,7 @@ class DownJumpProbe : Instrumentation() {
         } } }
     }
     private val sectionNames = listOf("En çok izlenen 100 dizi", "Türk TV dizileri", "Netflix dizileri", "Prime Video dizileri", "HBO Max dizileri",
-        "Disney dizileri", "Polisiye dizileri", "Komedi dizileri", "Karışık diziler")
+        "Disney dizileri", "Polisiye dizileri", "Belgesel dizileri", "Karışık diziler")
     private fun sections() = sectionNames.map { it to cards(it, 16, "series") }
     private fun freeShows() = listOf("Dram", "Suç", "Komedi", "Aile").flatMap { g ->
         cards("$g dizisi", 9, "series") { i, c -> c.copy(group = g, language = if (i % 2 == 0) "tr" else "en", year = 2012 + i) } }
@@ -182,28 +182,21 @@ class DownJumpProbe : Instrumentation() {
         }
         return result
     }
-    private val order = mutableListOf<String>()
-    private fun learn(l: Look) {
-        // Ekranda üst üste görünen başlıklardan sayfa sırası çıkarılır: yeni başlık üstündekinin altına, yoksa altındakinin üstüne girer
-        val seen = l.rows.entries.sortedBy { it.value }.map { it.key }
-        seen.forEachIndexed { i, title ->
-            if (title in order) return@forEachIndexed
-            val above = seen.take(i).lastOrNull { it in order }
-            val below = seen.drop(i + 1).firstOrNull { it in order }
-            order.add(when { above != null -> order.indexOf(above) + 1; below != null -> order.indexOf(below); else -> order.size }, title)
-        }
-    }
+    /** Başlıkların sayfadaki gerçek sırası (sekmelerin hepsi için tek liste). */
+    private val order by lazy { listOf("<büyük kart>", "🔥 En yüksek puanlı 1000 film", "Yeni sürüm: v1.0.999", "İzlemeye devam et",
+        "Aksiyon", "Dram", "Komedi", "Aile", "Gerilim", "Tarih", "Savaş", "Tutkulu filmler", "Ücretsiz platformlarda yeni filmler", "7/24 film kanalları",
+        "Yeni diziler", "Türk dizileri", "Dram dizileri", "Suç dizileri", "Komedi dizileri", "Aile dizileri", "🔥 ${sectionNames[0]}") + sectionNames }
     private fun rowOf(l: Look): String? = l.focus?.let { l.rows.entries.filter { e -> e.value <= l.focusTop + 4f }.maxByOrNull { it.value }?.key }
 
     private fun walkDown(name: String, presses: Int, interval: Long, code: Int = KeyEvent.KEYCODE_DPAD_DOWN, during: (Int) -> Unit = {}): Int {
         val down = code == KeyEvent.KEYCODE_DPAD_DOWN
-        var last = look(); learn(last)
+        var last = look()
         val path = mutableListOf(rowOf(last) ?: "-")
+        var candidate = path.last() as String?; var since = 0L
         var jumps = 0; var worst = 0f; var run = 0f; var lost = 0; var samples = 0
         val notes = mutableListOf<String>()
         fun sample(press: Int) {
             val now = look(); samples++
-            learn(now)
             val common = now.rows.keys intersect last.rows.keys
             // içerik yönü: aşağı inerken başlıklar yukarı gitmeli (fark negatif)
             val move = if (common.isEmpty()) {
@@ -216,9 +209,11 @@ class DownJumpProbe : Instrumentation() {
                 if (run > 14f) { jumps++; worst = maxOf(worst, run); notes += "$press. basış: ${run.toInt()} px geri" }
                 run = 0f
             }
+            // Seçili kart silinince Android bir iki kare başka karta uğrar; 150 ms'den kısa uğrama sıra değişimi sayılmaz
             val row = rowOf(now)
+            if (row != candidate) { candidate = row; since = SystemClock.uptimeMillis() }
             if (row == null) lost++
-            else if (row != path.last()) {
+            else if (row != path.last() && (SystemClock.uptimeMillis() - since >= 150 || order.indexOf(row) > order.indexOf(path.last()) == down)) {
                 val a = order.indexOf(path.last()); val b = order.indexOf(row)
                 if (path.last() != "-" && a >= 0 && (if (down) b < a else b > a)) { jumps++; notes += "$press. basış: seçim ${path.last()} → $row" }
                 path += row
@@ -253,7 +248,6 @@ class DownJumpProbe : Instrumentation() {
         enter(tab)
     }
     private fun enter(tab: Tab) {
-        order.clear()
         if (tab != Tab.HOME) { // önce öteki sekme: sayfa baştan kurulsun
             runOnMainSync { vm().selectTab(if (tab == Tab.SERIES) Tab.FILMS else Tab.SERIES) }; SystemClock.sleep(900)
             runOnMainSync { vm().selectTab(tab) }
@@ -280,6 +274,19 @@ class DownJumpProbe : Instrumentation() {
         toHero(tab)
     }
 
+    /** Ölçmeden hızlı gezinme: ana iş parçacığının harcadığı işlemci süresi (iki sürüm aynı makinede karşılaştırılır). */
+    private fun perf() {
+        fun cpu(): Long { var t = 0L; runOnMainSync { t = SystemClock.currentThreadTimeMillis() }; return t }
+        for (tab in listOf(Tab.HOME, Tab.FILMS, Tab.SERIES)) {
+            enter(tab)
+            val t0 = cpu()
+            repeat(11) { sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN); SystemClock.sleep(260) }
+            SystemClock.sleep(800)
+            say("ISLEMCI ${tab.name} aşağı=${cpu() - t0} ms son=${rowOf(look())}")
+        }
+        finish(Activity.RESULT_OK, Bundle().apply { putString("stream", "ISLEMCI TAMAM\n") })
+    }
+
     override fun onStart() {
         try {
             serve()
@@ -287,6 +294,7 @@ class DownJumpProbe : Instrumentation() {
             quiet(); seed()
             SystemClock.sleep(7000)
             shot("ana-sayfa")
+            if (mode == "perf") { perf(); return }
             if (mode == "home") {
                 sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN); SystemClock.sleep(900)
                 repeat(7) { sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT); SystemClock.sleep(350) }
