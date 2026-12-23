@@ -1,0 +1,218 @@
+name: F TV 356 Play secure address input verification
+on:
+  push:
+    branches: [verify/ftv-play-356-secure-input]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-36'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Apply secure form patch, no HTTP credential transport
+        run: |
+          cat > secure-form.patch <<'PATCH'
+          --- a/play/src/main/java/com/iptvplayer/app/ui/Screens.kt
+          +++ b/play/src/main/java/com/iptvplayer/app/ui/Screens.kt
+          @@ -66,6 +66,9 @@
+           import androidx.compose.runtime.mutableStateOf
+           import androidx.compose.runtime.remember
+           import androidx.compose.runtime.setValue
+          +import kotlinx.coroutines.Dispatchers
+          +import kotlinx.coroutines.withContext
+          +import com.iptvplayer.app.data.XtreamHttpsEndpoint
+           import androidx.compose.ui.Alignment
+           import androidx.compose.ui.Modifier
+           import androidx.compose.ui.focus.FocusRequester
+          @@ -261,6 +264,25 @@
+               var server by remember { mutableStateOf("") }
+               var xuser by remember { mutableStateOf("") }
+               var xpass by remember { mutableStateOf("") }
+          +    var checkedServer by remember { mutableStateOf<String?>(null) }
+          +    var preflightInput by remember { mutableStateOf<String?>(null) }
+          +    var verifiedHelp by remember { mutableStateOf<String?>(null) }
+          +
+          +    LaunchedEffect(preflightInput) {
+          +        val input = preflightInput ?: return@LaunchedEffect
+          +        val result = withContext(Dispatchers.IO) { runCatching { XtreamHttpsEndpoint.find(input) } }
+          +        if (preflightInput != input || server.trim() != input) return@LaunchedEffect
+          +        preflightInput = null
+          +        val endpoint = result.getOrNull()
+          +        if (endpoint == null) {
+          +            checkedServer = null
+          +            error = result.exceptionOrNull()?.message ?: "Güvenli HTTPS bağlantısı doğrulanamadı. IPTV sağlayıcından HTTPS adresi ve portu iste. Kullanıcı adı ve şifre gönderilmedi."
+          +        } else {
+          +            server = endpoint
+          +            checkedServer = endpoint
+          +            verifiedHelp = "Güvenli adres doğrulandı. Kullanıcı adı ve şifren yalnızca bu HTTPS adresine gönderilecek. Devam etmek için Ekle’ye bas."
+          +        }
+          +    }
+           
+               val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+                   if (uri != null) {
+          @@ -281,29 +303,36 @@
+                                   val sel = xtream == x
+                                   Text(label, fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
+                                       color = if (sel) Color.Black else Color.White,
+          -                            modifier = Modifier.tvCard(outline = false, shape = CircleShape) { xtream = x; error = null }
+          +                            modifier = Modifier.tvCard(outline = false, shape = CircleShape) { xtream = x; error = null; preflightInput = null }
+                                           .background(if (sel) Color.White else Color.White.copy(alpha = 0.12f)).padding(horizontal = 14.dp, vertical = 8.dp))
+                               }
+                           }
+          +                if (xtream) {
+          +                    OutlinedTextField(xuser, { xuser = it }, label = { Text("Kullanıcı adı") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+          +                    OutlinedTextField(xpass, { xpass = it }, label = { Text("Şifre") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+          +                        visualTransformation = PasswordVisualTransformation(),
+          +                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+          +                    OutlinedTextField(server, { server = it; error = null; checkedServer = null; verifiedHelp = null; preflightInput = null }, label = { Text("Sunucu URL (ör. http://ornek.com:8080)") },
+          +                        singleLine = true, modifier = Modifier.fillMaxWidth(), isError = error != null,
+          +                        supportingText = error?.let { { Text(it) } },
+          +                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
+          +                    if (preflightInput != null) Text("HTTPS bağlantısı kontrol ediliyor; giriş bilgileri gönderilmiyor.", style = MaterialTheme.typography.bodySmall)
+          +                    verifiedHelp?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+          +                    OutlinedTextField(
+          +                        value = name, onValueChange = { name = it },
+          +                        label = { Text("Ad (isteğe bağlı)") }, singleLine = true,
+          +                        modifier = Modifier.fillMaxWidth(),
+          +                    )
+          +                    Text("Bu bilgileri IPTV sağlayıcın verir. Uygulama sadece oynatıcıdır.", style = MaterialTheme.typography.bodySmall, color = Muted)
+          +                } else {
+                           OutlinedTextField(
+                               value = name, onValueChange = { name = it },
+                               label = { Text("Ad (isteğe bağlı)") }, singleLine = true,
+                               modifier = Modifier.fillMaxWidth(),
+                           )
+          -                if (xtream) {
+          -                    OutlinedTextField(server, { server = it; error = null }, label = { Text("Sunucu (ör. http://ornek.com:8080)") },
+          -                        singleLine = true, modifier = Modifier.fillMaxWidth(), isError = error != null,
+          -                        supportingText = error?.let { { Text(it) } },
+          -                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
+          -                    OutlinedTextField(xuser, { xuser = it }, label = { Text("Kullanıcı adı") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+          -                    OutlinedTextField(xpass, { xpass = it }, label = { Text("Şifre") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+          -                        visualTransformation = PasswordVisualTransformation(),
+          -                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+          -                    Text("Bu bilgileri IPTV sağlayıcın verir. Uygulama sadece oynatıcıdır.", style = MaterialTheme.typography.bodySmall, color = Muted)
+          -                } else {
+                           OutlinedTextField(
+                               value = url, onValueChange = { url = it; error = null },
+          -                    label = { Text("M3U adresi (http://...)") }, singleLine = true,
+          +                    label = { Text("M3U adresi (https://...)") }, singleLine = true,
+                               isError = error != null,
+                               supportingText = error?.let { { Text(it) } },
+                               modifier = Modifier.fillMaxWidth(),
+          @@ -322,16 +351,18 @@
+                       }
+                   },
+                   confirmButton = {
+          -            TextButton(onClick = {
+          +            TextButton(enabled = preflightInput == null, onClick = {
+                           if (xtream) {
+          -                    if (server.isBlank() || xuser.isBlank() || xpass.isBlank()) error = "Sunucu, kullanıcı adı ve şifre gerekli"
+          -                    else onAdd(name.ifBlank { "IPTV hesabım" }, com.iptvplayer.app.data.XtreamSource.encode(server, xuser, xpass))
+          +                    if (server.isBlank()) error = "Sunucu adresi gerekli."
+          +                    else if (checkedServer != server.trim()) { error = null; verifiedHelp = null; preflightInput = server.trim() }
+          +                    else if (xuser.isBlank() || xpass.isBlank()) error = "Kullanıcı adı ve şifre gerekli."
+          +                    else onAdd(name.ifBlank { "IPTV hesabım" }, com.iptvplayer.app.data.XtreamSource.encode(checkedServer!!, xuser, xpass))
+                           } else {
+                               val u = url.trim()
+          -                    if (u.startsWith("http://", true) || u.startsWith("https://", true)) onAdd(name, u)
+          -                    else error = "Adres http:// veya https:// ile başlamalı"
+          -                }
+          -            }) { Text("Ekle") }
+          +                    if (u.startsWith("https://", true)) onAdd(name, u)
+          +                    else error = "M3U adresi HTTPS ile başlamalı. HTTP adresi için sağlayıcından güvenli bağlantı iste."
+          +                }
+          +            }) { Text(if (xtream && checkedServer != server.trim()) "Bağlantıyı doğrula" else "Ekle") }
+                   },
+                   dismissButton = { TextButton(onClick = onDismiss) { Text("Vazgeç") } },
+               )
+          --- /dev/null
+          +++ b/play/src/main/java/com/iptvplayer/app/data/XtreamHttpsEndpoint.kt
+          @@ -0,0 +1,52 @@
+          +package com.iptvplayer.app.data
+          +
+          +import java.net.InetSocketAddress
+          +import java.net.Socket
+          +import java.net.URI
+          +import javax.net.ssl.SSLSocket
+          +import javax.net.ssl.SSLSocketFactory
+          +
+          +/** Preflight only: validates TLS certificate and hostname, without sending any HTTP request or credentials. */
+          +internal object XtreamHttpsEndpoint {
+          +    fun candidates(input: String): List<String> {
+          +        val trimmed = input.trim()
+          +        require(trimmed.isNotEmpty()) { "Sunucu adresi gerekli." }
+          +        val suppliedScheme = trimmed.contains("://")
+          +        val parsed = runCatching { URI(if (suppliedScheme) trimmed else "https://$trimmed") }.getOrNull()
+          +        require(parsed != null && (parsed.scheme.equals("https", true) || parsed.scheme.equals("http", true))
+          +            && parsed.host != null && parsed.userInfo == null && parsed.rawQuery == null && parsed.rawFragment == null
+          +            && parsed.port in -1..65535 && parsed.port != 0) {
+          +            "Sunucu adresini kullanıcı adı veya şifre eklemeden HTTPS biçiminde gir."
+          +        }
+          +        val path = parsed.rawPath.orEmpty().trimEnd('/').removeSuffix("/player_api.php").removeSuffix("/get.php")
+          +        val host = parsed.host
+          +        val authorityHost = if (host.contains(':') && !host.startsWith('[')) "[$host]" else host
+          +        fun secure(port: Int) = "https://$authorityHost" + (if (port > 0 && port != 443) ":$port" else "") + path
+          +        val first = secure(parsed.port)
+          +        // A typed HTTP/bare legacy address can have TLS at its current port or default 443.
+          +        // Explicit HTTPS keeps its chosen port; never attempt a plaintext fallback.
+          +        return if (parsed.scheme.equals("http", true) || !suppliedScheme) listOf(first, secure(443)).distinct()
+          +               else listOf(first)
+          +    }
+          +
+          +    fun find(input: String, tlsProbe: (String) -> Boolean = ::hasVerifiedTls): String? =
+          +        candidates(input).firstOrNull(tlsProbe)
+          +
+          +    private fun hasVerifiedTls(endpoint: String): Boolean = runCatching {
+          +        val uri = URI(endpoint)
+          +        val host = uri.host.removePrefix("[").removeSuffix("]")
+          +        val port = if (uri.port > 0) uri.port else 443
+          +        Socket().use { plain ->
+          +            plain.connect(InetSocketAddress(host, port), 4_000)
+          +            plain.soTimeout = 4_000
+          +            val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
+          +            (factory.createSocket(plain, host, port, true) as SSLSocket).use { tls ->
+          +                tls.soTimeout = 4_000
+          +                tls.enabledProtocols = tls.supportedProtocols.filter { it == "TLSv1.2" || it == "TLSv1.3" }.toTypedArray()
+          +                tls.sslParameters = tls.sslParameters.apply { endpointIdentificationAlgorithm = "HTTPS" }
+          +                tls.startHandshake()
+          +            }
+          +        }
+          +        true
+          +    }.getOrDefault(false)
+          +}
+          PATCH
+          git apply --check secure-form.patch
+          git apply secure-form.patch
+          python3 - <<'PYTEST'
+          from pathlib import Path
+          s=Path('play/src/main/java/com/iptvplayer/app/ui/Screens.kt').read_text()
+          a=s.index('var checkedServer')
+          b=s.index('Text("Bu bilgileri IPTV',a)
+          part=s[a:b]
+          assert part.index('OutlinedTextField(xuser') < part.index('OutlinedTextField(xpass') < part.index('OutlinedTextField(server,')
+          assert 'http://ornek.com:8080' in part
+          assert 'XtreamHttpsEndpoint.find(input)' in s
+          assert 'XtreamSource.encode(checkedServer!!, xuser, xpass)' in s
+          print('Verified username/password/URL order and TLS-gated credentials.')
+          PYTEST
+      - name: Build Android candidate with secure connections only
+        run: |
+          bash ./gradlew --no-daemon -p play assembleDebug bundleRelease -PftvVersionCode=356 -PftvVersionName=1.0.356
+      - uses: actions/upload-artifact@v4
+        with:
+          name: F-TV-356-Play-secure-input-unsigned
+          path: |
+            play/build/outputs/apk/debug/*.apk
+            play/build/outputs/bundle/release/*.aab
+          if-no-files-found: error
+          retention-days: 7
