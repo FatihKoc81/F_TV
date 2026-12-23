@@ -34,9 +34,11 @@ import java.io.File
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 class TvPopulatedNavigationFixture : Instrumentation() {
     private var focused365 = false
+    private var broad366 = false
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         focused365 = arguments?.getString("focused365") == "1"
+        broad366 = arguments?.getString("broad366") == "1"
         start()
     }
 
@@ -1015,8 +1017,10 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             testStatsNavbarGap(activity)
             testBrowseTabNoBounce(activity)
             testHeldSeriesAndEndReturn(activity)
-            testContinueWatchingDedup(activity)
-            testLogoHomeAndSettings(activity)
+            if (!broad366) {
+                testContinueWatchingDedup(activity)
+                testLogoHomeAndSettings(activity)
+            }
             finish(Activity.RESULT_OK, Bundle().apply {
                 putString("stream", "Populated TV navigation passed: three deep-row/recycled-hero cycles with horizontal navigation.\nAsynchronous bad poster removed; exact surviving neighbors remained navigable.\nRapid mixed keys did not lock focus; UP recovered the hero.\nReal CENTER opened exact selected card; BACK closed details and recovered remote focus.\nRendered white focus outlines verified in TOP1000 and deep genre.\nNative accessibility mismatches against real Compose focus: $staleAccessibilitySamples (separate signal).\n")
             })
