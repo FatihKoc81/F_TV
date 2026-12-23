@@ -1,0 +1,36 @@
+== eski 1
+ISLEMCI HOME aşağı=2082 ms son=Savaş
+ISLEMCI FILMS aşağı=2537 ms son=Tarih
+ISLEMCI SERIES aşağı=2871 ms son=<büyük kart>
+ISLEMCI TAMAM
+
+== yeni 1
+ISLEMCI HOME aşağı=1486 ms son=Ücretsiz platformlarda yeni filmler
+ISLEMCI FILMS aşağı=1041 ms son=Ücretsiz platformlarda yeni filmler
+ISLEMCI SERIES aşağı=1010 ms son=Karışık diziler
+ISLEMCI TAMAM
+
+== eski 2
+ISLEMCI HOME aşağı=1477 ms son=Ücretsiz platformlarda yeni filmler
+ISLEMCI FILMS aşağı=1601 ms son=Gerilim
+ISLEMCI SERIES aşağı=1426 ms son=<büyük kart>
+ISLEMCI TAMAM
+
+== yeni 2
+ISLEMCI HOME aşağı=1448 ms son=Ücretsiz platformlarda yeni filmler
+ISLEMCI FILMS aşağı=986 ms son=Ücretsiz platformlarda yeni filmler
+ISLEMCI SERIES aşağı=928 ms son=Karışık diziler
+ISLEMCI TAMAM
+
+== eski 3
+ISLEMCI HOME aşağı=1690 ms son=Ücretsiz platformlarda yeni filmler
+ISLEMCI FILMS aşağı=1628 ms son=Aile
+ISLEMCI SERIES aşağı=1392 ms son=Karışık diziler
+ISLEMCI TAMAM
+
+== yeni 3
+ISLEMCI HOME aşağı=1943 ms son=Ücretsiz platformlarda yeni filmler
+ISLEMCI FILMS aşağı=1334 ms son=Ücretsiz platformlarda yeni filmler
+ISLEMCI SERIES aşağı=1530 ms son=Karışık diziler
+ISLEMCI TAMAM
+
