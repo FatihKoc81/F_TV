@@ -5,7 +5,7 @@ name: Play AAB
 # Sürüm numarası play/build.gradle.kts içindedir; her yeni AAB için artırılır.
 on:
   push:
-    branches: ['claude/ftv-play*']
+    branches: ['claude/ftv-play*', '!claude/**-kanit']
     paths: ['play/**', '.github/workflows/play-aab.yml']
   workflow_dispatch:
 
@@ -46,11 +46,19 @@ jobs:
           keytool -J-Dkeystore.pkcs12.legacy -genkeypair -storetype PKCS12 -keystore play/src/androidTest/assets/fixture-tls.p12 -alias fixture \
             -storepass fixture-only-password -keypass fixture-only-password -keyalg RSA -keysize 2048 -validity 2 -dname "CN=localhost" -ext SAN=dns:localhost
           for deneme in 1 2 3; do
-            if bash ./gradlew --no-daemon --max-workers=2 -p play assembleDebug assembleDebugAndroidTest bundleRelease 2>&1 | tee derleme.log; then exit 0; fi
+            if bash ./gradlew --max-workers=2 -p play assembleDebug assembleDebugAndroidTest bundleRelease 2>&1 | tee derleme.log; then break; fi
             # Yalnız paket deposunun istek sınırında (429) yeniden denenir
             grep -Eq 'status code 429|HTTP 429|429 Too Many Requests' derleme.log && [ $deneme -lt 3 ] || exit 1
             sleep $((deneme * 60))
           done
+          # Öteki denemelerin test APK'ları: aynı kod, başka çalıştırıcı
+          mkdir -p play/build/outputs/apk/probe
+          cp play/build/outputs/apk/androidTest/debug/*.apk gezinme.apk
+          for p in DownJumpProbe HttpLoginProbe; do
+            bash ./gradlew --max-workers=2 -p play assembleDebugAndroidTest -PftvTestRunner=$p
+            cp play/build/outputs/apk/androidTest/debug/*.apk play/build/outputs/apk/probe/$p.apk
+          done
+          mv gezinme.apk "$(ls play/build/outputs/apk/androidTest/debug/*.apk)"
       - name: Paketi denetle
         run: python3 play/denetle.py "${{ steps.surum.outputs.kod }}" "${{ steps.surum.outputs.ad }}"
       - uses: actions/upload-artifact@v4
@@ -103,6 +111,33 @@ jobs:
             /tmp/ftv-populated-result.txt
           if-no-files-found: ignore
           retention-days: 14
+
+  # Ekran görüntüleri ve ölçümler küçültülüp <dal>-kanit dalına konur (her koşu öncekinin yerine)
+  kanit:
+    needs: dene
+    if: always() && github.ref != 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { pattern: play-kanit-*, path: kanit }
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -m pip install -q --break-system-packages pillow
+          python3 - <<'PY'
+          import pathlib
+          from PIL import Image
+          for p in pathlib.Path("kanit").rglob("*.png"):
+              try: Image.open(p).convert("RGB").save(p.with_suffix(".jpg"), quality=88)
+              except Exception as e: print(p, e)
+              p.unlink()
+          PY
+          cd kanit; git init -q -b kanit; git add -A
+          git -c user.name=github-actions -c user.email=github-actions@github.com commit -qm "Play denemesi ${{ github.sha }}"
+          git push -qf "https://x-access-token:$GH_TOKEN@github.com/${{ github.repository }}" "HEAD:refs/heads/${{ github.ref_name }}-kanit"
 
   imzala:
     needs: [derle, dene]

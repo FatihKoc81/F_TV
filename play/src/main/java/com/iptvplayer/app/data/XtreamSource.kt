@@ -81,6 +81,8 @@ object XtreamSource {
                 val text = get(url, ua)
                 if (text.isNotBlank()) { agent = ua; return text }
                 last = IOException("Sunucu boş yanıt verdi")
+            } catch (e: OtherServer) {
+                throw e
             } catch (e: IOException) {
                 last = e
                 if (e.message?.startsWith("Kullanıcı adı") == true) throw e
@@ -89,13 +91,15 @@ object XtreamSource {
         throw last ?: IOException("Sunucuya bağlanılamadı")
     }
 
+    private class OtherServer(message: String) : IOException(message)
+
     /** GET; yalnız aynı sunucudaki yönlendirme izlenir. */
     private fun get(start: String, ua: String): String {
         var url = start
         repeat(6) {
             if (!sameOrigin(start, url)) {
                 val u = URL(url)
-                throw IOException("Sunucu başka bir adrese yönlendiriyor: ${u.protocol}://${u.host}${if (u.port > 0) ":${u.port}" else ""}. Bilgilerin oraya gönderilmedi; doğru adres buysa girişe bunu yaz.")
+                throw OtherServer("Sunucu başka bir adrese yönlendiriyor: ${u.protocol}://${u.host}${if (u.port > 0) ":${u.port}" else ""}. Bilgilerin oraya gönderilmedi; doğru adres buysa girişe bunu yaz.")
             }
             val c = URL(url).openConnection() as HttpURLConnection
             if (c is javax.net.ssl.HttpsURLConnection) c.sslSocketFactory = XtreamHttpsEndpoint.modernFactory()

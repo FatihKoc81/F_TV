@@ -11,7 +11,8 @@ android {
         applicationId = "com.fatihkoc.ftvplayer"
         minSdk = 24
         targetSdk = 36
-        testInstrumentationRunner = "com.iptvplayer.app.TvPopulatedNavigationFixture"
+        // Öteki denemeler (DownJumpProbe, HttpLoginProbe) -PftvTestRunner=... ile ayrı test APK'sı olarak derlenir (play-aab.yml)
+        testInstrumentationRunner = "com.iptvplayer.app." + (providers.gradleProperty("ftvTestRunner").orNull ?: "TvPopulatedNavigationFixture")
         resValue("string", "app_name", "F TV")
         buildConfigField("String", "APP_NAME", "\"F TV\"")
         buildConfigField("String", "FLAVOR", "\"ftv\"")

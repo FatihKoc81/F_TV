@@ -2,10 +2,11 @@
 # Play sürümünde kumandayla aşağı inerken sayfa geri zıplıyor mu, ana sayfa görüntüsü nasıl (DownJumpProbe). HTTP ile giriş ve yayın çalışıyor mu
 # (HttpLoginProbe). Kullanım: smoke-zipla.sh zipla|goruntu|http
 set -u
-PKG=com.fatihkoc.ftvplayer; T="$PKG.test/com.iptvplayer.app.DownJumpProbe"; OUT=play-tv-screens; RC=0
+PROBE=DownJumpProbe; [ "$1" = http ] && PROBE=HttpLoginProbe
+PKG=com.fatihkoc.ftvplayer; T="$PKG.test/com.iptvplayer.app.$PROBE"; OUT=play-tv-screens; RC=0
 mkdir -p "$OUT"
 adb shell wm dismiss-keyguard
-adb install -r play/build/outputs/apk/debug/*.apk && adb install -r play/build/outputs/apk/androidTest/debug/*.apk || exit 1
+adb install -r play/build/outputs/apk/debug/*.apk && adb install -r "play/build/outputs/apk/probe/$PROBE.apk" || exit 1
 fresh() { adb shell am force-stop $PKG; adb shell pm clear $PKG >/dev/null; }
 pull() { for f in $(adb shell run-as $PKG ls cache 2>/dev/null | tr -d '\r' | grep '^ftv-fixture-'); do adb exec-out run-as $PKG cat "cache/$f" > "$OUT/$f"; done; }
 if [ "$1" = zipla ]; then
@@ -16,7 +17,7 @@ if [ "$1" = zipla ]; then
 elif [ "$1" = http ]; then
   while read -r ad boyut yogunluk; do
     adb shell wm size "$boyut" </dev/null; adb shell wm density "$yogunluk" </dev/null; sleep 4; fresh </dev/null
-    adb shell am instrument -w -e suffix "-$ad" $PKG.test/com.iptvplayer.app.HttpLoginProbe </dev/null | tee "$OUT/http-$ad.txt"
+    adb shell am instrument -w -e suffix "-$ad" $T </dev/null | tee "$OUT/http-$ad.txt"
     pull </dev/null
     grep -q 'HTTP DENEMESI TAMAM' "$OUT/http-$ad.txt" || { echo "HTTP TESTİ GEÇMEDİ ($ad)"; RC=1; }
   done <<'L'
