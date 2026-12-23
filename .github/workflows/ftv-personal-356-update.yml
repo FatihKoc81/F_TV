@@ -26,6 +26,54 @@ jobs:
         with:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
       - uses: gradle/actions/setup-gradle@v4
+      - name: Isolate navigation fixture from asynchronous personal catalog startup
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("app/src/androidTest/java/com/iptvplayer/app/TvPopulatedNavigationFixture.kt")
+          src = p.read_text()
+          old = "import androidx.lifecycle.ViewModelProvider"
+          assert src.count(old) == 1
+          src = src.replace(old, old + "\nimport androidx.lifecycle.viewModelScope\nimport kotlinx.coroutines.Job\nimport kotlinx.coroutines.joinAll\nimport kotlinx.coroutines.runBlocking\nimport kotlinx.coroutines.withTimeout")
+          old = "        runOnMainSync {\n            val vm = ViewModelProvider(activity)[MainViewModel::class.java]\n            MainViewModel::class.java.getDeclaredField(\"homeSnapshotShown\")"
+          assert src.count(old) == 1
+          src = src.replace(old, '''        // Personal startup starts several independent catalog and update jobs.
+                  // Cancel and join them on the instrumentation thread BEFORE installing
+                  // synthetic data, including cancellation/finally cleanup. Keep the
+                  // ViewModel's parent scope alive for actual user-driven details/grid.
+                  waitForIdleSync()
+                  runBlocking {
+                      withTimeout(90_000L) {
+                          while (true) {
+                              var pending = emptyList<Job>()
+                              runOnMainSync {
+                                  val vm = ViewModelProvider(activity)[MainViewModel::class.java]
+                                  pending = requireNotNull(vm.viewModelScope.coroutineContext[Job]).children.toList()
+                                  pending.forEach { it.cancel() }
+                              }
+                              if (pending.isEmpty()) break
+                              pending.joinAll()
+                          }
+                      }
+                  }
+                  runOnMainSync {
+                      val vm = ViewModelProvider(activity)[MainViewModel::class.java]
+                      check(requireNotNull(vm.viewModelScope.coroutineContext[Job]).children.none())
+                      // Personal flavor also loads a built-in live-channel row; it is
+                      // irrelevant to the populated-film D-pad oracle.
+                      for (name in listOf("homeLive", "homeMovieChannels", "homeSeries", "youtubeFilms", "freeFilms", "freeSeries", "steamyFilms")) {
+                          state<List<Channel>>(vm, name).value = emptyList()
+                      }
+                      state<Boolean>(vm, "composing").value = false
+                      state<Boolean>(vm, "catalogTimedOut").value = false
+                      state<List<Channel>>(vm, "allSeries").value = items.first().second.mapIndexed { i, film ->
+                          film.copy(name = "Fixture Dizi ${i + 1}", url = "archive-series://fixture/start/$i", kind = "series")
+                      }
+                      MainViewModel::class.java.getDeclaredField("homeSnapshotShown")''')
+          p.write_text(src)
+          PY
       - name: Build with the original private 350 key; fail closed if unavailable
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
@@ -137,6 +185,9 @@ jobs:
           old = 'adb install -r "$TEST"'
           assert src.count(old) == 1
           src = src.replace(old, 'adb install -r "$UPGRADE_TEST"')
+          old = "adb shell wm dismiss-keyguard"
+          assert src.count(old) == 1
+          src = src.replace(old, old + '\n# Offline synthetic-only TV test; loopback remains available.\nadb shell cmd connectivity airplane-mode enable\nadb shell svc wifi disable\nadb shell svc data disable')
           old = next(line for line in src.splitlines() if 'Clean synthetic D-pad test configuration ready.' in line)
           assert src.count(old) == 1
           src = src.replace(old, old + '\n# Replace only the dedicated test package; target data remains.\nadb install -r "$NAVIGATION_TEST"')
