@@ -1302,7 +1302,7 @@ jobs:
           adb shell am instrument -w com.fatihkoc.ftvtest.test/com.iptvplayer.app.TvPopulatedNavigationFixture | tee "$OUT/populated-tv.txt"
           grep -Fq 'Standalone Test identity and dedicated prerelease updater passed.' "$OUT/populated-tv.txt"
           grep -Fq 'Personal HTTP and HTTPS account encoding; synthetic local HTTP Xtream authentication and catalog passed.' "$OUT/populated-tv.txt"
-          grep -Fq 'Seven ranked films and original hero geometry pinned; populated Continue Watching and Aksiyon adjacency passed.' "$OUT/populated-tv.txt"
+          grep -Fq 'Eight ranked films fully visible; separate TOP 1000/TÜMÜ controls, focus edge outlines, pinned hero and Continue Watching passed.' "$OUT/populated-tv.txt"
           grep -Fq 'TV film grid duplicate titles hidden; accessible titles and year/rating retained.' "$OUT/populated-tv.txt"
           grep -Fq 'Populated TV navigation passed: three deep-row/recycled-hero cycles with horizontal navigation.' "$OUT/populated-tv.txt"
           grep -Fq 'Asynchronous bad poster removed; exact surviving neighbors remained navigable.' "$OUT/populated-tv.txt"
