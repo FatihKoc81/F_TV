@@ -1,15 +1,19 @@
-name: F TV 356 Play secure address input verification
+name: F TV 356 Play secure input, TV regression, signed AAB
 on:
   push:
     branches: [verify/ftv-play-356-secure-input]
 permissions:
   contents: read
 jobs:
-  verify:
+  verify-sign:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 55
+    env:
+      FTV_UPLOAD_CERT_SHA256: "274BF145E8A7F9E4F6C2A9F94B68769449BE9A91BDFB2D7BB34A56BDE7402B8B"
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -18,123 +22,245 @@ jobs:
         with:
           packages: 'platform-tools platforms;android-36'
       - uses: gradle/actions/setup-gradle@v4
-      - name: Apply secure form patch, no HTTP credential transport
+      - name: Apply tested TV layout and secure Play form
+        shell: bash
         run: |
-          cat > secure-form.patch <<'PATCH'
-          --- a/play/src/main/java/com/iptvplayer/app/ui/Screens.kt
-          +++ b/play/src/main/java/com/iptvplayer/app/ui/Screens.kt
-          @@ -66,6 +66,9 @@
-           import androidx.compose.runtime.mutableStateOf
-           import androidx.compose.runtime.remember
-           import androidx.compose.runtime.setValue
-          +import kotlinx.coroutines.Dispatchers
-          +import kotlinx.coroutines.withContext
-          +import com.iptvplayer.app.data.XtreamHttpsEndpoint
-           import androidx.compose.ui.Alignment
-           import androidx.compose.ui.Modifier
-           import androidx.compose.ui.focus.FocusRequester
-          @@ -261,6 +264,25 @@
-               var server by remember { mutableStateOf("") }
-               var xuser by remember { mutableStateOf("") }
-               var xpass by remember { mutableStateOf("") }
-          +    var checkedServer by remember { mutableStateOf<String?>(null) }
-          +    var preflightInput by remember { mutableStateOf<String?>(null) }
-          +    var verifiedHelp by remember { mutableStateOf<String?>(null) }
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/fused.patch" <<'PATCH'
+          --- a/play/build.gradle.kts
+          +++ b/play/build.gradle.kts
+          @@ -15,8 +15,8 @@
+                   resValue("string", "app_name", "F TV")
+                   buildConfigField("String", "APP_NAME", "\"F TV\"")
+                   buildConfigField("String", "FLAVOR", "\"ftv\"")
+          -        versionCode = providers.gradleProperty("ftvVersionCode").orNull?.toInt() ?: 355
+          -        versionName = providers.gradleProperty("ftvVersionName").orNull ?: "1.0.355"
+          +        versionCode = providers.gradleProperty("ftvVersionCode").orNull?.toInt() ?: 356
+          +        versionName = providers.gradleProperty("ftvVersionName").orNull ?: "1.0.356"
+               }
+               val upload = listOf("FTV_PLAY_UPLOAD_KEYSTORE", "FTV_PLAY_UPLOAD_STORE_PASSWORD",
+                   "FTV_PLAY_UPLOAD_KEY_ALIAS", "FTV_PLAY_UPLOAD_KEY_PASSWORD").map { System.getenv(it) }
+          @@ -55,3 +55,4 @@
+               implementation("androidx.media3:media3-exoplayer-dash:1.6.1")
+               implementation("androidx.media3:media3-ui:1.6.1")
+           }
           +
-          +    LaunchedEffect(preflightInput) {
-          +        val input = preflightInput ?: return@LaunchedEffect
-          +        val result = withContext(Dispatchers.IO) { runCatching { XtreamHttpsEndpoint.find(input) } }
-          +        if (preflightInput != input || server.trim() != input) return@LaunchedEffect
-          +        preflightInput = null
-          +        val endpoint = result.getOrNull()
-          +        if (endpoint == null) {
-          +            checkedServer = null
-          +            error = result.exceptionOrNull()?.message ?: "Güvenli HTTPS bağlantısı doğrulanamadı. IPTV sağlayıcından HTTPS adresi ve portu iste. Kullanıcı adı ve şifre gönderilmedi."
-          +        } else {
-          +            server = endpoint
-          +            checkedServer = endpoint
-          +            verifiedHelp = "Güvenli adres doğrulandı. Kullanıcı adı ve şifren yalnızca bu HTTPS adresine gönderilecek. Devam etmek için Ekle’ye bas."
-          +        }
-          +    }
-           
-               val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-                   if (uri != null) {
-          @@ -281,29 +303,36 @@
-                                   val sel = xtream == x
-                                   Text(label, fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
-                                       color = if (sel) Color.Black else Color.White,
-          -                            modifier = Modifier.tvCard(outline = false, shape = CircleShape) { xtream = x; error = null }
-          +                            modifier = Modifier.tvCard(outline = false, shape = CircleShape) { xtream = x; error = null; preflightInput = null }
-                                           .background(if (sel) Color.White else Color.White.copy(alpha = 0.12f)).padding(horizontal = 14.dp, vertical = 8.dp))
-                               }
-                           }
-          +                if (xtream) {
-          +                    OutlinedTextField(xuser, { xuser = it }, label = { Text("Kullanıcı adı") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-          +                    OutlinedTextField(xpass, { xpass = it }, label = { Text("Şifre") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-          +                        visualTransformation = PasswordVisualTransformation(),
-          +                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
-          +                    OutlinedTextField(server, { server = it; error = null; checkedServer = null; verifiedHelp = null; preflightInput = null }, label = { Text("Sunucu URL (ör. http://ornek.com:8080)") },
-          +                        singleLine = true, modifier = Modifier.fillMaxWidth(), isError = error != null,
-          +                        supportingText = error?.let { { Text(it) } },
-          +                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
-          +                    if (preflightInput != null) Text("HTTPS bağlantısı kontrol ediliyor; giriş bilgileri gönderilmiyor.", style = MaterialTheme.typography.bodySmall)
-          +                    verifiedHelp?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-          +                    OutlinedTextField(
-          +                        value = name, onValueChange = { name = it },
-          +                        label = { Text("Ad (isteğe bağlı)") }, singleLine = true,
-          +                        modifier = Modifier.fillMaxWidth(),
-          +                    )
-          +                    Text("Bu bilgileri IPTV sağlayıcın verir. Uygulama sadece oynatıcıdır.", style = MaterialTheme.typography.bodySmall, color = Muted)
-          +                } else {
-                           OutlinedTextField(
-                               value = name, onValueChange = { name = it },
-                               label = { Text("Ad (isteğe bağlı)") }, singleLine = true,
-                               modifier = Modifier.fillMaxWidth(),
+          --- a/play/src/androidTest/java/com/iptvplayer/app/TvPopulatedNavigationFixture.kt
+          +++ b/play/src/androidTest/java/com/iptvplayer/app/TvPopulatedNavigationFixture.kt
+          @@ -18,6 +18,11 @@
+           import androidx.compose.ui.semantics.getOrNull
+           import androidx.compose.runtime.MutableState
+           import androidx.lifecycle.ViewModelProvider
+          +import androidx.lifecycle.viewModelScope
+          +import kotlinx.coroutines.Job
+          +import kotlinx.coroutines.joinAll
+          +import kotlinx.coroutines.runBlocking
+          +import kotlinx.coroutines.withTimeout
+           import com.iptvplayer.app.data.Channel
+           import com.iptvplayer.app.ui.MainViewModel
+           import com.iptvplayer.app.ui.NoPoster
+          @@ -62,8 +67,38 @@
                            )
-          -                if (xtream) {
-          -                    OutlinedTextField(server, { server = it; error = null }, label = { Text("Sunucu (ör. http://ornek.com:8080)") },
-          -                        singleLine = true, modifier = Modifier.fillMaxWidth(), isError = error != null,
-          -                        supportingText = error?.let { { Text(it) } },
-          -                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
-          -                    OutlinedTextField(xuser, { xuser = it }, label = { Text("Kullanıcı adı") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-          -                    OutlinedTextField(xpass, { xpass = it }, label = { Text("Şifre") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-          -                        visualTransformation = PasswordVisualTransformation(),
-          -                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
-          -                    Text("Bu bilgileri IPTV sağlayıcın verir. Uygulama sadece oynatıcıdır.", style = MaterialTheme.typography.bodySmall, color = Muted)
-          -                } else {
-                           OutlinedTextField(
-                               value = url, onValueChange = { url = it; error = null },
-          -                    label = { Text("M3U adresi (http://...)") }, singleLine = true,
-          +                    label = { Text("M3U adresi (https://...)") }, singleLine = true,
-                               isError = error != null,
-                               supportingText = error?.let { { Text(it) } },
-                               modifier = Modifier.fillMaxWidth(),
-          @@ -322,16 +351,18 @@
                        }
-                   },
-                   confirmButton = {
-          -            TextButton(onClick = {
-          +            TextButton(enabled = preflightInput == null, onClick = {
-                           if (xtream) {
-          -                    if (server.isBlank() || xuser.isBlank() || xpass.isBlank()) error = "Sunucu, kullanıcı adı ve şifre gerekli"
-          -                    else onAdd(name.ifBlank { "IPTV hesabım" }, com.iptvplayer.app.data.XtreamSource.encode(server, xuser, xpass))
-          +                    if (server.isBlank()) error = "Sunucu adresi gerekli."
-          +                    else if (checkedServer != server.trim()) { error = null; verifiedHelp = null; preflightInput = server.trim() }
-          +                    else if (xuser.isBlank() || xpass.isBlank()) error = "Kullanıcı adı ve şifre gerekli."
-          +                    else onAdd(name.ifBlank { "IPTV hesabım" }, com.iptvplayer.app.data.XtreamSource.encode(checkedServer!!, xuser, xpass))
-                           } else {
-                               val u = url.trim()
-          -                    if (u.startsWith("http://", true) || u.startsWith("https://", true)) onAdd(name, u)
-          -                    else error = "Adres http:// veya https:// ile başlamalı"
-          -                }
-          -            }) { Text("Ekle") }
-          +                    if (u.startsWith("https://", true)) onAdd(name, u)
-          +                    else error = "M3U adresi HTTPS ile başlamalı. HTTP adresi için sağlayıcından güvenli bağlantı iste."
+                   }
+          +        // Personal startup starts several independent catalog and update jobs.
+          +        // Cancel and join them on the instrumentation thread BEFORE installing
+          +        // synthetic data, including cancellation/finally cleanup. Keep the
+          +        // ViewModel's parent scope alive for actual user-driven details/grid.
+          +        waitForIdleSync()
+          +        runBlocking {
+          +            withTimeout(90_000L) {
+          +                while (true) {
+          +                    var pending = emptyList<Job>()
+          +                    runOnMainSync {
+          +                        val vm = ViewModelProvider(activity)[MainViewModel::class.java]
+          +                        pending = requireNotNull(vm.viewModelScope.coroutineContext[Job]).children.toList()
+          +                        pending.forEach { it.cancel() }
+          +                    }
+          +                    if (pending.isEmpty()) break
+          +                    pending.joinAll()
           +                }
-          +            }) { Text(if (xtream && checkedServer != server.trim()) "Bağlantıyı doğrula" else "Ekle") }
-                   },
-                   dismissButton = { TextButton(onClick = onDismiss) { Text("Vazgeç") } },
-               )
+          +            }
+          +        }
+                   runOnMainSync {
+                       val vm = ViewModelProvider(activity)[MainViewModel::class.java]
+          +            check(requireNotNull(vm.viewModelScope.coroutineContext[Job]).children.none())
+          +            // Personal flavor also loads a built-in live-channel row; it is
+          +            // irrelevant to the populated-film D-pad oracle.
+          +            for (name in listOf("homeLive", "homeMovieChannels", "homeSeries", "youtubeFilms", "freeFilms", "freeSeries", "steamyFilms")) {
+          +                state<List<Channel>>(vm, name).value = emptyList()
+          +            }
+          +            state<Boolean>(vm, "composing").value = false
+          +            state<Boolean>(vm, "catalogTimedOut").value = false
+          +            state<List<Channel>>(vm, "allSeries").value = items.first().second.mapIndexed { i, film ->
+          +                film.copy(name = "Fixture Dizi ${i + 1}", url = "archive-series://fixture/start/$i", kind = "series")
+          +            }
+                       MainViewModel::class.java.getDeclaredField("homeSnapshotShown").apply { isAccessible = true }.setBoolean(vm, true)
+                       state<List<Channel>>(vm, "allFilms").value = items.flatMap { it.second }
+                       state<List<Channel>>(vm, "topFilms").value = items.first().second
+          @@ -176,6 +211,114 @@
+                   return result
+               }
+           
+          +    /** The real lazy-grid semantics give measured bounds, not a hard-coded model count. */
+          +    private data class GridCell(val id: Int, val bounds: Rect, val width: Int, val height: Int)
+          +    private data class GridScene(val viewport: Rect?, val visible: Map<Int, GridCell>)
+          +    private fun gridScene(): GridScene {
+          +        var result = GridScene(null, emptyMap())
+          +        runOnMainSync {
+          +            val (view, root) = composeRoot(runningActivity.window.decorView) ?: return@runOnMainSync
+          +            val screen = IntArray(2).also(view::getLocationOnScreen)
+          +            val window = IntArray(2).also(view::getLocationInWindow)
+          +            val dx = screen[0] - window[0]
+          +            val dy = screen[1] - window[1]
+          +            var viewport: Rect? = null
+          +            val cells = linkedMapOf<Int, GridCell>()
+          +            fun walk(node: SemanticsNode) {
+          +                val tag = node.config.getOrNull(SemanticsProperties.TestTag)
+          +                if (tag != null) {
+          +                    val b = node.boundsInWindow
+          +                    val rect = if (b.left.isFinite() && b.top.isFinite() && b.right.isFinite() && b.bottom.isFinite()) Rect(
+          +                        kotlin.math.floor(b.left).toInt() + dx, kotlin.math.floor(b.top).toInt() + dy,
+          +                        kotlin.math.ceil(b.right).toInt() + dx, kotlin.math.ceil(b.bottom).toInt() + dy
+          +                    ) else Rect()
+          +                    if (tag == "ftv_tv_vod_grid") viewport = rect
+          +                    tag.takeIf { it.startsWith("ftv_tv_vod_card_") }?.substringAfterLast('_')?.toIntOrNull()?.let { id ->
+          +                        if (!rect.isEmpty) cells[id] = GridCell(id, rect, node.size.width, node.size.height)
+          +                    }
+          +                }
+          +                node.children.forEach(::walk)
+          +            }
+          +            walk(root.semanticsOwner.rootSemanticsNode)
+          +            result = GridScene(viewport, cells.filterValues { cell -> viewport?.let { Rect.intersects(it, cell.bounds) } == true })
+          +        }
+          +        return result
+          +    }
+          +
+          +    private fun testLargeCategoryGrid(activity: MainActivity) {
+          +        // Same openAll route used by the category/Tümü buttons, with the populated
+          +        // 96-title synthetic catalog (no accounts, network streams, or real IPTV).
+          +        runOnMainSync {
+          +            val vm = ViewModelProvider(activity)[MainViewModel::class.java]
+          +            val series = vm.allFilms.mapIndexed { index, film ->
+          +                film.copy(name = film.name.replace("Fixture Film", "Fixture Dizi"),
+          +                    url = "archive-series://fixture/$index", kind = "series")
+          +            }
+          +            check(series.size >= 32 && series.all { it.isSeries && it.isVod })
+          +            vm.openAll("Fixture Dizileri", series, inTab = com.iptvplayer.app.ui.Tab.SERIES)
+          +        }
+          +        val deadline = SystemClock.elapsedRealtime() + 5000L
+          +        var view = gridScene()
+          +        while (view.visible.size < 24 && SystemClock.elapsedRealtime() < deadline) {
+          +            SystemClock.sleep(125)
+          +            view = gridScene()
+          +        }
+          +        val grid = requireNotNull(view.viewport) { "Category grid did not open" }
+          +        check(view.visible.keys == (0 until 24).toSet()) {
+          +            "Expected exactly 24 fully visible placements, no fourth row. Actual IDs: ${view.visible.keys}; bounds=$grid"
+          +        }
+          +        val rows = (0 until 3).map { row ->
+          +            (0 until 8).map { col ->
+          +                val c = requireNotNull(view.visible[row * 8 + col])
+          +                check(grid.contains(c.bounds) && c.bounds.width() + 3 >= c.width && c.bounds.height() + 3 >= c.height) {
+          +                    "Partial poster shown: $c, viewport=$grid"
+          +                }
+          +                c
+          +            }
+          +        }
+          +        for (row in rows) {
+          +            check(row.all { kotlin.math.abs(it.bounds.top - row.first().bounds.top) <= 2 }) { "Eight cards not in one row: $row" }
+          +            check(row.zipWithNext().all { (left, right) -> left.bounds.right <= right.bounds.left }) { "Cards overlap horizontally: $row" }
+          +        }
+          +        check(rows.zipWithNext().all { (upper, lower) -> upper.last().bounds.bottom < lower.first().bounds.top }) {
+          +            "Three rows overlap or collapse: $rows"
+          +        }
+          +        check((0 until 8).all { c -> rows.all { kotlin.math.abs(it[c].bounds.left - rows.first()[c].bounds.left) <= 2 } }) {
+          +            "The eight columns are not aligned: $rows"
+          +        }
+          +        // Capture physical rendering before selecting or scrolling a card.
+          +        screenshotEvidence("category-8x3", scene())
+          +
+          +        // Start from the app's real first-item target, then use physical D-pad
+          +        // movements; DOWN must cross rows and scroll beyond the first 24 posters.
+          +        runOnMainSync {
+          +            check(TvFocus.fallbackReady()) { "Category first-item focus target not ready" }
+          +            requireNotNull(TvFocus.fallback).requestFocus()
+          +        }
+          +        fun focusedIndex(): Int? {
+          +            val bounds = scene().focus?.bounds ?: return null
+          +            return gridScene().visible.values.singleOrNull { it.bounds.contains(bounds.centerX(), bounds.centerY()) }?.id
+          +        }
+          +        fun waitIndex(expected: Int) {
+          +            val end = SystemClock.elapsedRealtime() + 5000L
+          +            while (focusedIndex() != expected && SystemClock.elapsedRealtime() < end) SystemClock.sleep(125)
+          +            check(focusedIndex() == expected) { "Category D-pad expected card $expected, actual ${focusedIndex()}; ${diagnostics()}" }
+          +        }
+          +        waitIndex(0)
+          +        sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT)
+          +        waitIndex(1)
+          +        sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT)
+          +        waitIndex(0)
+          +        for (i in listOf(8, 16, 24)) {
+          +            sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)
+          +            waitIndex(i)
+          +        }
+          +        check(24 in gridScene().visible) { "D-pad did not scroll the fourth row into view" }
+          +        sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_UP)
+          +        waitIndex(16)
+          +        sendStatus(2, Bundle().apply { putString("stream", "TV category grid verified: 8 columns, 3 fully visible rows, fourth row initially hidden; hardware D-pad scrolled to item 24 and returned.\n") })
+          +    }
+          +
+               private var staleAccessibilitySamples = 0
+               // Independently validate a visibly rendered white focus outline against the
+               // actual semantic cell's physical bounds. Synthetic posters are dark red:
+          @@ -291,8 +434,22 @@
+                   }
+               }
+           
+          +    private fun testSecureInput() {
+          +        val endpoint = com.iptvplayer.app.data.XtreamHttpsEndpoint
+          +        val attempts = mutableListOf<String>()
+          +        check(endpoint.find("http://example.test:8080") {
+          +            attempts.add(it); it == "https://example.test"
+          +        } == "https://example.test")
+          +        check(attempts == listOf("https://example.test:8080", "https://example.test"))
+          +        check(endpoint.find("http://example.test:8080") { false } == null)
+          +        check(runCatching { endpoint.candidates("https://user:pass@example.test") }.isFailure)
+          +        check(runCatching { com.iptvplayer.app.data.XtreamSource.encode("http://example.test", "u", "p") }.isFailure)
+          +        sendStatus(2, Bundle().apply { putString("stream", "Secure-only Xtream input: HTTPS candidates and HTTP credential refusal passed.\n") })
+          +    }
+          +
+               override fun onStart() {
+                   try {
+          +            testSecureInput()
+                       check(targetContext.packageManager.hasSystemFeature("android.software.leanback"))
+                       val activity = startActivitySync(Intent(targetContext, MainActivity::class.java)
+                           .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+          @@ -310,7 +467,10 @@
+                                   check(card(state) == CardId(1, 1) && !state.heroFocused()) {
+                                       "First DOWN did not enter actual TOP1000 first card: ${state.focus}; ${diagnostics()}"
+                                   }
+          -                        if (cycle == 0) screenshotEvidence("top1000-focus", state, true)
+          +                        if (cycle == 0) {
+          +                            check("Tümü" in state.labels && "TOP 1000" in state.labels) { "Horizontal TOP 1000 / Tümü labels missing" }
+          +                            screenshotEvidence("top1000-focus", state, true)
+          +                        }
+                               }
+                               state.labels.filterTo(deep) { it.startsWith("Fixture Sıra ") }
+                               val lower = card(state)
+          @@ -431,6 +591,7 @@
+                       var returned = key(KeyEvent.KEYCODE_DPAD_UP)
+                       repeat(14) { if (!returned.heroFocused()) returned = key(KeyEvent.KEYCODE_DPAD_UP) }
+                       check(returned.heroFocused()) { "Remote did not recover hero after actual card selection and BACK" }
+          +            testLargeCategoryGrid(activity)
+                       finish(Activity.RESULT_OK, Bundle().apply {
+                           putString("stream", "Populated TV navigation passed: three deep-row/recycled-hero cycles with horizontal navigation.\nAsynchronous bad poster removed; exact surviving neighbors remained navigable.\nRapid mixed keys did not lock focus; UP recovered the hero.\nReal CENTER opened exact selected card; BACK closed details and recovered remote focus.\nRendered white focus outlines verified in TOP1000 and deep genre.\nNative accessibility mismatches against real Compose focus: $staleAccessibilitySamples (separate signal).\n")
+                       })
+          @@ -439,3 +600,4 @@
+                   }
+               }
+           }
+          +
           --- /dev/null
           +++ b/play/src/main/java/com/iptvplayer/app/data/XtreamHttpsEndpoint.kt
           @@ -0,0 +1,52 @@
@@ -190,29 +316,521 @@ jobs:
           +        true
           +    }.getOrDefault(false)
           +}
+          --- a/play/src/main/java/com/iptvplayer/app/ui/Home.kt
+          +++ b/play/src/main/java/com/iptvplayer/app/ui/Home.kt
+          @@ -1244,8 +1244,13 @@
+               // Açılış koruması (2026-12-20): aynı adres iki kez gelirse sıra çökmesin (kimlikler benzersiz olmalı)
+               val shown = remember(list, pv) { list.withPosters().filter { it.backdrop != null }.distinctBy { it.url }.take(ROW_LIMIT) }
+               val gap = 10.dp
+          -    val labelW = 28.dp // sahip 2026-12-20: yazılar aşağı doğru, az yer kaplasın
+          -    val cardW = (screenW - pad * 2 - labelW * 2 - gap * 7) / 6
+          +    // Eş boyutlu yatay TOP 1000 / Tümü kutuları; ana görsel ve raf yüksekliği aynı.
+          +    val labelW = 88.dp
+          +    val sixCardSpace = screenW - pad * 2 - labelW * 2 - gap * 7
+          +    // Odak animasyonu kartı %8 büyütür. LazyRow'un iki ucuna simetrik
+          +    // güvenli pay bırakılır; ilk kartın sol kenarı ve beyaz odağı kesilmez.
+          +    val focusInset = ((sixCardSpace / 6) * 0.04f + 2.dp).coerceAtLeast(4.dp)
+          +    val cardW = ((sixCardSpace - focusInset * 2) / 6).coerceAtLeast(1.dp)
+               val shape = RoundedCornerShape(12.dp)
+               val rowState = androidx.compose.foundation.lazy.rememberLazyListState()
+               var coordinates by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
+          @@ -1284,12 +1289,18 @@
+               // The parent reveals this measured row before requesting a real leaf.
+               Row(Modifier.fillMaxWidth().onGloballyPositioned { coordinates = it }
+                   .padding(horizontal = pad, vertical = 3.dp).height(rowHeight), verticalAlignment = Alignment.CenterVertically) {
+          -        Box(Modifier.width(labelW).fillMaxHeight().clip(shape).background(Accent1), contentAlignment = Alignment.Center) {
+          -            VerticalLabel("TOP1000")
+          +        Box(Modifier.width(labelW).fillMaxHeight().clip(shape)
+          +            .border(1.5.dp, Accent1, shape)
+          +            .background(Brush.verticalGradient(listOf(Color(0xFF2A0A0E), Color(0xFF111111)))),
+          +            contentAlignment = Alignment.Center) {
+          +            Text("TOP 1000", color = Color.White, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+          +                style = MaterialTheme.typography.titleSmall, maxLines = 1, softWrap = false,
+          +                overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 6.dp))
+                   }
+                   Spacer(Modifier.width(gap))
+          -        androidx.compose.foundation.lazy.LazyRow(Modifier.weight(1f).fillMaxHeight(), state = rowState, horizontalArrangement = Arrangement.spacedBy(gap),
+          -            verticalAlignment = Alignment.CenterVertically) {
+          +        androidx.compose.foundation.lazy.LazyRow(Modifier.weight(1f).fillMaxHeight(), state = rowState,
+          +            contentPadding = PaddingValues(horizontal = focusInset),
+          +            horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
+                       itemsIndexed(shown, key = { _, c -> c.url }) { i, c ->
+                           val entry = remember(c.url, i == 0, firstFocus) { if (i == 0) firstFocus else FocusRequester() }
+                           androidx.compose.runtime.DisposableEffect(c.url, entry) {
+          @@ -1327,7 +1338,9 @@
+                       .tvCard(outline = false, shape = shape, onClick = onAll)
+                       .border(1.5.dp, Accent1, shape).background(Brush.verticalGradient(listOf(Color(0xFF2A0A0E), Color(0xFF111111)))),
+                       contentAlignment = Alignment.Center) {
+          -            VerticalLabel("TÜMÜ>>")
+          +            Text("Tümü", color = Color.White, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+          +                style = MaterialTheme.typography.titleSmall, maxLines = 1, softWrap = false,
+          +                overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 6.dp))
+                   }
+               }
+           }
+          @@ -2399,14 +2412,29 @@
+               val shape = RoundedCornerShape(if (wide) 12.dp else 6.dp)
+               if (wide) {
+                   val gap = 10.dp
+          -        val labelW = 28.dp
+          +        val labelW = 88.dp
+          +        val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
+          +        val focusInset = (((screenW - pad * 2 - labelW * 2 - gap * 7) / 6) * 0.04f + 2.dp).coerceAtLeast(4.dp)
+          +        val panelBackground = Brush.verticalGradient(listOf(Color(0xFF2A0A0E), Color(0xFF111111)))
+                   Row(Modifier.fillMaxWidth().padding(horizontal = pad, vertical = 3.dp).height(height),
+                       verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) {
+          -            Box(Modifier.width(labelW).fillMaxHeight().clip(shape).background(Accent1), contentAlignment = Alignment.Center) { VerticalLabel("TOP1000") }
+          -            repeat(6) { Box(Modifier.weight(1f).fillMaxHeight().clip(shape).background(SurfaceColor).border(1.dp, Color.White.copy(alpha = 0.16f), shape)) }
+          +            Box(Modifier.width(labelW).fillMaxHeight().clip(shape).border(1.5.dp, Accent1, shape)
+          +                .background(panelBackground), contentAlignment = Alignment.Center) {
+          +                Text("TOP 1000", color = Color.White, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+          +                    style = MaterialTheme.typography.titleSmall, maxLines = 1, softWrap = false,
+          +                    overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 6.dp))
+          +            }
+          +            Row(Modifier.weight(1f).fillMaxHeight().padding(horizontal = focusInset),
+          +                horizontalArrangement = Arrangement.spacedBy(gap)) {
+          +                repeat(6) { Box(Modifier.weight(1f).fillMaxHeight().clip(shape).background(SurfaceColor).border(1.dp, Color.White.copy(alpha = 0.16f), shape)) }
+          +            }
+                       Box(Modifier.width(labelW).fillMaxHeight().focusRequester(focus).focusProperties { this.up = up }
+                           .tvCard(outline = false, shape = shape, onClick = onAdd)
+          -                .border(1.5.dp, Accent1, shape).background(Color(0xFF2A0A0E)), contentAlignment = Alignment.Center) { VerticalLabel("TÜMÜ>>") }
+          +                .border(1.5.dp, Accent1, shape).background(panelBackground), contentAlignment = Alignment.Center) {
+          +                Text("Tümü", color = Color.White, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+          +                    style = MaterialTheme.typography.titleSmall, maxLines = 1, softWrap = false,
+          +                    overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 6.dp))
+          +            }
+                   }
+               } else Column {
+                   Row(Modifier.fillMaxWidth().padding(start = pad, end = pad / 2), verticalAlignment = Alignment.CenterVertically) {
+          @@ -2427,3 +2455,4 @@
+                   }
+               }
+           }
+          +
+          --- a/play/src/main/java/com/iptvplayer/app/ui/Screens.kt
+          +++ b/play/src/main/java/com/iptvplayer/app/ui/Screens.kt
+          @@ -66,6 +66,9 @@
+           import androidx.compose.runtime.mutableStateOf
+           import androidx.compose.runtime.remember
+           import androidx.compose.runtime.setValue
+          +import kotlinx.coroutines.Dispatchers
+          +import kotlinx.coroutines.withContext
+          +import com.iptvplayer.app.data.XtreamHttpsEndpoint
+           import androidx.compose.ui.Alignment
+           import androidx.compose.ui.Modifier
+           import androidx.compose.ui.focus.FocusRequester
+          @@ -73,9 +76,12 @@
+           import androidx.compose.ui.graphics.Color
+           import androidx.compose.ui.layout.ContentScale
+           import androidx.compose.ui.platform.LocalContext
+          +import androidx.compose.ui.platform.LocalConfiguration
+          +import androidx.compose.ui.platform.testTag
+           import androidx.compose.ui.text.font.FontWeight
+           import androidx.compose.ui.text.style.TextAlign
+           import androidx.compose.ui.text.style.TextOverflow
+          +import androidx.compose.ui.unit.Dp
+           import androidx.compose.ui.unit.dp
+           import androidx.compose.ui.unit.sp
+           import coil.compose.SubcomposeAsyncImage
+          @@ -261,6 +267,25 @@
+               var server by remember { mutableStateOf("") }
+               var xuser by remember { mutableStateOf("") }
+               var xpass by remember { mutableStateOf("") }
+          +    var checkedServer by remember { mutableStateOf<String?>(null) }
+          +    var preflightInput by remember { mutableStateOf<String?>(null) }
+          +    var verifiedHelp by remember { mutableStateOf<String?>(null) }
+          +
+          +    LaunchedEffect(preflightInput) {
+          +        val input = preflightInput ?: return@LaunchedEffect
+          +        val result = withContext(Dispatchers.IO) { runCatching { XtreamHttpsEndpoint.find(input) } }
+          +        if (preflightInput != input || server.trim() != input) return@LaunchedEffect
+          +        preflightInput = null
+          +        val endpoint = result.getOrNull()
+          +        if (endpoint == null) {
+          +            checkedServer = null
+          +            error = result.exceptionOrNull()?.message ?: "Güvenli HTTPS bağlantısı doğrulanamadı. IPTV sağlayıcından HTTPS adresi ve portu iste. Kullanıcı adı ve şifre gönderilmedi."
+          +        } else {
+          +            server = endpoint
+          +            checkedServer = endpoint
+          +            verifiedHelp = "Güvenli adres doğrulandı. Kullanıcı adı ve şifren yalnızca bu HTTPS adresine gönderilecek. Devam etmek için Ekle’ye bas."
+          +        }
+          +    }
+           
+               val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+                   if (uri != null) {
+          @@ -281,29 +306,36 @@
+                                   val sel = xtream == x
+                                   Text(label, fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
+                                       color = if (sel) Color.Black else Color.White,
+          -                            modifier = Modifier.tvCard(outline = false, shape = CircleShape) { xtream = x; error = null }
+          +                            modifier = Modifier.tvCard(outline = false, shape = CircleShape) { xtream = x; error = null; preflightInput = null }
+                                           .background(if (sel) Color.White else Color.White.copy(alpha = 0.12f)).padding(horizontal = 14.dp, vertical = 8.dp))
+                               }
+                           }
+          +                if (xtream) {
+          +                    OutlinedTextField(xuser, { xuser = it }, label = { Text("Kullanıcı adı") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+          +                    OutlinedTextField(xpass, { xpass = it }, label = { Text("Şifre") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+          +                        visualTransformation = PasswordVisualTransformation(),
+          +                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+          +                    OutlinedTextField(server, { server = it; error = null; checkedServer = null; verifiedHelp = null; preflightInput = null }, label = { Text("Sunucu URL (ör. http://ornek.com:8080)") },
+          +                        singleLine = true, modifier = Modifier.fillMaxWidth(), isError = error != null,
+          +                        supportingText = error?.let { { Text(it) } },
+          +                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
+          +                    if (preflightInput != null) Text("HTTPS bağlantısı kontrol ediliyor; giriş bilgileri gönderilmiyor.", style = MaterialTheme.typography.bodySmall)
+          +                    verifiedHelp?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+          +                    OutlinedTextField(
+          +                        value = name, onValueChange = { name = it },
+          +                        label = { Text("Ad (isteğe bağlı)") }, singleLine = true,
+          +                        modifier = Modifier.fillMaxWidth(),
+          +                    )
+          +                    Text("Bu bilgileri IPTV sağlayıcın verir. Uygulama sadece oynatıcıdır.", style = MaterialTheme.typography.bodySmall, color = Muted)
+          +                } else {
+                           OutlinedTextField(
+                               value = name, onValueChange = { name = it },
+                               label = { Text("Ad (isteğe bağlı)") }, singleLine = true,
+                               modifier = Modifier.fillMaxWidth(),
+                           )
+          -                if (xtream) {
+          -                    OutlinedTextField(server, { server = it; error = null }, label = { Text("Sunucu (ör. http://ornek.com:8080)") },
+          -                        singleLine = true, modifier = Modifier.fillMaxWidth(), isError = error != null,
+          -                        supportingText = error?.let { { Text(it) } },
+          -                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
+          -                    OutlinedTextField(xuser, { xuser = it }, label = { Text("Kullanıcı adı") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+          -                    OutlinedTextField(xpass, { xpass = it }, label = { Text("Şifre") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+          -                        visualTransformation = PasswordVisualTransformation(),
+          -                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+          -                    Text("Bu bilgileri IPTV sağlayıcın verir. Uygulama sadece oynatıcıdır.", style = MaterialTheme.typography.bodySmall, color = Muted)
+          -                } else {
+                           OutlinedTextField(
+                               value = url, onValueChange = { url = it; error = null },
+          -                    label = { Text("M3U adresi (http://...)") }, singleLine = true,
+          +                    label = { Text("M3U adresi (https://...)") }, singleLine = true,
+                               isError = error != null,
+                               supportingText = error?.let { { Text(it) } },
+                               modifier = Modifier.fillMaxWidth(),
+          @@ -322,16 +354,18 @@
+                       }
+                   },
+                   confirmButton = {
+          -            TextButton(onClick = {
+          +            TextButton(enabled = preflightInput == null, onClick = {
+                           if (xtream) {
+          -                    if (server.isBlank() || xuser.isBlank() || xpass.isBlank()) error = "Sunucu, kullanıcı adı ve şifre gerekli"
+          -                    else onAdd(name.ifBlank { "IPTV hesabım" }, com.iptvplayer.app.data.XtreamSource.encode(server, xuser, xpass))
+          +                    if (server.isBlank()) error = "Sunucu adresi gerekli."
+          +                    else if (checkedServer != server.trim()) { error = null; verifiedHelp = null; preflightInput = server.trim() }
+          +                    else if (xuser.isBlank() || xpass.isBlank()) error = "Kullanıcı adı ve şifre gerekli."
+          +                    else onAdd(name.ifBlank { "IPTV hesabım" }, com.iptvplayer.app.data.XtreamSource.encode(checkedServer!!, xuser, xpass))
+                           } else {
+                               val u = url.trim()
+          -                    if (u.startsWith("http://", true) || u.startsWith("https://", true)) onAdd(name, u)
+          -                    else error = "Adres http:// veya https:// ile başlamalı"
+          -                }
+          -            }) { Text("Ekle") }
+          +                    if (u.startsWith("https://", true)) onAdd(name, u)
+          +                    else error = "M3U adresi HTTPS ile başlamalı. HTTP adresi için sağlayıcından güvenli bağlantı iste."
+          +                }
+          +            }) { Text(if (xtream && checkedServer != server.trim()) "Bağlantıyı doğrula" else "Ekle") }
+                   },
+                   dismissButton = { TextButton(onClick = onDismiss) { Text("Vazgeç") } },
+               )
+          @@ -545,36 +579,58 @@
+               val pv = NoPoster.version
+               val keep = remember(list, pv) { if (list.all(NoPoster::ok)) null else list.indices.filter { NoPoster.ok(list[it]) } }
+               val vod = list.firstOrNull()?.isVod == true
+          -    // TV (sahip 2026-12-14): ekrana 3 sıra film sığar; sütun sayısı kart yüksekliğinden
+          -    val cols = if (vod && maxWidth >= 720.dp) {
+          +    // TV (2026-12-23): kategori/Tümü ekranında 8 sütun, 3 tam sıra.
+          +    // Yükseklik ızgaranın gerçek görünür alanından hesaplanır; üst menü veya
+          +    // başlık yüksekliği değişse de dördüncü sıranın üstü ekrana sızmaz.
+          +    // Telefon, tablet, ana sayfa rafları, arama ve canlı TV aynen kalır.
+          +    val context = LocalContext.current
+          +    val uiMode = LocalConfiguration.current.uiMode
+          +    val television = (uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK) ==
+          +        android.content.res.Configuration.UI_MODE_TYPE_TELEVISION ||
+          +        context.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK)
+          +    val tvPosterGrid = television && vod && remember(list) { list.all { it.isVod } }
+          +    val tvTop = 12.dp
+          +    val tvBottom = 8.dp
+          +    val tvRowGap = 14.dp
+          +    // 2 dp rounding reserve (the next row starts outside the viewport).
+          +    val tvPosterHeight = if (tvPosterGrid)
+          +        ((maxHeight - tvTop - tvBottom - tvRowGap * 2 - 2.dp) / 3).coerceAtLeast(1.dp)
+          +        else null
+          +    val cols = if (tvPosterGrid) GridCells.Fixed(8)
+          +    else if (vod && maxWidth >= 720.dp) {
+                   val cardH = (maxHeight - 24.dp - 20.dp) / 3
+                   val cardW = cardH * 2 / 3
+                   GridCells.Fixed(kotlin.math.ceil(((maxWidth - 24.dp + 10.dp) / (cardW + 10.dp)).toDouble()).toInt().coerceAtLeast(1))
+               } else GridCells.Adaptive(if (vod) 104.dp else 112.dp)
+               LazyVerticalGrid(
+                   columns = cols,
+          -        modifier = Modifier.fillMaxSize(),
+          -        contentPadding = PaddingValues(12.dp),
+          +        modifier = Modifier.fillMaxSize().then(if (tvPosterGrid) Modifier.testTag("ftv_tv_vod_grid") else Modifier),
+          +        contentPadding = if (tvPosterGrid) PaddingValues(start = 12.dp, top = tvTop, end = 12.dp, bottom = tvBottom)
+          +            else PaddingValues(12.dp),
+                   horizontalArrangement = Arrangement.spacedBy(10.dp),
+          -        verticalArrangement = Arrangement.spacedBy(10.dp),
+          +        verticalArrangement = Arrangement.spacedBy(if (tvPosterGrid) tvRowGap else 10.dp),
+               ) {
+                   items(keep?.size ?: list.size, key = { k -> (keep?.get(k) ?: k).let { i -> "$i|${list[i].url}" } }) { k ->
+                       val i = keep?.get(k) ?: k
+                       val c = list[i]
+          +            val cardModifier = if (tvPosterGrid) Modifier.testTag("ftv_tv_vod_card_$k") else Modifier
+                       if (k == 0) {
+                           // Üst bardan aşağı basınca seçici ilk kanala gelir (sahip isteği 2026-11-30)
+                           val first = LocalFirstItemFocus.current
+                           androidx.compose.runtime.DisposableEffect(Unit) { first.second.value = true; onDispose { first.second.value = false } }
+          -                ChannelCard(c, c.url in vm.favorites, onClick = { play(i) }, onLongClick = { menu(i) }, modifier = Modifier.focusRequester(first.first))
+          -            } else ChannelCard(c, c.url in vm.favorites, onClick = { play(i) }, onLongClick = { menu(i) })
+          -        }
+          -    }
+          -    }
+          -}
+          -
+          -@Composable
+          -internal fun ChannelCard(c: Channel, favorite: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, modifier: Modifier = Modifier) {
+          -    if (c.isVod) { PosterCard(c, favorite, onClick, onLongClick, modifier = modifier); return }
+          +                ChannelCard(c, c.url in vm.favorites, onClick = { play(i) }, onLongClick = { menu(i) },
+          +                    modifier = cardModifier.focusRequester(first.first), tvPosterHeight = tvPosterHeight)
+          +            } else ChannelCard(c, c.url in vm.favorites, onClick = { play(i) }, onLongClick = { menu(i) },
+          +                modifier = cardModifier, tvPosterHeight = tvPosterHeight)
+          +        }
+          +    }
+          +    }
+          +}
+          +
+          +@Composable
+          +internal fun ChannelCard(c: Channel, favorite: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, modifier: Modifier = Modifier,
+          +    tvPosterHeight: Dp? = null) {
+          +    if (c.isVod) { PosterCard(c, favorite, onClick, onLongClick, modifier = modifier, tvPosterHeight = tvPosterHeight); return }
+               Column(
+                   modifier
+                       .tvCard(onLongClick = onLongClick, onClick = onClick)
+          @@ -799,15 +855,19 @@
+           
+           /** Film/dizi afişi: dil rozeti (Türkçe değilse), yıl, puan, izlenme. */
+           @Composable
+          -internal fun PosterCard(c: Channel, favorite: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, showTitle: Boolean = true, modifier: Modifier = Modifier) {
+          +internal fun PosterCard(c: Channel, favorite: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, showTitle: Boolean = true,
+          +    modifier: Modifier = Modifier, tvPosterHeight: Dp? = null) {
+               Box(
+          -        modifier.fillMaxWidth().aspectRatio(2f / 3f)
+          +        modifier.fillMaxWidth().then(if (tvPosterHeight != null) Modifier.height(tvPosterHeight) else Modifier.aspectRatio(2f / 3f))
+                       .tvCard(outline = false, shape = RoundedCornerShape(6.dp), onLongClick = onLongClick, onClick = onClick)
+                       .background(Brush.verticalGradient(listOf(Color(0xFF2A2A2A), Color(0xFF141414))))
+               ) {
+                   val title = M3uParser.cleanName(c.name).replace(Regex("\\s*\\(\\d{4}\\)$"), "")
+                   SubcomposeAsyncImage(
+          -            model = c.logo, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
+          +            model = c.logo, contentDescription = null,
+          +            // TV 8×3 mode grows the slot without cutting the original poster.
+          +            contentScale = if (tvPosterHeight != null) ContentScale.Fit else ContentScale.Crop,
+          +            modifier = Modifier.fillMaxSize(),
+                       onError = { NoPoster.mark(c) },
+                       onSuccess = { r -> NoPoster.measured(c, r.result.drawable.intrinsicWidth, r.result.drawable.intrinsicHeight) },
+                       error = { Box(Modifier.fillMaxSize().padding(10.dp), contentAlignment = Alignment.Center) {
+          @@ -828,9 +888,11 @@
+                       modifier = Modifier.align(Alignment.TopEnd).padding(5.dp).size(16.dp))
+                   if (showTitle) Column(Modifier.align(Alignment.BottomStart).padding(8.dp)) {
+                       Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis, color = Color.White,
+          -                style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+          +                style = if (tvPosterHeight != null) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall,
+          +                fontWeight = FontWeight.Bold)
+                       val meta = listOfNotNull(c.year?.toString(), c.score?.let { "★ %.1f".format(it) } ?: c.rating?.let { "★ %.1f".format(it) }).joinToString(" · ")
+          -            if (meta.isNotBlank()) Text(meta, style = MaterialTheme.typography.labelSmall, color = Color(0xFF46D369))
+          -        }
+          -    }
+          -}
+          +            if (meta.isNotBlank()) Text(meta, style = if (tvPosterHeight != null) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelSmall,
+          +                color = Color(0xFF46D369))
+          +        }
+          +    }
+          +}
           PATCH
-          git apply --check secure-form.patch
-          git apply secure-form.patch
+          git apply --check "$RUNNER_TEMP/fused.patch"
+          git apply "$RUNNER_TEMP/fused.patch"
           python3 - <<'PYTEST'
           from pathlib import Path
           s=Path('play/src/main/java/com/iptvplayer/app/ui/Screens.kt').read_text()
           a=s.index('var checkedServer')
           b=s.index('Text("Bu bilgileri IPTV',a)
-          part=s[a:b]
-          assert part.index('OutlinedTextField(xuser') < part.index('OutlinedTextField(xpass') < part.index('OutlinedTextField(server,')
-          assert 'http://ornek.com:8080' in part
+          assert s[a:b].index('OutlinedTextField(xuser') < s[a:b].index('OutlinedTextField(xpass') < s[a:b].index('OutlinedTextField(server,')
           assert 'XtreamHttpsEndpoint.find(input)' in s
           assert 'XtreamSource.encode(checkedServer!!, xuser, xpass)' in s
-          print('Verified username/password/URL order and TLS-gated credentials.')
+          assert 'GridCells.Fixed(8)' in s and 'ftv_tv_vod_grid' in s
+          assert not any('TestHttpPolicy' in p.read_text() for p in Path('play/src/main').rglob('*.kt'))
           PYTEST
-      - name: Build Android candidate with secure connections only
+      - name: Build unsigned Play bundle plus transient test APKs
+        run: bash ./gradlew --no-daemon -p play assembleDebug assembleDebugAndroidTest bundleRelease -PftvVersionCode=356 -PftvVersionName=1.0.356
+      - name: Assert independent Play package, HTTPS-only and no bundled content
         run: |
-          bash ./gradlew --no-daemon -p play assembleDebug bundleRelease -PftvVersionCode=356 -PftvVersionName=1.0.356
+          python3 - <<'PY'
+          import pathlib
+          import xml.etree.ElementTree as ET
+          import zipfile
+          expected = "com.fatihkoc.ftvplayer"
+          forbidden = {"android.permission.REQUEST_INSTALL_PACKAGES", "android.permission.RECORD_AUDIO"}
+          base = pathlib.Path("play/build/intermediates")
+          manifests = list(base.glob("merged_manifest/release/**/AndroidManifest.xml"))
+          assert manifests, "Merged release manifest is missing"
+          ns = "{http://schemas.android.com/apk/res/android}"
+          for manifest in manifests:
+              root = ET.parse(manifest).getroot()
+              assert root.attrib["package"] == expected, manifest
+              app = root.find("application")
+              assert app.attrib[ns + "banner"] == "@drawable/tv_launcher_banner"
+              assert any(x.attrib[ns+"name"]=="android.intent.category.LEANBACK_LAUNCHER" for x in app.findall(".//intent-filter/category"))
+              optional = {x.attrib[ns+"name"] for x in root.findall("uses-feature") if x.attrib.get(ns+"required")=="false"}
+              assert {"android.software.leanback","android.hardware.touchscreen"} <= optional
+              assert app.attrib[ns + "allowBackup"] == "false"
+              assert root.find("application").attrib[ns + "usesCleartextTraffic"] == "false"
+              assert not forbidden.intersection(x.attrib.get(ns+"name") for x in root.findall("uses-permission"))
+              sdk = root.find("uses-sdk")
+              assert sdk is not None and sdk.attrib[ns + "minSdkVersion"] == "24", (manifest, sdk.attrib if sdk is not None else None)
+              assert root.attrib[ns + "versionCode"] == "356" and root.attrib[ns + "versionName"] == "1.0.356", (manifest, root.attrib)
+          print(f"Verified {expected}, 1.0.356 (356), minSdk 24")
+          bundles = list(pathlib.Path("play/build/outputs/bundle/release").glob("*.aab"))
+          assert len(bundles) == 1, bundles
+          with zipfile.ZipFile(bundles[0]) as bundle:
+              assert "base/manifest/AndroidManifest.xml" in bundle.namelist()
+              blocked_assets = [n for n in bundle.namelist() if n.startswith("base/assets/") and n.lower().endswith((".m3u",".m3u8",".mp4",".sqlite",".db"))]
+              assert not blocked_assets, blocked_assets
+              assert not any(p.startswith("META-INF/") and p.upper().endswith((".RSA", ".DSA", ".EC", ".SF")) for p in bundle.namelist()), "Candidate must remain unsigned"
+          PY
+      - name: Extend physical navigation smoke with 8x3 and secure input assertions
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PYTEST'
+          from pathlib import Path
+          p=Path('play/smoke-populated-tv-355.sh')
+          s=p.read_text()
+          assert s.count('selected-details returned-card;')==1
+          s=s.replace('selected-details returned-card;', 'selected-details returned-card category-8x3;')
+          assert s.count('"selected-details", "returned-card")')==1
+          s=s.replace('"selected-details", "returned-card")','"selected-details", "returned-card", "category-8x3")')
+          old="test \"$instrument_status\" -eq 0"
+          assert s.count(old)==1
+          s=s.replace(old,old+"\ngrep -Fq 'Secure-only Xtream input: HTTPS candidates and HTTP credential refusal passed.' /tmp/ftv-populated-result.txt\ngrep -Fq 'TV category grid verified: 8 columns, 3 fully visible rows, fourth row initially hidden; hardware D-pad scrolled to item 24 and returned.' /tmp/ftv-populated-result.txt")
+          p.write_text(s)
+          PYTEST
+          bash -n play/smoke-populated-tv-355.sh
+      - name: Enable Android emulator KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Verify phone startup and Play update menu
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save
+          script: bash play/smoke-entry.sh && bash play/smoke-dpad-355.sh
+      - name: Verify actual Android TV 12 D-pad, physical outlines, grid and form policy
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 31
+          target: android-tv
+          arch: x86
+          profile: tv_1080p
+          ram-size: 2048M
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save
+          script: test "$(adb shell getprop ro.build.version.sdk | tr -d "\r")" = 31 && adb shell cmd connectivity airplane-mode enable && adb shell svc wifi disable && adb shell svc data disable && bash play/smoke-tv-355.sh && bash play/smoke-populated-tv-355.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: F-TV-356-Play-regression-evidence
+          path: |
+            play-tv-screens/
+            /tmp/ftv-populated-result.txt
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Sign only the same tested AAB using pinned Play upload identity
+        env:
+          F_TV_PLAY_UPLOAD_P12_B64: ${{ secrets.F_TV_PLAY_UPLOAD_P12_B64 }}
+          F_TV_PLAY_UPLOAD_PASSWORD: ${{ secrets.F_TV_PLAY_UPLOAD_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p verified
+          cat > "$RUNNER_TEMP/sign-pinned-aab.sh" <<'SIGNER'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          : "${F_TV_PLAY_UPLOAD_P12_B64:?missing encrypted upload key}"
+          : "${F_TV_PLAY_UPLOAD_PASSWORD:?missing encrypted upload key password}"
+          : "${FTV_UPLOAD_CERT_SHA256:?missing pinned Play upload certificate}"
+          in="${1:?unsigned AAB path}"
+          out="${2:?new signed AAB path}"
+          [[ -f "$in" && ! -e "$out" && "$in" != "$out" ]]
+          pin="$(printf '%s' "$FTV_UPLOAD_CERT_SHA256" | tr -d ':' | tr '[:lower:]' '[:upper:]')"
+          [[ "$pin" =~ ^[A-F0-9]{64}$ ]]
+          umask 077
+          tmp="$(mktemp -d)"
+          trap 'rm -rf -- "$tmp"' EXIT
+          printf '%s' "$F_TV_PLAY_UPLOAD_P12_B64" | base64 --decode > "$tmp/upload.p12"
+          unset F_TV_PLAY_UPLOAD_P12_B64
+          cat > "$tmp/SelectSigner.java" <<'JAVA'
+          import java.nio.file.*;
+          import java.security.*;
+          import java.util.*;
+          class SelectSigner {
+            public static void main(String[] args) throws Exception {
+              var store = KeyStore.getInstance("PKCS12");
+              try (var input = Files.newInputStream(Path.of(args[0]))) {
+                store.load(input, System.getenv("F_TV_PLAY_UPLOAD_PASSWORD").toCharArray());
+              }
+              String alias = null;
+              for (String candidate : Collections.list(store.aliases())) {
+                if (!store.isKeyEntry(candidate) || store.getCertificate(candidate) == null) continue;
+                if (alias != null) throw new IllegalStateException("More than one upload signer found");
+                alias = candidate;
+              }
+              if (alias == null) throw new IllegalStateException("No upload signer found");
+              byte[] digest = MessageDigest.getInstance("SHA-256").digest(store.getCertificate(alias).getEncoded());
+              String fingerprint = HexFormat.of().withUpperCase().formatHex(digest);
+              if (!fingerprint.equals(args[1])) throw new IllegalStateException("Upload certificate does not match the Play pin");
+              System.out.print(alias);
+            }
+          }
+          JAVA
+          alias="$(java "$tmp/SelectSigner.java" "$tmp/upload.p12" "$pin")"
+          jarsigner -keystore "$tmp/upload.p12" -storetype PKCS12 \
+            -storepass:env F_TV_PLAY_UPLOAD_PASSWORD -keypass:env F_TV_PLAY_UPLOAD_PASSWORD \
+            -signedjar "$tmp/signed.aab" "$in" "$alias" > "$tmp/sign.log" 2>&1 || {
+              printf '%s\n' 'AAB signing failed' >&2
+              exit 1
+            }
+          unset F_TV_PLAY_UPLOAD_PASSWORD
+          LC_ALL=C jarsigner -J-Duser.language=en -verify "$tmp/signed.aab" > "$tmp/verify.log"
+          grep -Fxq 'jar verified.' "$tmp/verify.log"
+          fingerprint="$(keytool -J-Duser.language=en -printcert -jarfile "$tmp/signed.aab" |
+            awk '/SHA256:/ && !found {gsub(/:/,"",$2); print toupper($2); found=1}')"
+          [[ "$fingerprint" == "$pin" ]]
+          cp "$tmp/signed.aab" "$out"
+          sha256sum "$out"
+          SIGNER
+          shopt -s nullglob
+          aabs=(play/build/outputs/bundle/release/*.aab)
+          test "${#aabs[@]}" -eq 1
+          bash "$RUNNER_TEMP/sign-pinned-aab.sh" "${aabs[0]}" verified/F-TV-1.0.356-PLAY-SIGNED.aab
+          python3 - <<'PYTEST'
+          import pathlib, zipfile
+          unsigned=list(pathlib.Path("play/build/outputs/bundle/release").glob("*.aab"))[0]
+          def payload(file):
+              with zipfile.ZipFile(file) as z:
+                  return {n:z.read(n) for n in z.namelist() if not n.upper().startswith("META-INF/")}
+          assert payload(unsigned)==payload("verified/F-TV-1.0.356-PLAY-SIGNED.aab")
+          PYTEST
       - uses: actions/upload-artifact@v4
         with:
-          name: F-TV-356-Play-secure-input-unsigned
-          path: |
-            play/build/outputs/apk/debug/*.apk
-            play/build/outputs/bundle/release/*.aab
+          name: F-TV-1.0.356-PLAY-SIGNED
+          path: verified/F-TV-1.0.356-PLAY-SIGNED.aab
           if-no-files-found: error
           retention-days: 7
