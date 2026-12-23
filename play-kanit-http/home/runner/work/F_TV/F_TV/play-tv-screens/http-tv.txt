@@ -1,0 +1,8 @@
+HTTP GİRİŞ TAMAM: hesap ve 12 film geldi
+java.lang.IllegalStateException: HTTP afişlerin yüklenmesi olmadı. Ekran: [KENDİ YAYINLARIN, F TV yayın sağlamaz. İzleme hakkın olan bir liste ekle., M3U / IPTV listesi ekle, TOP, 1000, TÜMÜ, Ara, Ana Sayfa, Filmler, Diziler, Canlı TV, Kategoriler]
+	at com.iptvplayer.app.HttpLoginProbe.wait(HttpLoginProbe.kt:98)
+	at com.iptvplayer.app.HttpLoginProbe.wait$default(HttpLoginProbe.kt:95)
+	at com.iptvplayer.app.HttpLoginProbe.onStart(HttpLoginProbe.kt:139)
+	at android.app.Instrumentation$InstrumentationThread.run(Instrumentation.java:2248)
+
+istekler: [GET /player_api.php?username=fixture-user&password=fixture-p, GET /player_api.php?username=fixture-user&password=fixture-p, GET /player_api.php?username=fixture-user&password=fixture-p, GET /player_api.php?username=fixture-user&password=fixture-p, GET /player_api.php?username=fixture-user&password=fixture-p, GET /player_api.php?username=fixture-user&password=fixture-p, GET /player_api.php?username=fixture-user&password=fixture-p]

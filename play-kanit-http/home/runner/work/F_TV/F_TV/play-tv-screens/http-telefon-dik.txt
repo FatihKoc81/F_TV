@@ -1,0 +1,7 @@
+HTTP GİRİŞ TAMAM: hesap ve 12 film geldi
+java.lang.IllegalStateException: HTTP yayının oynaması () olmadı. Ekran: [KENDİ YAYINLARIN, F TV yayın sağlamaz. İzleme hakkın olan bir liste ekle., M3U / IPTV listesi ekle, 🔥 En yüksek puanlı 1000 film, Tümünü Gör  ›, 1, 2, 3, 4, Aksiyon, Tümünü Gör  ›, Ana Sayfa, Filmler, Diziler]
+	at com.iptvplayer.app.HttpLoginProbe.wait(HttpLoginProbe.kt:98)
+	at com.iptvplayer.app.HttpLoginProbe.onStart(HttpLoginProbe.kt:147)
+	at android.app.Instrumentation$InstrumentationThread.run(Instrumentation.java:2248)
+
+istekler: [GET /poster3.png HTTP/1.1, GET /poster4.png HTTP/1.1, GET /poster2.png HTTP/1.1, GET /poster2.png HTTP/1.1, GET /poster3.png HTTP/1.1, GET /poster4.png HTTP/1.1, GET /poster1.png HTTP/1.1, GET /poster1.png HTTP/1.1, GET /movie/fixture-user/fixture-pass/1.wav HTTP/1.1, MEDYA GET /yayin HTTP/1.1, GET /poster5.png HTTP/1.1, GET /poster5.png HTTP/1.1]
