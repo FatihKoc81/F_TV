@@ -73,9 +73,12 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.SubcomposeAsyncImage
@@ -285,22 +288,23 @@ internal fun AddPlaylistDialog(onDismiss: () -> Unit, startXtream: Boolean = tru
                                 .background(if (sel) Color.White else Color.White.copy(alpha = 0.12f)).padding(horizontal = 14.dp, vertical = 8.dp))
                     }
                 }
+                if (xtream) {
+                    OutlinedTextField(xuser, { xuser = it }, label = { Text("Kullanıcı adı") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(xpass, { xpass = it }, label = { Text("Şifre") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+                    OutlinedTextField(server, { server = it; error = null }, label = { Text("Sunucu (ör. http://ornek.com:8080)") },
+                        singleLine = true, modifier = Modifier.fillMaxWidth(), isError = error != null,
+                        supportingText = error?.let { { Text(it) } },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
+                    OutlinedTextField(name, { name = it }, label = { Text("Ad (isteğe bağlı)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Text("Bu bilgileri IPTV sağlayıcın verir. Uygulama sadece oynatıcıdır.", style = MaterialTheme.typography.bodySmall, color = Muted)
+                } else {
                 OutlinedTextField(
                     value = name, onValueChange = { name = it },
                     label = { Text("Ad (isteğe bağlı)") }, singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                if (xtream) {
-                    OutlinedTextField(server, { server = it; error = null }, label = { Text("Sunucu (ör. http://ornek.com:8080)") },
-                        singleLine = true, modifier = Modifier.fillMaxWidth(), isError = error != null,
-                        supportingText = error?.let { { Text(it) } },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
-                    OutlinedTextField(xuser, { xuser = it }, label = { Text("Kullanıcı adı") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(xpass, { xpass = it }, label = { Text("Şifre") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
-                    Text("Bu bilgileri IPTV sağlayıcın verir. Uygulama sadece oynatıcıdır.", style = MaterialTheme.typography.bodySmall, color = Muted)
-                } else {
                 OutlinedTextField(
                     value = url, onValueChange = { url = it; error = null },
                     label = { Text("M3U adresi (http://...)") }, singleLine = true,
@@ -545,36 +549,58 @@ private fun ChannelGrid(list: List<Channel>, vm: MainViewModel, play: (Int) -> U
     val pv = NoPoster.version
     val keep = remember(list, pv) { if (list.all(NoPoster::ok)) null else list.indices.filter { NoPoster.ok(list[it]) } }
     val vod = list.firstOrNull()?.isVod == true
-    // TV (sahip 2026-12-14): ekrana 3 sıra film sığar; sütun sayısı kart yüksekliğinden
-    val cols = if (vod && maxWidth >= 720.dp) {
+    // TV (2026-12-23): kategori/Tümü ekranında 8 sütun, 3 tam sıra.
+    // Yükseklik ızgaranın gerçek görünür alanından hesaplanır; üst menü veya
+    // başlık yüksekliği değişse de dördüncü sıranın üstü ekrana sızmaz.
+    // Telefon, tablet, ana sayfa rafları, arama ve canlı TV aynen kalır.
+    val context = LocalContext.current
+    val uiMode = LocalConfiguration.current.uiMode
+    val television = (uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK) ==
+        android.content.res.Configuration.UI_MODE_TYPE_TELEVISION ||
+        context.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK)
+    val tvPosterGrid = television && vod && remember(list) { list.all { it.isVod } }
+    val tvTop = 12.dp
+    val tvBottom = 8.dp
+    val tvRowGap = 14.dp
+    // 2 dp rounding reserve (the next row starts outside the viewport).
+    val tvPosterHeight = if (tvPosterGrid)
+        ((maxHeight - tvTop - tvBottom - tvRowGap * 2 - 2.dp) / 3).coerceAtLeast(1.dp)
+        else null
+    val cols = if (tvPosterGrid) GridCells.Fixed(8)
+    else if (vod && maxWidth >= 720.dp) {
         val cardH = (maxHeight - 24.dp - 20.dp) / 3
         val cardW = cardH * 2 / 3
         GridCells.Fixed(kotlin.math.ceil(((maxWidth - 24.dp + 10.dp) / (cardW + 10.dp)).toDouble()).toInt().coerceAtLeast(1))
     } else GridCells.Adaptive(if (vod) 104.dp else 112.dp)
     LazyVerticalGrid(
         columns = cols,
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(12.dp),
+        modifier = Modifier.fillMaxSize().then(if (tvPosterGrid) Modifier.testTag("ftv_tv_vod_grid") else Modifier),
+        contentPadding = if (tvPosterGrid) PaddingValues(start = 12.dp, top = tvTop, end = 12.dp, bottom = tvBottom)
+            else PaddingValues(12.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(if (tvPosterGrid) tvRowGap else 10.dp),
     ) {
         items(keep?.size ?: list.size, key = { k -> (keep?.get(k) ?: k).let { i -> "$i|${list[i].url}" } }) { k ->
             val i = keep?.get(k) ?: k
             val c = list[i]
+            val cardModifier = if (tvPosterGrid) Modifier.testTag("ftv_tv_vod_card_$k") else Modifier
             if (k == 0) {
                 // Üst bardan aşağı basınca seçici ilk kanala gelir (sahip isteği 2026-11-30)
                 val first = LocalFirstItemFocus.current
                 androidx.compose.runtime.DisposableEffect(Unit) { first.second.value = true; onDispose { first.second.value = false } }
-                ChannelCard(c, c.url in vm.favorites, onClick = { play(i) }, onLongClick = { menu(i) }, modifier = Modifier.focusRequester(first.first))
-            } else ChannelCard(c, c.url in vm.favorites, onClick = { play(i) }, onLongClick = { menu(i) })
+                ChannelCard(c, c.url in vm.favorites, onClick = { play(i) }, onLongClick = { menu(i) },
+                    modifier = cardModifier.focusRequester(first.first), tvPosterHeight = tvPosterHeight)
+            } else ChannelCard(c, c.url in vm.favorites, onClick = { play(i) }, onLongClick = { menu(i) },
+                modifier = cardModifier, tvPosterHeight = tvPosterHeight)
         }
     }
     }
 }
 
 @Composable
-internal fun ChannelCard(c: Channel, favorite: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, modifier: Modifier = Modifier) {
-    if (c.isVod) { PosterCard(c, favorite, onClick, onLongClick, modifier = modifier); return }
+internal fun ChannelCard(c: Channel, favorite: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, modifier: Modifier = Modifier,
+    tvPosterHeight: Dp? = null) {
+    if (c.isVod) { PosterCard(c, favorite, onClick, onLongClick, modifier = modifier, tvPosterHeight = tvPosterHeight); return }
     Column(
         modifier
             .tvCard(onLongClick = onLongClick, onClick = onClick)
@@ -799,15 +825,19 @@ private fun CountryPicker(countries: List<com.iptvplayer.app.data.Country>, onDi
 
 /** Film/dizi afişi: dil rozeti (Türkçe değilse), yıl, puan, izlenme. */
 @Composable
-internal fun PosterCard(c: Channel, favorite: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, showTitle: Boolean = true, modifier: Modifier = Modifier) {
+internal fun PosterCard(c: Channel, favorite: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, showTitle: Boolean = true,
+    modifier: Modifier = Modifier, tvPosterHeight: Dp? = null) {
     Box(
-        modifier.fillMaxWidth().aspectRatio(2f / 3f)
+        modifier.fillMaxWidth().then(if (tvPosterHeight != null) Modifier.height(tvPosterHeight) else Modifier.aspectRatio(2f / 3f))
             .tvCard(outline = false, shape = RoundedCornerShape(6.dp), onLongClick = onLongClick, onClick = onClick)
             .background(Brush.verticalGradient(listOf(Color(0xFF2A2A2A), Color(0xFF141414))))
     ) {
         val title = M3uParser.cleanName(c.name).replace(Regex("\\s*\\(\\d{4}\\)$"), "")
         SubcomposeAsyncImage(
-            model = c.logo, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
+            model = c.logo, contentDescription = null,
+            // TV 8×3 mode grows the slot without cutting the original poster.
+            contentScale = if (tvPosterHeight != null) ContentScale.Fit else ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
             onError = { NoPoster.mark(c) },
             onSuccess = { r -> NoPoster.measured(c, r.result.drawable.intrinsicWidth, r.result.drawable.intrinsicHeight) },
             error = { Box(Modifier.fillMaxSize().padding(10.dp), contentAlignment = Alignment.Center) {
@@ -828,9 +858,11 @@ internal fun PosterCard(c: Channel, favorite: Boolean, onClick: () -> Unit, onLo
             modifier = Modifier.align(Alignment.TopEnd).padding(5.dp).size(16.dp))
         if (showTitle) Column(Modifier.align(Alignment.BottomStart).padding(8.dp)) {
             Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis, color = Color.White,
-                style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                style = if (tvPosterHeight != null) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Bold)
             val meta = listOfNotNull(c.year?.toString(), c.score?.let { "★ %.1f".format(it) } ?: c.rating?.let { "★ %.1f".format(it) }).joinToString(" · ")
-            if (meta.isNotBlank()) Text(meta, style = MaterialTheme.typography.labelSmall, color = Color(0xFF46D369))
+            if (meta.isNotBlank()) Text(meta, style = if (tvPosterHeight != null) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelSmall,
+                color = Color(0xFF46D369))
         }
     }
 }

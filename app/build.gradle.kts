@@ -12,6 +12,7 @@ android {
         applicationId = "com.iptvplayer.app"
         minSdk = 21
         targetSdk = 35
+        testInstrumentationRunner = "com.iptvplayer.app.TvPopulatedNavigationFixture"
         // CI her derlemede numarayı artırır, böylece yeni APK eskisinin üzerine kurulur
         versionCode = (project.findProperty("versionCode") as String?)?.toInt() ?: 1
         versionName = "1.0." + ((project.findProperty("versionCode") as String?) ?: "0")

@@ -1,0 +1,122 @@
+name: F TV signed personal 356 in-place update verification
+
+on:
+  push:
+    branches: [verify/ftv-personal-356-update]
+
+permissions:
+  contents: read
+
+jobs:
+  personal-350-to-356:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      EXPECTED_CERT: 67f222c237763bc8fcbd29d5ed3c8714b7ac5b8f67b695258b938d725748b604
+      OLD_SHA: 639acea1209a0f5e211bbba5e95b67eb6624e32d5d9b302d9f5220f57f1e4a33
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build with the original private 350 key; fail closed if unavailable
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          for name in RELEASE_KEYSTORE_BASE64 RELEASE_STORE_PASSWORD RELEASE_KEY_ALIAS RELEASE_KEY_PASSWORD; do
+            test -n "${!name:-}" || { echo "Original F TV signing input missing: $name"; exit 1; }
+          done
+          keyfile="$(mktemp "$RUNNER_TEMP/ftv-personal-key.XXXXXX")"
+          trap 'rm -f "$keyfile"' EXIT
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$keyfile"
+          unset RELEASE_KEYSTORE_BASE64
+          test -s "$keyfile"
+          export RELEASE_STORE_FILE="$keyfile"
+          chmod +x gradlew
+          ./gradlew --no-daemon :app:testFtvDebugUnitTest :app:assembleFtvRelease :app:assembleFtvDebugAndroidTest -PversionCode=356 -PupdateRepo=FatihKoc81/F_TV
+          mkdir -p verified
+          mapfile -t built < <(find app/build/outputs/apk/ftv/release -maxdepth 1 -name '*.apk')
+          test "${#built[@]}" -eq 1
+          cp "${built[0]}" verified/F-TV-1.0.356-personal.apk
+          mapfile -t tests < <(find app/build/outputs/apk/androidTest/ftv/debug -maxdepth 1 -name '*.apk')
+          test "${#tests[@]}" -eq 1
+          SIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          # Release and instrumentation must have same signature: the test can
+          # seed an actual signed v350 and verify the same data on the signed update.
+          "$SIGNER" sign --ks "$keyfile" --ks-key-alias "$RELEASE_KEY_ALIAS" \
+            --ks-pass env:RELEASE_STORE_PASSWORD --key-pass env:RELEASE_KEY_PASSWORD \
+            --out verified/personal-instrumentation.apk "${tests[0]}"
+          for p in verified/F-TV-1.0.356-personal.apk verified/personal-instrumentation.apk; do
+            "$SIGNER" verify --print-certs "$p" > "$RUNNER_TEMP/ftv-cert.txt"
+            grep -Fiqx "Signer #1 certificate SHA-256 digest: $EXPECTED_CERT" "$RUNNER_TEMP/ftv-cert.txt" || {
+              echo "Signing certificate differs from the installed v350; refusing artifact"
+              exit 1
+            }
+            grep -Fq 'Signer #2' "$RUNNER_TEMP/ftv-cert.txt" && { echo "Unexpected second APK signer"; exit 1; } || true
+          done
+          AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
+          "$AAPT" dump badging verified/F-TV-1.0.356-personal.apk > verified/manifest-summary.txt
+          grep -Fq "package: name='com.iptvplayer.app' versionCode='356' versionName='1.0.356'" verified/manifest-summary.txt
+          grep -Fq "sdkVersion:'21'" verified/manifest-summary.txt
+          "$AAPT" dump xmltree verified/F-TV-1.0.356-personal.apk AndroidManifest.xml > "$RUNNER_TEMP/ftv-manifest.txt"
+          grep -Fq 'android.intent.category.LEANBACK_LAUNCHER' "$RUNNER_TEMP/ftv-manifest.txt"
+          "$AAPT" dump xmltree verified/personal-instrumentation.apk AndroidManifest.xml > "$RUNNER_TEMP/ftv-runners.txt"
+          grep -Fq 'com.iptvplayer.app.PersonalUpgradeFixture' "$RUNNER_TEMP/ftv-runners.txt"
+          grep -Fq 'com.iptvplayer.app.TvPopulatedNavigationFixture' "$RUNNER_TEMP/ftv-runners.txt"
+          sha256sum verified/F-TV-1.0.356-personal.apk
+      - name: Fetch the exact original 350 and validate its signing identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 2 --max-time 120 \
+            https://github.com/FatihKoc81/F_TV/releases/download/v1.0.350/F-TV.apk -o verified/F-TV-350.apk
+          printf '%s  %s\n' "$OLD_SHA" verified/F-TV-350.apk | sha256sum --check
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs verified/F-TV-350.apk > "$RUNNER_TEMP/ftv-original-cert.txt"
+          grep -Fiqx "Signer #1 certificate SHA-256 digest: $EXPECTED_CERT" "$RUNNER_TEMP/ftv-original-cert.txt"
+      - name: Enable Android TV emulator KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Actual TV 12 signed upgrade, preserved data, real D-pad and 8x3
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 31
+          target: android-tv
+          arch: x86
+          profile: tv_1080p
+          ram-size: 2048M
+          emulator-boot-timeout: 300
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save
+          script: bash tools/smoke-personal-356.sh
+      - name: Upload independently captured emulator test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: F-TV-personal-356-test-evidence
+          path: |
+            verified/test-evidence/
+            verified/manifest-summary.txt
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Deliver only the verified same-package APK as a CI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: F-TV-356-personal-same-package-verified
+          path: verified/F-TV-1.0.356-personal.apk
+          if-no-files-found: error
+          retention-days: 7
