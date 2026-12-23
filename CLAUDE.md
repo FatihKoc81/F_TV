@@ -49,3 +49,7 @@
   `BrowsePage`'e eklenen her sıra `trackedRow` ya da `TrackedBlock` ile çizilir. Hiç afişi kalmayan sıra çizilmez.
 - Test: `.github/workflows/tv-gezinme.yml` (Android TV öykünücüsü): `DownJumpProbe` zıplamayı, `TvPopulatedNavigationFixture` gezinmeyi ölçer.
 - 1.0.351-1.0.357 main dışında (verify/ftv-personal-*) yayınlanmıştı; kaynağı 2026-12-23'te main'e alındı. Yayın yalnız main'den yapılır.
+
+## Google Play sürümü (2026-12-23)
+- `play/` ayrı uygulamadır (`com.fatihkoc.ftvplayer`); ayrıntı `play/README.md`, paket `.github/workflows/play-aab.yml`. Yalnız `play/` değişince
+  mağaza dışı F TV ve İBRAHİM yeniden yayınlanmaz. Ana sayfa ve gezinme düzeltmeleri iki tarafa da yapılır.
