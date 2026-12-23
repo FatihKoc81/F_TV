@@ -1,0 +1,134 @@
+name: F TV Test APK
+
+# F TV Test (com.fatihkoc.ftvtest): sahibin telefonundaki ayrı deneme uygulaması; main'deki F TV ile aynı kod, HTTP girişi açık.
+# Kendi anahtarıyla imzalanır (F_TV_TEST_* gizlileri). Anahtar yoksa ya da imza telefondakiyle aynı değilse YAYINLANMAZ.
+# Yayından önce TV'de ve telefonda, yayındaki son F TV Test'in ÜSTÜNE kurulup açılır.
+# Çalıştırma: Actions → Run workflow, ya da claude/ftv-test-* dalına gönderim. Sürüm no = çalışma no + 362.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/ftv-test-*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ftv-test
+  cancel-in-progress: false
+
+env:
+  PKG: com.fatihkoc.ftvtest
+  # Telefondaki F TV Test 1.0.359'un sertifikası (gizli bilgi değil); farklı imza üstüne kurulmaz
+  CERT: 6120e0e237eb3da1b5c872ea2beddff3389e7a2fb7cddd3ae433618034935283
+
+jobs:
+  derle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      n: ${{ steps.no.outputs.n }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+      - id: no
+        run: |
+          N=$(( ${{ github.run_number }} + 362 ))
+          echo "N=$N" >> "$GITHUB_ENV"; echo "n=$N" >> "$GITHUB_OUTPUT"
+      - name: Test et, derle, imzala
+        env:
+          KEYSTORE_BASE64: ${{ secrets.F_TV_TEST_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.F_TV_TEST_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.F_TV_TEST_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.F_TV_TEST_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for n in KEYSTORE_BASE64 RELEASE_STORE_PASSWORD RELEASE_KEY_ALIAS RELEASE_KEY_PASSWORD; do
+            [ -n "${!n:-}" ] || { echo "::error::F TV Test imza anahtarı eksik ($n)"; exit 1; }
+          done
+          umask 077
+          export RELEASE_STORE_FILE="$RUNNER_TEMP/ftv-test.jks"
+          trap 'rm -f "$RELEASE_STORE_FILE"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RELEASE_STORE_FILE"; unset KEYSTORE_BASE64
+          chmod +x gradlew
+          ./gradlew --no-daemon testFtvDebugUnitTest --tests '*UpdaterTest*'
+          ./gradlew --no-daemon assembleFtvRelease assembleFtvDebug -PtestApp -PversionCode=$N -PupdateRepo=FatihKoc81/F_TV
+          mkdir -p apk
+          cp app/build/outputs/apk/ftv/release/*.apk apk/F-TV-Test.apk
+          cp app/build/outputs/apk/ftv/debug/*.apk apk/debug.apk
+      - name: Kimlik, imza ve HTTP denetimi
+        run: |
+          set -euo pipefail
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/apksigner" verify --print-certs apk/F-TV-Test.apk | tee imza.txt
+          grep -Fiq "certificate SHA-256 digest: $CERT" imza.txt
+          "$BT/aapt" dump badging apk/F-TV-Test.apk > bilgi.txt; head -3 bilgi.txt
+          grep -Fq "package: name='$PKG' versionCode='$N'" bilgi.txt
+          grep -Fq "application-label:'F TV Test'" bilgi.txt
+          "$BT/aapt" dump xmltree apk/F-TV-Test.apk AndroidManifest.xml > manifest.txt
+          grep -Eq 'usesCleartextTraffic.*0xffffffff' manifest.txt
+          grep -Fq "$PKG.files" manifest.txt
+      - uses: actions/upload-artifact@v4
+        with: { name: ftv-test-apk, path: apk, if-no-files-found: error, retention-days: 7 }
+
+  ac:
+    name: Üstüne kur ve aç (${{ matrix.cihaz }})
+    needs: derle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { cihaz: telefon, api: 34, target: google_apis, arch: x86_64, profile: pixel_6 }
+          - { cihaz: TV, api: 31, target: android-tv, arch: x86, profile: tv_1080p }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: ftv-test-apk, path: apk }
+      - name: Yayındaki son F TV Test ve dolu liste
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG=$(gh api "repos/${{ github.repository }}/releases?per_page=100" --jq '[.[] | select(.draft|not) | select(.tag_name|test("^ftv-test-v1[.]0[.][0-9]+$")) | select(.assets|map(.name)|index("F-TV-Test.apk"))] | sort_by(.created_at) | last | .tag_name')
+          gh release download "$TAG" -p F-TV-Test.apk -O apk/onceki.apk -R ${{ github.repository }}; echo "Önceki sürüm: $TAG"
+          mkdir -p www && python3 -I tools/smoke-catalog.py paketler/stream.json.gz www/liste.m3u
+          (python3 -m http.server 8099 -d www >/dev/null 2>&1 &)
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.target }}
+          arch: ${{ matrix.arch }}
+          profile: ${{ matrix.profile }}
+          ram-size: 3072M
+          emulator-boot-timeout: 600
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash tools/smoke-all.sh apk/F-TV-Test.apk "$PKG" apk/onceki.apk apk/debug.apk www/liste.m3u
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "acilis-${{ matrix.cihaz }}", path: smoke-out, retention-days: 7 }
+
+  yayinla:
+    needs: [derle, ac]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: ftv-test-apk, path: apk }
+      - name: Ön sürüm olarak yayınla (asıl F TV'nin "son sürüm"ü değişmez)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          N: ${{ needs.derle.outputs.n }}
+        run: |
+          gh release create "ftv-test-v1.0.$N" apk/F-TV-Test.apk -R ${{ github.repository }} --target "$GITHUB_SHA" \
+            --prerelease --latest=false --title "F TV Test 1.0.$N" \
+            --notes "Telefondaki F TV Test'in üstüne kurulur. Ana ekranda 8 film ve TOP 1000 TÜMÜ kutusu, Diziler'de zıplama düzeltmesi. HTTP ve HTTPS girişi açık."

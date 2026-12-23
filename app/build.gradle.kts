@@ -27,10 +27,14 @@ android {
     productFlavors {
         create("ftv") {
             dimension = "marka"
-            resValue("string", "app_name", "F TV")
-            buildConfigField("String", "APP_NAME", "\"F TV\"")
-            buildConfigField("String", "APK_NAME", "\"F-TV.apk\"")
-            buildConfigField("String", "RELEASE_PREFIX", "\"\"")
+            // F TV Test (-PtestApp, yalnız .github/workflows/ftv-test.yml): aynı kod, telefondaki ayrı deneme uygulaması
+            val testApp = project.hasProperty("testApp")
+            val ad = if (testApp) "F TV Test" else "F TV"
+            if (testApp) applicationId = "com.fatihkoc.ftvtest"
+            resValue("string", "app_name", ad)
+            buildConfigField("String", "APP_NAME", "\"$ad\"")
+            buildConfigField("String", "APK_NAME", if (testApp) "\"F-TV-Test.apk\"" else "\"F-TV.apk\"")
+            buildConfigField("String", "RELEASE_PREFIX", if (testApp) "\"ftv-test-\"" else "\"\"")
         }
         create("ibrahim") {
             dimension = "marka"

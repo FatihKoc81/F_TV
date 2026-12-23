@@ -49,3 +49,7 @@
   `BrowsePage`'e eklenen her sıra `trackedRow` ya da `TrackedBlock` ile çizilir. Hiç afişi kalmayan sıra çizilmez.
 - Test: `.github/workflows/tv-gezinme.yml` (Android TV öykünücüsü): `DownJumpProbe` zıplamayı, `TvPopulatedNavigationFixture` gezinmeyi ölçer.
 - 1.0.351-1.0.357 main dışında (verify/ftv-personal-*) yayınlanmıştı; kaynağı 2026-12-23'te main'e alındı. Yayın yalnız main'den yapılır.
+
+## F TV Test (sahibin telefonu, 2026-12-23)
+- Sahibin telefonunda iki F TV var: **F TV Test** (`com.fatihkoc.ftvtest`) ve Play'den inen. `com.iptvplayer.app` APK'sı ikisinin de üstüne kurulmaz; telefon için F TV Test APK'sı verilir.
+- F TV Test ayrı kod değildir: main + `-PtestApp`. `.github/workflows/ftv-test.yml` derler, `F_TV_TEST_*` anahtarıyla imzalar, telefonda ve TV'de eskisinin üstüne kurup açar, `ftv-test-v1.0.N` ön sürümü olarak yayınlar. İmza değişirse yayınlanmaz. HTTP girişi açık kalır.
