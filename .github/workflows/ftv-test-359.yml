@@ -1130,8 +1130,17 @@ jobs:
                       runOnMainSync { ViewModelProvider(activity)[MainViewModel::class.java].selectTab(tab) }
                       val deadline=SystemClock.elapsedRealtime()+5000
                       while ((TvFocus.hero==null || tagged()["ftv_tv_hero_frame"]==null) && SystemClock.elapsedRealtime()<deadline) SystemClock.sleep(125)
-                      runOnMainSync { requireNotNull(TvFocus.hero).requestFocus() }
-                      until("real hero on "+tab.name) { it.heroFocused() }
+                      // A previous tab's deferred header-UP may settle after the new tab
+                      // composes. Wait for the actual stable input leaf, and use real DOWN
+                      // from the fixed header instead of racing it with requestFocus().
+                      var initialFocus=settledFocus("stable entry of "+tab.name)
+                      if (!initialFocus.heroFocused()) {
+                          check(initialFocus.focus?.bounds?.top?.let { it<100 } == true) {
+                              "New tab did not start on its fixed header or hero: "+initialFocus.focus
+                          }
+                          initialFocus=key(KeyEvent.KEYCODE_DPAD_DOWN)
+                      }
+                      check(initialFocus.heroFocused()) { "Physical DOWN from header did not enter the new tab hero: "+initialFocus.focus }
                       var previousRow=0
                       var heroGone=false
                       var lastHeroTop=tagged()["ftv_tv_hero_frame"]?.bounds?.top ?: 0
