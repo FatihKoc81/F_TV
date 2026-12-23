@@ -1563,6 +1563,8 @@ jobs:
           edit(p,[('url = URL(URL(url), c.getHeaderField("Location") ?: throw IOException("Yönlendirme adresi yok")).toString()\n                    return@repeat','throw IOException("IPTV yönlendirmesi reddedildi. Sağlayıcının doğrudan adresini gir.")')])
           p=d/'ui/Screens.kt'
           edit(p,[
+          ('import androidx.compose.foundation.background','import androidx.compose.foundation.background\nimport androidx.compose.foundation.verticalScroll\nimport androidx.compose.foundation.rememberScrollState'),
+          ('title = { Text("Liste / IPTV hesabı ekle") },\n        text = {\n            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {','title = { Text("Liste / IPTV hesabı ekle") },\n        text = {\n            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {'),
           ('val result = withContext(Dispatchers.IO) { runCatching { XtreamHttpsEndpoint.inspect(input) } }','''if (input.startsWith("http://", true)) {
                       val local = runCatching { com.iptvplayer.app.data.XtreamSource.validateEnteredHttp(input) }
                       preflightInput = null
@@ -1650,9 +1652,9 @@ jobs:
                                   else -> """{"user_info":{"auth":1}}"""
                               }.toByteArray()
                               val status = if (mode.get()) "302 Found" else "200 OK"
-                              val location = if (mode.get()) "Location: http://127.0.0.1:9/redirect\\\\r\\\\n" else ""
+                              val location = if (mode.get()) "Location: http://127.0.0.1:9/redirect\\r\\n" else ""
                               socket.getOutputStream().apply {
-                                  write(("HTTP/1.1 $status\\\\r\\\\nContent-Type: application/json\\\\r\\\\nContent-Length: ${body.size}\\\\r\\\\n$location" + "Connection: close\\\\r\\\\n\\\\r\\\\n").toByteArray())
+                                  write(("HTTP/1.1 $status\\r\\nContent-Type: application/json\\r\\nContent-Length: ${body.size}\\r\\n$location" + "Connection: close\\r\\n\\r\\n").toByteArray())
                                   write(body); flush()
                               }
                           }
@@ -1675,7 +1677,7 @@ jobs:
                       check(runCatching { xtream.buildM3u(approved) }.isFailure)
                       check(requests.size==before+1)
                   } finally { server.close(); worker.join(4000) }
-                  sendStatus(2,Bundle().apply { putString("stream","Loopback HTTP actual auth, direct scheme/port, consent gate, incorrect password and redirect rejection passed.\\\\n") })
+                  sendStatus(2,Bundle().apply { putString("stream","Loopback HTTP actual auth, direct scheme/port, consent gate, incorrect password and redirect rejection passed.\\n") })
               }
           '''
           # Kotlin CRLF and stream marker need actual escape strings after Python interpolation.
@@ -1702,7 +1704,7 @@ jobs:
             echo "Official dependency repository rate-limited; bounded retry $attempt/3"
             sleep $((attempt * 60))
           done
-      - name: Assert independent Play package, HTTPS-only and no bundled content
+      - name: Assert independent Play package, explicit HTTP opt-in and no bundled content
         run: |
           python3 - <<'PY'
           import pathlib
