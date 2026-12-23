@@ -1,4 +1,4 @@
-name: F TV Play 358 endpoint-authentication verification (no release)
+name: F TV Play 358 endpoint-authentication verified signed candidate (no submission)
 on:
   push:
     branches: [verify/ftv-play-auth-358]
@@ -1077,7 +1077,22 @@ jobs:
           mkdir -p play/src/androidTest/assets
           keytool -J-Dkeystore.pkcs12.legacy -genkeypair -storetype PKCS12 -keystore play/src/androidTest/assets/fixture-tls.p12 -alias fixture -storepass fixture-only-password -keypass fixture-only-password -keyalg RSA -keysize 2048 -validity 2 -dname "CN=localhost" -ext SAN=dns:localhost >/dev/null 2>&1
       - name: Build unsigned Play bundle plus transient test APKs
-        run: bash ./gradlew --no-daemon -p play assembleDebug assembleDebugAndroidTest bundleRelease -PftvVersionCode=358 -PftvVersionName=1.0.358
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Official Maven/Google/Gradle repositories only. Throttle concurrent
+          # resolution, and retry only a demonstrated HTTP 429 rate limit.
+          log="$RUNNER_TEMP/ftv-gradle-dependencies.log"
+          for attempt in 1 2 3; do
+            if bash ./gradlew --no-daemon --max-workers=2 -p play assembleDebug assembleDebugAndroidTest bundleRelease -PftvVersionCode=358 -PftvVersionName=1.0.358 2>&1 | tee "$log"; then
+              exit 0
+            fi
+            if ! grep -Eq 'status code 429|HTTP 429|429 Too Many Requests' "$log" || test "$attempt" -eq 3; then
+              exit 1
+            fi
+            echo "Official dependency repository rate-limited; bounded retry $attempt/3"
+            sleep $((attempt * 60))
+          done
       - name: Assert independent Play package, HTTPS-only and no bundled content
         run: |
           python3 - <<'PY'
@@ -1178,5 +1193,88 @@ jobs:
         with:
           name: F-TV-Play-358-auth-verified-UNSIGNED
           path: play/build/outputs/bundle/release/*.aab
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Sign only the same tested AAB using pinned Play upload identity
+        env:
+          F_TV_PLAY_UPLOAD_P12_B64: ${{ secrets.F_TV_PLAY_UPLOAD_P12_B64 }}
+          F_TV_PLAY_UPLOAD_PASSWORD: ${{ secrets.F_TV_PLAY_UPLOAD_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p verified
+          cat > "$RUNNER_TEMP/sign-pinned-aab.sh" <<'SIGNER'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          : "${F_TV_PLAY_UPLOAD_P12_B64:?missing encrypted upload key}"
+          : "${F_TV_PLAY_UPLOAD_PASSWORD:?missing encrypted upload key password}"
+          : "${FTV_UPLOAD_CERT_SHA256:?missing pinned Play upload certificate}"
+          in="${1:?unsigned AAB path}"
+          out="${2:?new signed AAB path}"
+          [[ -f "$in" && ! -e "$out" && "$in" != "$out" ]]
+          pin="$(printf '%s' "$FTV_UPLOAD_CERT_SHA256" | tr -d ':' | tr '[:lower:]' '[:upper:]')"
+          [[ "$pin" =~ ^[A-F0-9]{64}$ ]]
+          umask 077
+          tmp="$(mktemp -d)"
+          trap 'rm -rf -- "$tmp"' EXIT
+          printf '%s' "$F_TV_PLAY_UPLOAD_P12_B64" | base64 --decode > "$tmp/upload.p12"
+          unset F_TV_PLAY_UPLOAD_P12_B64
+          cat > "$tmp/SelectSigner.java" <<'JAVA'
+          import java.nio.file.*;
+          import java.security.*;
+          import java.util.*;
+          class SelectSigner {
+            public static void main(String[] args) throws Exception {
+              var store = KeyStore.getInstance("PKCS12");
+              try (var input = Files.newInputStream(Path.of(args[0]))) {
+                store.load(input, System.getenv("F_TV_PLAY_UPLOAD_PASSWORD").toCharArray());
+              }
+              String alias = null;
+              for (String candidate : Collections.list(store.aliases())) {
+                if (!store.isKeyEntry(candidate) || store.getCertificate(candidate) == null) continue;
+                if (alias != null) throw new IllegalStateException("More than one upload signer found");
+                alias = candidate;
+              }
+              if (alias == null) throw new IllegalStateException("No upload signer found");
+              byte[] digest = MessageDigest.getInstance("SHA-256").digest(store.getCertificate(alias).getEncoded());
+              String fingerprint = HexFormat.of().withUpperCase().formatHex(digest);
+              if (!fingerprint.equals(args[1])) throw new IllegalStateException("Upload certificate does not match the Play pin");
+              System.out.print(alias);
+            }
+          }
+          JAVA
+          alias="$(java "$tmp/SelectSigner.java" "$tmp/upload.p12" "$pin")"
+          jarsigner -keystore "$tmp/upload.p12" -storetype PKCS12 \
+            -storepass:env F_TV_PLAY_UPLOAD_PASSWORD -keypass:env F_TV_PLAY_UPLOAD_PASSWORD \
+            -signedjar "$tmp/signed.aab" "$in" "$alias" > "$tmp/sign.log" 2>&1 || {
+              printf '%s\n' 'AAB signing failed' >&2
+              exit 1
+            }
+          unset F_TV_PLAY_UPLOAD_PASSWORD
+          LC_ALL=C jarsigner -J-Duser.language=en -verify "$tmp/signed.aab" > "$tmp/verify.log"
+          grep -Fxq 'jar verified.' "$tmp/verify.log"
+          fingerprint="$(keytool -J-Duser.language=en -printcert -jarfile "$tmp/signed.aab" |
+            awk '/SHA256:/ && !found {gsub(/:/,"",$2); print toupper($2); found=1}')"
+          [[ "$fingerprint" == "$pin" ]]
+          cp "$tmp/signed.aab" "$out"
+          sha256sum "$out"
+          SIGNER
+          shopt -s nullglob
+          aabs=(play/build/outputs/bundle/release/*.aab)
+          test "${#aabs[@]}" -eq 1
+          bash "$RUNNER_TEMP/sign-pinned-aab.sh" "${aabs[0]}" verified/F-TV-1.0.358-PLAY-SIGNED.aab
+          python3 - <<'PYTEST'
+          import pathlib, zipfile
+          unsigned=list(pathlib.Path("play/build/outputs/bundle/release").glob("*.aab"))[0]
+          def payload(file):
+              with zipfile.ZipFile(file) as z:
+                  return {n:z.read(n) for n in z.namelist() if not n.upper().startswith("META-INF/")}
+          assert payload(unsigned)==payload("verified/F-TV-1.0.358-PLAY-SIGNED.aab")
+          PYTEST
+      - uses: actions/upload-artifact@v4
+        with:
+          name: F-TV-1.0.358-PLAY-SIGNED
+          path: verified/F-TV-1.0.358-PLAY-SIGNED.aab
           if-no-files-found: error
           retention-days: 7
