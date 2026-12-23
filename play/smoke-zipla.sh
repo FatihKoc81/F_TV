@@ -8,7 +8,7 @@ mkdir -p "$OUT"
 adb shell wm dismiss-keyguard
 adb install -r play/build/outputs/apk/debug/*.apk && adb install -r "play/build/outputs/apk/probe/$PROBE.apk" || exit 1
 fresh() { adb shell am force-stop $PKG; adb shell pm clear $PKG >/dev/null; }
-pull() { for f in $(adb shell run-as $PKG ls cache 2>/dev/null | tr -d '\r' | grep '^ftv-fixture-'); do adb exec-out run-as $PKG cat "cache/$f" > "$OUT/$f"; done; }
+pull() { adb pull "/sdcard/Android/data/$PKG/files/ftv-evidence/." "$OUT/" </dev/null || true; }
 if [ "$1" = zipla ]; then
   adb shell wm size 1920x1080; adb shell wm density 320; sleep 4; fresh
   adb shell am instrument -w -e strict 1 $T | tee "$OUT/zipla.txt"

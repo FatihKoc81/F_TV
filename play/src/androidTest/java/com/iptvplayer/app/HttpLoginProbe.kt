@@ -117,7 +117,7 @@ class HttpLoginProbe : Instrumentation() {
     }
     private fun shot(name: String) {
         val s = uiAutomation.takeScreenshot() ?: return
-        File(targetContext.cacheDir, "ftv-fixture-$name$suffix.png").outputStream().use { s.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        File(requireNotNull(targetContext.getExternalFilesDir("ftv-evidence")), "ftv-fixture-$name$suffix.png").outputStream().use { s.compress(Bitmap.CompressFormat.PNG, 100, it) }
         s.recycle()
     }
 

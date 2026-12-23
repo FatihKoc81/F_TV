@@ -18,20 +18,19 @@ set +e
 adb shell am instrument -w com.fatihkoc.ftvplayer.test/com.iptvplayer.app.TvPopulatedNavigationFixture | tee /tmp/ftv-populated-result.txt
 instrument_status=$?
 set -e
-mkdir -p play-tv-screens
+mkdir -p play-tv-screens /tmp/ftv-evidence
 # These are independently rendered physical TV screenshots, created by the
 # instrumentation after the corresponding genuine hardware key transitions.
-for name in top1000-focus deep-focus hero-recovered selected-details returned-card category-8x3 top1000-box; do
-  dest="play-tv-screens/${name}.png"
-  if ! adb exec-out run-as com.fatihkoc.ftvplayer cat "cache/ftv-fixture-${name}.png" > "$dest"; then
-    rm -f "$dest"
-  fi
+adb pull "/sdcard/Android/data/com.fatihkoc.ftvplayer/files/ftv-evidence/." /tmp/ftv-evidence/ || true
+for name in top1000-focus top1000-eight-and-compact-nav top1000-ninth top1000-twentieth top1000-end-half-width top1000-end-after-back series-held-down deep-focus hero-recovered selected-details returned-card category-8x3; do
+  [ -s "/tmp/ftv-evidence/ftv-fixture-${name}.png" ] && cp "/tmp/ftv-evidence/ftv-fixture-${name}.png" "play-tv-screens/${name}.png" || true
 done
 test "$instrument_status" -eq 0
 grep -Fq 'Xtream input: HTTPS candidates and unapproved HTTP refusal passed.' /tmp/ftv-populated-result.txt
 grep -Fq 'HTTP login: approved account, HTTP channels and M3U link, wrong password, unapproved and foreign redirect rejection passed.' /tmp/ftv-populated-result.txt
 grep -Fq 'Loopback TLS verified: genuine anonymous Xtream API, unknown 401, generic/redirect/hostname rejection, successful auth and wrong-password rejection.' /tmp/ftv-populated-result.txt
-grep -Fq 'Eight equal ranked films fully visible; single TOP/1000/TÜMÜ box, focus edge outlines, pinned hero and Continue Watching passed.' /tmp/ftv-populated-result.txt
+grep -Fq 'Eight equal visible cards, numbered 1–20, half-width Tümünü izle, 21 focus leaves, both horizontal directions, compact nav and unchanged hero/Continue Watching passed.' /tmp/ftv-populated-result.txt
+grep -Fq 'IPTV-only series DOWN and held DOWN never returned to earlier row; end action opens original full list and BACK restores exact end focus.' /tmp/ftv-populated-result.txt
 grep -Fq 'TV film grid duplicate titles hidden; accessible titles and year/rating retained.' /tmp/ftv-populated-result.txt
 grep -Fq 'TV category grid verified: 8 columns, 3 fully visible rows, fourth row initially hidden; hardware D-pad scrolled to item 24 and returned.' /tmp/ftv-populated-result.txt
 grep -Fq 'TV Listem statistics block begins at least 8dp below measured fixed navbar; stats and D-pad body preserved.' /tmp/ftv-populated-result.txt
@@ -45,7 +44,7 @@ grep -Fq 'Rendered white focus outlines verified in TOP1000 and deep genre.' /tm
 python3 - <<'PY'
 from pathlib import Path
 from struct import unpack
-for name in ("top1000-focus", "deep-focus", "hero-recovered", "selected-details", "returned-card", "category-8x3"):
+for name in "top1000-focus top1000-eight-and-compact-nav top1000-ninth top1000-twentieth top1000-end-half-width top1000-end-after-back series-held-down deep-focus hero-recovered selected-details returned-card category-8x3".split():
     png = Path(f"play-tv-screens/{name}.png").read_bytes()
     assert png.startswith(b"\x89PNG\r\n\x1a\n") and len(png) > 10000, name
     assert unpack(">II", png[16:24]) == (1920, 1080), name
