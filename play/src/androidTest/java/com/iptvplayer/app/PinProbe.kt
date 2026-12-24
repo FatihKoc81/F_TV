@@ -82,7 +82,8 @@ class PinProbe : Instrumentation() {
             if (k != 0) sendKeyDownUpSync(k)
             SystemClock.sleep(450)
             if (keyboard()) hideKeyboard() // öteki kutuya geçince klavye yeniden açılır
-            if (on()) { sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER); return }
+            // Ekran okuma ağacı odağı geç bildirebilir: basmadan önce yeniden bakılır
+            if (on()) { SystemClock.sleep(700); if (on()) { sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER); return } }
         }
         error("Kumandayla \"$text\" seçilemedi. Seçili: " + nodes().filter { it.isFocused }.map(::texts))
     }
