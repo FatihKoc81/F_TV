@@ -36,7 +36,12 @@ class PinProbe : Instrumentation() {
     private fun has(text: String) = nodes().any { it.text?.contains(text) == true }
     private fun <T : Any> wait(what: String, ms: Long = 15_000, probe: () -> T?): T {
         val end = SystemClock.uptimeMillis() + ms
-        while (SystemClock.uptimeMillis() < end) { probe()?.let { return it }; SystemClock.sleep(150) }
+        while (SystemClock.uptimeMillis() < end) {
+            probe()?.let { return it }
+            // Yeni açılan öykünücüde sistem başlatıcısının kendi donma penceresi uygulamanın önüne geçebilir
+            if (has("Pixel Launcher")) nodes().firstOrNull { it.text?.toString() == "Close app" }?.let { n -> generateSequence(n) { it.parent }.firstOrNull { it.isClickable }?.performAction(AccessibilityNodeInfo.ACTION_CLICK) }
+            SystemClock.sleep(150)
+        }
         error("$what olmadı. Ekran: " + nodes().filter { it.text != null || it.isFocused }.map { "${it.text}${if (it.isFocused) "*" else ""}" }.take(40))
     }
     private fun see(text: String) { wait("\"$text\" yazısı") { if (has(text)) true else null } }
@@ -53,6 +58,14 @@ class PinProbe : Instrumentation() {
         s.recycle()
     }
 
+    /** TV'de ekran klavyesi açıkken oklar klavyede gezer; geri tuşu önce klavyeyi kapatır. */
+    private fun keyboard() = uiAutomation.windows.any { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+    private fun hideKeyboard() {
+        SystemClock.sleep(500)
+        repeat(3) { if (keyboard()) { sendKeyDownUpSync(KeyEvent.KEYCODE_BACK); SystemClock.sleep(900) } }
+        check(!keyboard()) { "Ekran klavyesi kapanmadı" }
+    }
+
     private fun press(text: String) {
         if (!remote) {
             val node = wait("\"$text\" düğmesi") { nodes().lastOrNull { it.text?.toString() == text } }
@@ -61,6 +74,7 @@ class PinProbe : Instrumentation() {
             check(requireNotNull(n) { "\"$text\" basılamıyor" }.performAction(AccessibilityNodeInfo.ACTION_CLICK))
             return
         }
+        hideKeyboard()
         wait("\"$text\" düğmesi") { if (nodes().any { it.text?.toString() == text }) true else null }
         fun on() = nodes().any { it.isFocused && !it.isEditable && it.isClickable && texts(it).contains(text) }
         for (k in listOf(0, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_RIGHT,
@@ -79,8 +93,8 @@ class PinProbe : Instrumentation() {
         sendStringSync(digits)
         wait("${field + 1}. kutuda ${before + digits.length} rakam") { if (length(field) == before + digits.length) true else null }
     }
-    private fun next() {
-        if (remote) sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)
+    private fun next(arrow: Boolean = false) {
+        if (remote && arrow) { hideKeyboard(); sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN) }
         else check(fields().first { it.isFocused }.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)) { "Klavyenin İleri/Bitti tuşu çalışmadı" }
         SystemClock.sleep(300)
     }
@@ -90,6 +104,7 @@ class PinProbe : Instrumentation() {
 
     override fun onStart() {
         try {
+            uiAutomation.serviceInfo = uiAutomation.serviceInfo.apply { flags = flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS }
             val body = ("#EXTM3U\n#EXTINF:-1 group-title=\"Ulusal\",Fixture Haber\nhttp://127.0.0.1:9/live/1.ts\n" +
                 "#EXTINF:-1 group-title=\"XXX +18\",Fixture Kilitli\nhttp://127.0.0.1:9/live/2.ts\n").toByteArray()
             val server = ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"))
@@ -116,13 +131,13 @@ class PinProbe : Instrumentation() {
 
             // 1) Yeni şifre
             press("Özel Kanal"); see("Yeni şifre belirle")
-            typeInto(0, "12"); next(); typeInto(1, "12"); press("Kaydet ve aç"); see("En az 4 rakam gir."); fresh(2, "Kısa şifre")
+            typeInto(0, "12"); next(arrow = true); typeInto(1, "12"); press("Kaydet ve aç"); see("En az 4 rakam gir."); fresh(2, "Kısa şifre")
             typeInto(0, "1234"); press("Kaydet ve aç"); see("Aynı şifreyi alttaki kutuya da yaz.")
             check(length(0) == 4) { "Alt kutu boşken üstteki şifre silindi" }
             typeInto(1, "1235"); press("Kaydet ve aç"); see("İki şifre aynı değil."); fresh(2, "Farklı şifreler"); shot("sifre-farkli")
             check(store.adultPinHash() == null && !has("yanlış")) { "Hatalı denemede şifre kaydedildi ya da \"yanlış\" yazdı" }
             typeInto(0, "1234"); next(); typeInto(1, "1234"); check(length(0) == 4) { "Alta yazarken üst kutu silindi" }; shot("sifre-yeni")
-            if (remote) press("Kaydet ve aç") else next()
+            next()
             see("Kilitle"); see("Fixture Kilitli"); check(!has("Fixture Haber")); shot("sifre-acildi")
             say("YENİ ŞİFRE TAMAM")
 
@@ -130,7 +145,7 @@ class PinProbe : Instrumentation() {
             if (remote) sendKeyDownUpSync(KeyEvent.KEYCODE_BACK) else press("Kilitle")
             see("Şifre ile aç"); check(!vm.adultOpen && vm.adultList == null)
             press("Özel Kanal"); see("Özel Kanal şifresi"); typeInto(0, "9999"); press("Aç"); see("Şifre yanlış."); fresh(1, "Yanlış şifre")
-            typeInto(0, "1234"); if (remote) press("Aç") else next(); see("Kilitle")
+            typeInto(0, "1234"); next(); see("Kilitle")
             sendKeyDownUpSync(KeyEvent.KEYCODE_BACK); see("Şifre ile aç")
             say("KİLİT VE GİRİŞ TAMAM")
 

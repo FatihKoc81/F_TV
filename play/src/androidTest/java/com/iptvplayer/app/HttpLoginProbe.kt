@@ -135,7 +135,8 @@ class HttpLoginProbe : Instrumentation() {
         val ms = SystemClock.uptimeMillis() - start
         wait("Listenin arkada işlenmesi", 60_000) { if (!vm.browseLoading && vm.allFilms.size == 12) true else null }
         SystemClock.sleep(2500)
-        check(!has("KENDİ YAYINLARIN") && vm.topFilms.size >= 10 && vm.topFilms.map { it.url }.distinct().size == vm.topFilms.size) { "İkinci açılışta ana sayfa bozuk" }
+        // Bilgi listesi yoksa kapalı deneme sunucusunun afişleri yüklenemez; büyük kart o zaman boş kalır
+        check((!has("KENDİ YAYINLARIN") || !File(targetContext.filesDir, "stream.json.gz").exists()) && vm.topFilms.size >= 10 && vm.topFilms.map { it.url }.distinct().size == vm.topFilms.size) { "İkinci açılışta ana sayfa bozuk" }
         shot("http-ikinci-acilis")
         finish(Activity.RESULT_OK, Bundle().apply { putString("stream", "IKINCI ACILIS TAMAM ($ms ms)\n") })
     }
@@ -144,6 +145,10 @@ class HttpLoginProbe : Instrumentation() {
         try {
             if (again) return reopen()
             servers()
+            // Film bilgisi listesi internetten iner; koşucunun ağı reddederse birkaç kez beklenir, hiç gelmezse eşleşme aranmaz
+            val pack = File(targetContext.filesDir, "stream.json.gz")
+            for (n in 1..6) { if (!known || pack.exists()) break; com.iptvplayer.app.data.StreamSource.load(targetContext); if (!pack.exists()) SystemClock.sleep(20_000) }
+            if (known && !pack.exists()) { known = false; say("Film bilgisi listesi indirilemedi, eşleşme denenmiyor") }
             val activity = startActivitySync(Intent(targetContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
             SystemClock.sleep(3000)
             runOnMainSync { ViewModelProvider(activity)[MainViewModel::class.java].selectTab(Tab.LISTS) }
