@@ -397,6 +397,32 @@ class PlayerControlsShot {
         shot("16b-oynatici-oneriler")
     }
 
+    /** Açılamayan yayın (sahip 2026-12-24, TV fotoğrafı): yazılar üst üste binmez, "Tekrar dene" seçili gelir, basınca yeniden dener. */
+    @Test
+    fun errorScreen() {
+        val x = com.iptvplayer.app.data.XtreamSource
+        val (t, d) = x.explainDenial(x.AccountInfo(accepted = false), "IPTV hesabım")
+        var retried = 0
+        val st = com.iptvplayer.app.player.ControlsState().apply {
+            title = "Euphoria"; hasNext = true; error = com.iptvplayer.app.player.PlayError(t, d, "Hata kodu: HTTP 401")
+        }
+        val act = object : com.iptvplayer.app.player.ControlsActions {
+            override fun playPause() {}; override fun seekBy(ms: Long) {}; override fun seekTo(ms: Long) {}
+            override fun prev() {}; override fun next() {}; override fun cycleSpeed() {}; override fun toggleZoom() {}
+            override fun back() {}; override fun rate(r: Int) {}; override fun tracks() {}; override fun setBrightness(f: Float) {}
+            override fun retry() { retried++ }
+        }
+        rule.setContent { com.iptvplayer.app.player.PlayerControls(st, act) }
+        rule.waitForIdle()
+        shot("16c-oynatici-hata")
+        for (gone in listOf("CANLI", "Sonraki kanal", "Seslendirme ve Alt Yazı")) rule.onAllNodesWithText(gone).fetchSemanticsNodes().let { org.junit.Assert.assertTrue(gone, it.isEmpty()) }
+        rule.onNodeWithText("Tekrar dene").performClick()
+        org.junit.Assert.assertEquals(1, retried)
+        st.error = null
+        rule.waitForIdle()
+        org.junit.Assert.assertTrue(rule.onAllNodesWithText("Tekrar dene").fetchSemanticsNodes().isEmpty())
+    }
+
     private fun shot(name: String) {
         val bmp = rule.onRoot().captureToImageCompat()
         File("build/shots").mkdirs()

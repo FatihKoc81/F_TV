@@ -71,7 +71,11 @@ class PlaylistStore(private val context: Context) {
     }
 
     /** Çağıranın iş parçacığında okur (katalog düşük öncelikli iş parçacığında işlenir). */
-    fun channelsNow(p: Playlist): List<Channel> = M3uParser.parse(rawText(p)).filterNot { Adult.isAdult(it) }
+    fun channelsNow(p: Playlist): List<Channel> {
+        val f = file(p.id)
+        if (!f.exists()) rawText(p)
+        return f.bufferedReader(Charsets.UTF_8, 1 shl 16).use { M3uParser.parse(it.lineSequence()) }.filterNot { Adult.isAdult(it) }
+    }
 
     private fun rawText(p: Playlist): String {
         val f = file(p.id)
@@ -112,6 +116,44 @@ class PlaylistStore(private val context: Context) {
     fun delete(p: Playlist) {
         file(p.id).delete()
         savePlaylists(playlists().filterNot { it.id == p.id })
+    }
+
+    // ---- Kayıtlı hesaplar ve eski adresler (2026-12-24)
+    private fun accountOf(p: Playlist): XtreamSource.Account? =
+        (if (XtreamSource.isXtream(p.source)) p.source else XtreamSource.fromM3uUrl(p.source))?.let { runCatching { XtreamSource.decode(it) }.getOrNull() }
+
+    /** Yayın adresinin ait olduğu kayıtlı hesabın adı; adres artık kayıtlı olmayan bir hesaptansa null. */
+    fun accountNameOf(streamUrl: String): String? {
+        val a = XtreamSource.accountFromStreamUrl(streamUrl) ?: return null
+        return playlists().firstOrNull { p -> accountOf(p)?.let { XtreamSource.same(it, a) } == true }?.name
+    }
+
+    /**
+     * Hesap yenilendiyse (aynı sunucu, yeni kullanıcı adı/şifre) "İzlemeye devam et", Listem, favoriler ve kaldığı yer kayıtları
+     * yeni girişe çevrilir ([XtreamSource.rebind]). Hesaplar değişmedikçe hiçbir şey okunmaz. Değişiklik olduysa true.
+     */
+    fun adoptRenewedAccounts(): Boolean {
+        val saved = playlists().mapNotNull(::accountOf).distinct()
+        val key = saved.hashCode()
+        if (saved.isEmpty() || prefs.getInt("adopted_for", 0) == key) return false
+        var changed = false
+        fun r(u: String) = XtreamSource.rebind(u, saved).also { if (it != u) changed = true }
+        fun fix(o: JSONObject) {
+            for (k in listOf("u", "su")) o.optString(k).takeIf { it.isNotBlank() }?.let { o.put(k, r(it)) }
+            for (k in listOf("alt", "sa")) o.optJSONArray(k)?.let { a -> o.put(k, JSONArray(List(a.length()) { r(a.getString(it)) })) }
+        }
+        val e = prefs.edit().putInt("adopted_for", key)
+        runCatching {
+            for (k in listOf("recent_ch", "my_list")) prefs.getString(k, null)?.let { t ->
+                val arr = JSONArray(t); for (i in 0 until arr.length()) fix(arr.getJSONObject(i)); e.putString(k, arr.toString())
+            }
+            e.putString("recent", recent().map(::r).distinct().joinToString("\n")).putStringSet(KEY_FAVORITES, favorites().map(::r).toSet())
+            val old = positions(); val now = JSONObject()
+            old.keys().forEach { k -> val n = r(k); if (n == k || !old.has(n)) now.put(n, old.get(k)) }
+            if (changed) posPrefs.edit().putString("watch_pos", now.toString()).apply()
+        }.onFailure { return false }
+        e.apply()
+        return changed
     }
 
     fun favorites(): Set<String> = prefs.getStringSet(KEY_FAVORITES, emptySet())!!.toSet()

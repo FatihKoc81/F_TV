@@ -25,7 +25,10 @@ object StartupGuard {
         val crash = prefs.getString("last", null)
         val stuck = prefs.getString("boot", null)
         val up = prefs.getString(KEY_UP, null)
-        val failed = crash != null || stuck != null || up != null
+        // Açılışın ilk 25 saniyesinde güncelleme kurulunca sistem uygulamayı kapatır: bu başarısız açılış değildir. Sayılınca kayıtlı ana
+        // sayfa ve afişler siliniyor, güncellemeden sonraki ilk açılış en yavaş hâliyle oluyordu (sahip 2026-12-24: 367'de 20 sn).
+        val updated = up != null && !up.startsWith("Sürüm ${version(context)} ")
+        val failed = crash != null || stuck != null || (up != null && !updated)
         val fails = if (failed) prefs.getInt(KEY_FAILS, 0) + 1 else 0
         val e = prefs.edit().putInt(KEY_FAILS, fails)
         if (failed) {
@@ -51,8 +54,8 @@ object StartupGuard {
 
     internal fun clean(context: Context, level: Int) {
         val files = context.filesDir
-        val names = mutableListOf("home_snapshot.bin", "iptv_catalog.bin")
-        if (level >= 2) names += listOf("stream.json.gz", "tmdb.json.gz", "youtube.json", "free.json.gz", "free-tv.json.gz")
+        val names = mutableListOf("home_snapshot.bin", "home2.bin", "iptv_catalog.bin")
+        if (level >= 2) names += listOf("stream.json.gz", "stream.bin", "tmdb.json.gz", "youtube.json", "free.json.gz", "free-tv.json.gz")
         names.forEach { runCatching { File(files, it).delete() } }
         runCatching { context.getSharedPreferences("posters", Context.MODE_PRIVATE).edit().clear().commit() }
         runCatching { File(context.cacheDir, "image_cache").deleteRecursively() }

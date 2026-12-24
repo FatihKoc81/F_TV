@@ -97,4 +97,33 @@ class XtreamSourceTest {
     fun wrongPassword() {
         XtreamSource.buildM3u(XtreamSource.encode(base, "ali", "yanlis"))
     }
+
+    // Sahip 2026-12-24, TV'de HTTP 401: neden ancak sunucunun söylediği kadar yazılır
+    @Test
+    fun denialReasons() {
+        fun t(json: String?, list: String? = "Ev") = XtreamSource.explainDenial(json?.let { XtreamSource.parseAccount(it) }, list, now = 1_798_000_000_000L).first
+        assertEquals("Sunucu bu cihazdaki girişi tanımıyor", t("""{"user_info":{"auth":0}}"""))
+        assertEquals("Bu kart eski bir hesaptan kalma", t("""{"user_info":{"auth":0}}""", null))
+        assertEquals("IPTV hesabının süresi dolmuş", t("""{"user_info":{"auth":1,"status":"Expired","exp_date":"1790000000","active_cons":"0","max_connections":"1"}}"""))
+        assertEquals("IPTV hesabının süresi dolmuş", t("""{"user_info":{"auth":1,"status":"Active","exp_date":"1790000000"}}"""))
+        assertEquals("IPTV hesabı kapalı", t("""{"user_info":{"auth":1,"status":"Banned","exp_date":null}}"""))
+        assertEquals("Hesap şu an başka yerde açık", t("""{"user_info":{"auth":1,"status":"Active","exp_date":"1890000000","active_cons":"1","max_connections":"1"}}"""))
+        assertEquals("Sunucu bu yayını açmıyor", t("""{"user_info":{"auth":1,"status":"Active","active_cons":"0","max_connections":"1"}}"""))
+        assertEquals("Sunucu bu yayını açmıyor", t(null))
+    }
+
+    // Hesap yenilenince eski kartlar yeni girişle açılır; başka sunucuya ya da belirsiz hesaba asla çevrilmez
+    @Test
+    fun oldCardsFollowTheRenewedAccount() {
+        val now = XtreamSource.Account("http://tv.ornek.com:8080", "yeni", "şif re")
+        val old = "http://tv.ornek.com:8080/movie/eski/123/77.mkv"
+        assertEquals("http://tv.ornek.com:8080/movie/yeni/%C5%9Fif%20re/77.mkv", XtreamSource.rebind(old, listOf(now)))
+        assertEquals("http://baska.com/movie/eski/123/77.mkv", XtreamSource.rebind("http://baska.com/movie/eski/123/77.mkv", listOf(now)))
+        assertEquals(old, XtreamSource.rebind(old, emptyList()))
+        assertEquals(old, XtreamSource.rebind(old, listOf(now, now.copy(user = "ikinci"))))
+        assertEquals(old, XtreamSource.rebind(old, listOf(now, XtreamSource.Account("http://tv.ornek.com:8080", "eski", "123"))))
+        assertEquals("youtube://abc", XtreamSource.rebind("youtube://abc", listOf(now)))
+        fun series(u: String, p: String) = XtreamSource.SERIES_SCHEME + XtreamSource.encode("http://tv.ornek.com:8080", u, p).removePrefix(XtreamSource.PREFIX) + "/30"
+        assertEquals(series("yeni", "şif re"), XtreamSource.rebind(series("eski", "123"), listOf(now)))
+    }
 }

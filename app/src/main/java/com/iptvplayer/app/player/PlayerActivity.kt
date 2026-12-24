@@ -110,13 +110,18 @@ class PlayerActivity : ComponentActivity() {
             setBackgroundColor(0xAA000000.toInt())
             val p = (16 * resources.displayMetrics.density).toInt()
             setPadding(p, p / 2, p, p / 2)
+            gravity = Gravity.CENTER
         }
         val root = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
             addView(playerView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             addView(controlsView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            // Kısa bilgi yazısı üst satırın (geri, film adı, beğenme) altında, ortada: başlığın ve soldaki parlaklık çubuğunun üstüne
+            // binmez (sahip 2026-12-24, TV fotoğrafı). Hatalar burada değil, oynatıcının kendi hata ekranında (PlayError).
             val m = (24 * resources.displayMetrics.density).toInt()
-            addView(info, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { setMargins(m, m, m, m) })
+            addView(info, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+                setMargins(m * 5, (resources.displayMetrics.heightPixels * 0.2f).toInt(), m * 5, m)
+            })
         }
         setContentView(root)
         controlsView.requestFocus()
@@ -322,7 +327,9 @@ class PlayerActivity : ComponentActivity() {
             player?.let { p ->
                 cs.playing = p.isPlaying || (p.playWhenReady && p.playbackState == Player.STATE_BUFFERING)
                 cs.buffering = p.playbackState == Player.STATE_BUFFERING
-                cs.live = p.isCurrentMediaItemLive || p.duration == androidx.media3.common.C.TIME_UNSET
+                // Film/dizi açılmadan (ya da açılamayınca) süresi bilinmez: "CANLI / Sonraki kanal" yazmasın (sahip 2026-12-24)
+                cs.live = p.isCurrentMediaItemLive ||
+                    (p.duration == androidx.media3.common.C.TIME_UNSET && channels.getOrNull(index)?.let(::isFilm) != true)
                 cs.position = p.currentPosition
                 cs.duration = p.duration.coerceAtLeast(0)
                 checkStall(p)
@@ -351,6 +358,7 @@ class PlayerActivity : ComponentActivity() {
     private val actions = object : ControlsActions {
         override fun playPause() {
             val p = player ?: return
+            if (cs.error != null) { retry(); return }
             if (p.isPlaying) p.pause() else { if (p.playbackState == Player.STATE_ENDED) p.seekTo(0); p.play() }
         }
         override fun seekBy(ms: Long) {
@@ -413,6 +421,7 @@ class PlayerActivity : ComponentActivity() {
             else androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
         }
         override fun back() = finish()
+        override fun retry() = play(index)
         override fun playSuggestion(c: Channel) {
             cs.suggest.hide()
             // Yeni oynatıcı açılır (YouTube filmi YouTube oynatıcısında), bu kapanır
@@ -465,6 +474,9 @@ class PlayerActivity : ComponentActivity() {
         // Bütün dizilerde sağ altta Sonraki bölüm (sahip 2026-12-18, Bez Bebek'te çıkmamıştı)
         cs.hasNext = index < channels.size - 1 || cs.isEpisode
     }
+
+    /** Canlı olmadığı baştan belli yayın (IPTV filmi ya da dizi bölümü). */
+    private fun isFilm(ch: Channel): Boolean = ch.kind != "live" && (ch.kind == "movie" || isEpisode(ch) || "/movie/" in ch.url || "/series/" in ch.url)
 
     private fun isEpisode(ch: Channel): Boolean = ch.kind != "live" && (ch.group == "Bölümler" || ch.group.endsWith(". Sezon") ||
         EPISODE_NAME.containsMatchIn(ch.name) || ch.url.contains("/series/"))
@@ -583,6 +595,7 @@ class PlayerActivity : ComponentActivity() {
         triedAsHls = false
         altIndex = 0
         accessRejected = false
+        cs.error = null
         playGeneration++
         accountStatusJob?.cancel()
         handler.removeCallbacks(watchdog)
@@ -644,7 +657,7 @@ class PlayerActivity : ComponentActivity() {
                     }
                 } catch (e: Exception) {
                     if (e.message?.contains("video dosyası yok") == true) store.markBroken(ch.url, true)
-                    showInfo("${ch.name}\nAçılamadı: ${e.message}", sticky = true)
+                    showError("Film açılamadı", e.message ?: "Adres alınamadı.")
                 }
             }
             return
@@ -703,7 +716,7 @@ class PlayerActivity : ComponentActivity() {
             if (pos > 0) p.seekTo(pos)
         } else {
             p.stop()
-            showInfo("${ch.name}\nFilm açılamadı: sunucu 20 saniyedir yanıt vermiyor.\nSağlayıcı önceki bağlantıyı tutuyor olabilir; birkaç dakika sonra tekrar dene.", sticky = true)
+            showError("Sunucu yanıt vermiyor", "İki deneme de 20 saniyede sonuç vermedi. Hesap başka yerde açıksa kapat, birkaç dakika sonra tekrar dene.")
         }
     }
 
@@ -775,13 +788,12 @@ class PlayerActivity : ComponentActivity() {
         val http = httpCode(e)
         val ssl = generateSequence(e.cause) { it.cause }.any { it is javax.net.ssl.SSLException }
         return when {
-            XtreamSource.isAccessDenied(http) ->
-                "IPTV sunucusu bu yayına erişimi reddetti (HTTP $http). Hesap bilgilerini ve sağlayıcı erişim koşullarını kontrol et. Bağlantı sınırı ayrıca doğrulanmadıkça kesin sebep bilinmiyor."
-            http == 404 || http == 410 -> "Film sunucuda yok (HTTP $http)."
-            http > 0 -> "Sunucu hata verdi (HTTP $http)."
+            XtreamSource.isAccessDenied(http) -> "Sunucu bu yayını reddetti."
+            http == 404 || http == 410 -> "Bu yayın sunucuda artık yok."
+            http > 0 -> "Sunucuda bir sorun var. Birkaç dakika sonra tekrar dene."
             ssl -> "Güvenli bağlantı kurulamadı (cihazın Android sürümü eski olabilir)."
             e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED || e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
-                "Sunucuya bağlanılamadı."
+                "Sunucuya bağlanılamadı. İnternet bağlantını kontrol et."
             e.errorCode in 4000..4999 -> "Bu cihaz filmin görüntü/ses biçimini çözemiyor."
             e.errorCode in 3000..3999 -> "Yayın biçimi okunamadı."
             else -> "Bilinmeyen hata."
@@ -819,13 +831,16 @@ class PlayerActivity : ComponentActivity() {
                 handler.removeCallbacks(watchdog)
                 handler.removeCallbacks(hideInfo)
                 val generation = playGeneration
-                val msg = "${ch.name}\nYayın açılamadı: ${explainError(error)}\n(${error.errorCodeName})"
-                showInfo(msg, sticky = true)
+                val codeText = "Hata kodu: HTTP $code"
+                showError("Yayın açılamadı", "Sunucu yayını reddetti. Nedeni sunucuya soruluyor…", codeText)
                 accountStatusJob?.cancel()
                 accountStatusJob = lifecycleScope.launch {
-                    val note = withContext(Dispatchers.IO) { XtreamSource.accountStatus(cur) }
-                    if (note != null && player != null && playGeneration == generation && accessRejected)
-                        showInfo("$msg\n$note", sticky = true)
+                    val (title, detail) = withContext(Dispatchers.IO) {
+                        // Xtream adresi değilse hesap sorulamaz: "eski hesap" denmez
+                        val known = XtreamSource.accountFromStreamUrl(cur) != null
+                        XtreamSource.explainDenial(if (known) XtreamSource.accountInfo(cur) else null, store.accountNameOf(cur))
+                    }
+                    if (player != null && playGeneration == generation && accessRejected) showError(title, detail, codeText)
                 }
                 return
             }
@@ -838,12 +853,13 @@ class PlayerActivity : ComponentActivity() {
                 prepare(ch, forceHls = false)
                 return
             }
-            showInfo("${ch.name}\nYayın açılamadı: ${explainError(error)}\n(${error.errorCodeName})" + if (!dubMode) "\nYUKARI/AŞAĞI ile başka kanala geç" else "", sticky = true)
+            showError("Yayın açılamadı", explainError(error), "Hata kodu: " + if (code > 0) "HTTP $code" else error.errorCodeName.removePrefix("ERROR_CODE_"))
         }
 
         override fun onPlaybackStateChanged(state: Int) {
             if (state == Player.STATE_BUFFERING) armWatchdog()
             if (state == Player.STATE_READY) {
+                cs.error = null
                 if (checkEmpty()) return
                 reached = true
                 pendingStart = 0L
@@ -863,6 +879,18 @@ class PlayerActivity : ComponentActivity() {
         if (cs.live || (pendingSwitch == target && now - pendingAt < 3000)) { pendingSwitch = -1; play(target); return }
         pendingSwitch = target; pendingAt = now
         showInfo((if (target > index) "Sonraki film: " else "Önceki film: ") + channels[target].name + "\nGeçmek için tekrar bas")
+    }
+
+    /** Açılamayan yayın: kontrollerin yerine tek, sade hata ekranı (sahip 2026-12-24: yazılar başlığın ve çubuğun üstüne biniyordu). */
+    private fun showError(title: String, detail: String, code: String = "") {
+        handler.removeCallbacks(watchdog)
+        handler.removeCallbacks(hideInfo)
+        info.visibility = View.GONE
+        cs.error = PlayError(title, detail, code)
+        cs.epOpen = false
+        cs.locked = false
+        cs.visible = true
+        controlsView.requestFocus()
     }
 
     private fun showInfo(text: String, sticky: Boolean = false) {

@@ -41,7 +41,7 @@ def launch(ad, limit=150, settle=75):
     time.sleep(settle)
     son = frame()
     if son: strip.append((time.monotonic() - t0, dolu(son), son))
-    logs = sh("logcat -d -v time | grep -E 'FTV-acilis|FTV-donma|Displayed com.iptv|ANR in|FATAL|OutOfMemory|Davey|Skipped' | head -60")
+    logs = sh("logcat -d -v time | grep -E 'FTV-acilis|FTV-donma.*donma|Displayed com.iptv|ANR in|FATAL|OutOfMemory|Davey|Skipped' | head -60")
     keep = strip[:: max(1, len(strip) // 10)][-10:] + strip[-2:]
     w = Image.new("RGB", (480 * 4, 290 * ((len(keep) + 3) // 4)))
     from PIL import ImageDraw
@@ -51,15 +51,19 @@ def launch(ad, limit=150, settle=75):
     r = f"OLCUM | {ad} | ana sayfa {home and round(home, 1)} sn | ilk gorunen {ilk and round(ilk, 1)} sn | kayitli sayfa once: {snap}"
     print(r); print(logs); rows.append(r); sys.stdout.flush()
 m3u, *apks = sys.argv[1:]
-adb("root"); time.sleep(3); adb("wait-for-device"); print(sh("id; getprop ro.build.version.release; nproc"))
-adb("shell", "wm size 1920x1080; wm density 320; settings put global window_animation_scale 0")
+print(adb("root").stdout.decode()); time.sleep(4); adb("wait-for-device"); time.sleep(2)
+if "uid=0" not in sh("id"): sys.exit("root yok: liste yerleştirilemez")
+print(sh("id; getprop ro.build.version.release; nproc"))
+adb("shell", "wm size 1920x1080; wm density 320; settings put global window_animation_scale 0; settings put global package_verifier_enable 0")
 for i, apk in enumerate(apks):
     v = os.path.basename(apk).replace(".apk", "")
     if i == 0:
-        print(adb("install", "-r", apk).stdout.decode()); sh(f"monkey -p {PKG} -c android.intent.category.LEANBACK_LAUNCHER 1"); time.sleep(40); inject(m3u)
+        print(adb("install", "-r", apk).stdout.decode()); sh(f"am start -n {PKG}/com.iptvplayer.app.MainActivity"); time.sleep(40); inject(m3u)
         sh(f"rm -f /data/data/{PKG}/files/home_snapshot*")
         launch(f"{v} kayitsiz ilk acilis"); launch(f"{v} normal acilis"); launch(f"{v} normal acilis 2")
     else:
+        # TV'deki gibi: eski sürüm açıkken (ilk 25 sn içinde) güncelleme kurulur, sistem uygulamayı kapatır
+        sh(f"am start -n {PKG}/com.iptvplayer.app.MainActivity"); time.sleep(14)
         print(adb("install", "-r", apk).stdout.decode())
         launch(f"{v} guncellemeden hemen sonra"); launch(f"{v} normal acilis")
         sh(f"am force-stop {PKG}; rm -f /data/data/{PKG}/files/home_snapshot*"); launch(f"{v} kayitsiz acilis")

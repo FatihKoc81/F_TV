@@ -41,6 +41,18 @@ class StartupGuardTest {
         assertTrue(ctx.getSharedPreferences("posters", Context.MODE_PRIVATE).all.isEmpty())
     }
 
+    // Güncelleme açılışın ilk saniyelerinde kurulursa kayıtlı ana sayfa silinmez (sahip 2026-12-24)
+    @Test fun updateDuringStartKeepsHomePage() {
+        val home = File(ctx.filesDir, "home2.bin").apply { writeText("x") }
+        prefs.edit().putString("up", "Sürüm 0.0.1-eski açıldı, ilk kare/25 sn bekleniyor").commit()
+        assertEquals(0, StartupGuard.begin(ctx, prefs))
+        assertTrue(home.exists())
+        // Eski sürüm gerçekten çöktüyse yine başarısız sayılır
+        prefs.edit().putString("up", "Sürüm 0.0.1-eski açıldı").putString("last", "Sürüm 0.0.1-eski\nhata").commit()
+        assertEquals(1, StartupGuard.begin(ctx, prefs))
+        assertFalse(home.exists())
+    }
+
     @Test fun crashRecordCountsAndIsCleared() {
         assertEquals(0, StartupGuard.begin(ctx, prefs)); StartupGuard.healthy(prefs)
         prefs.edit().putString("last", "Sürüm 1\njava.lang.IllegalStateException").commit()

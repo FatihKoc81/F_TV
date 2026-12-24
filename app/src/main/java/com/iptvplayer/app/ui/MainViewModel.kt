@@ -22,12 +22,13 @@ import com.iptvplayer.app.data.PlaylistStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
 
-    private val store = PlaylistStore(app)
+    private val store = PlaylistStore(app).also { s -> runCatching { s.adoptRenewedAccounts() } }
 
     var playlists by mutableStateOf(store.playlists()); private set
     var openPlaylist by mutableStateOf<Playlist?>(null); private set
@@ -382,7 +383,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var homeGenresState by mutableStateOf<List<Pair<String, List<Channel>>>>(emptyList())
     var homeGenres: List<Pair<String, List<Channel>>>
         get() = homeGenresState
-        private set(v) { homeGenresState = com.iptvplayer.app.Brand.pinRows(animationOnly(v.map { (g, l) -> g to l.filter { filmRecentEnough(it) && !blocked(it) } }.filter { it.second.isNotEmpty() }), allSeries + allFilms + streamAll) }
+        private set(v) { homeGenresState = homeRows(v, allSeries + allFilms + streamAll) }
+    private fun homeRows(v: List<Pair<String, List<Channel>>>, all: List<Channel>) =
+        com.iptvplayer.app.Brand.pinRows(animationOnly(v.map { (g, l) -> g to l.filter { filmRecentEnough(it) && !blocked(it) } }.filter { it.second.isNotEmpty() }), all)
     /** Sevişme ağırlıklı filmler: yalnız kendi sıralarında (ana sayfada üstten 20. kategori, sahip 2026-12-12). */
     var steamyFilms by mutableStateOf<List<Channel>>(emptyList()); private set
     private var steamyBase: List<Channel> = emptyList()
@@ -453,7 +456,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private suspend fun loadIptvCatalog() {
+    private fun iptvLists() = playlists.filterNot { it.source.startsWith("archive:") || it.source.startsWith(LiveTv.PREFIX) }
+    /** Kayıtlı listelerin ham içeriği (dosyadan okunur ve ayrıştırılır). */
+    private fun readIptvLists(): List<Channel> = iptvLists().flatMap { p -> runCatching { store.channelsNow(p) }.getOrDefault(emptyList()) }
+
+    private suspend fun loadIptvCatalog(read: suspend () -> List<Channel> = { readIptvLists() }) {
         if (metaIndex.isEmpty() && streamAll.isNotEmpty()) metaIndex = HashMap<String, MutableList<Channel>>().also { m ->
             // Teyit kaynakları: platform kataloğu + IMDb puanlı teyit listesi
             for (c in streamAll.filter { it.kind != "show" } + com.iptvplayer.app.data.StreamSource.meta) {
@@ -465,13 +472,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             m.values.forEach { l -> l.sortByDescending { it.votes ?: 0 } }
         }
-        val lists = playlists.filterNot { it.source.startsWith("archive:") || it.source.startsWith(LiveTv.PREFIX) }
-        val all = lists.flatMap { p -> runCatching { store.channelsNow(p) }.getOrDefault(emptyList()) }
+        val all = read()
         // M3U ile eklenen hesaplarda "kind" yoktur: adresten anlaşılır (/movie/, /series/, .mp4/.mkv…)
         val vod = all.filter { !it.isSeries && (it.kind == "movie" || (it.kind == null && looksVod(it.url))) }.distinctBy { it.url }
             .map { enrichIptv(tidyIptv(it)) }
         // Sağlayıcı dizi bölümlerini film olarak veriyorsa ("Mehmed | 94. Bölüm") bölümler tek dizide toplanır (sahip 2026-12-12)
-        val (eps, films) = vod.partition { EPISODE.containsMatchIn(it.name) }
+        val (eps, films) = vod.partition { episodeHints.any(it.name) && EPISODE.containsMatchIn(it.name) }
         val groups = eps.groupBy { seriesName(it.name) }.filterKeys { it.isNotBlank() }
         val virtual = groups.map { (name, list) ->
             val sorted = list.sortedBy { episodeNo(it.name) }
@@ -509,34 +515,61 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val steamy: List<Channel>, val series: List<Channel>, val freeSeries: List<Channel>,
     ) : java.io.Serializable { companion object { private const val serialVersionUID = 1L } }
 
+    private fun fastHomeFile() = java.io.File(getApplication<android.app.Application>().filesDir, "home2.bin")
+
     private suspend fun saveHomeSnapshot() {
         val h = freshHome ?: return
         if (h.top.isEmpty()) return
-        val snap = HomeSnapshot(homeSnapshotKey(), ArrayList(h.top.take(1000)), ArrayList(h.home.take(30)),
-            ArrayList(h.genres.map { (g, l) -> g to ArrayList(l.take(40)) }), ArrayList(h.steamy.take(40)),
-            ArrayList(h.series.take(30)), ArrayList(h.freeSeries.take(200)))
+        val key = homeSnapshotKey()
         withContext(Dispatchers.IO) {
+            val f = fastHomeFile(); val tmp = java.io.File(f.path + ".tmp")
             runCatching {
-                val f = homeSnapshotFile(); val tmp = java.io.File(f.path + ".tmp")
-                java.io.ObjectOutputStream(java.io.BufferedOutputStream(java.io.FileOutputStream(tmp))).use { it.writeObject(snap) }
-                if (!tmp.renameTo(f)) tmp.delete()
-            }.onFailure { homeSnapshotFile().delete() }
+                java.io.DataOutputStream(java.io.BufferedOutputStream(java.io.FileOutputStream(tmp), 1 shl 16)).use { o ->
+                    val w = com.iptvplayer.app.data.ChannelCodec.Writer(o)
+                    o.writeInt(com.iptvplayer.app.data.ChannelCodec.VERSION); w.text(key)
+                    w.list(h.top.take(1000)); w.list(h.home.take(30)); w.list(h.steamy.take(40)); w.list(h.series.take(30)); w.list(h.freeSeries.take(200))
+                    o.writeInt(h.genres.size)
+                    h.genres.forEach { (g, l) -> w.text(g); w.list(l.take(40)) }
+                }
+                if (tmp.renameTo(f)) homeSnapshotFile().delete() else tmp.delete()
+            }.onFailure { tmp.delete(); f.delete() }
         }
+    }
+
+    /** Hızlı biçim; yoksa 1.0.367 ve öncesinin kaydı (güncellemeden sonraki ilk açılış da hızlı olsun). */
+    private fun readHomeSnapshot(key: String): HomeSnapshot? {
+        val f = fastHomeFile()
+        if (f.exists()) runCatching {
+            java.io.DataInputStream(java.io.BufferedInputStream(java.io.FileInputStream(f), 1 shl 16)).use { i ->
+                if (i.readInt() != com.iptvplayer.app.data.ChannelCodec.VERSION) return@runCatching null
+                val r = com.iptvplayer.app.data.ChannelCodec.Reader(i)
+                if (r.text() != key) return@runCatching null
+                val top = r.list(); val home = r.list(); val steamy = r.list(); val series = r.list(); val free = r.list()
+                val genres = List(r.count()) { r.text() to r.list() }
+                HomeSnapshot(key, top, home, genres, steamy, series, free)
+            }
+        }.getOrElse { f.delete(); null }?.takeIf { it.top.isNotEmpty() }?.let { return it }
+        return runCatching {
+            val old = homeSnapshotFile()
+            if (!old.exists() || old.length() > 12L * 1024 * 1024) { old.delete(); return@runCatching null }
+            (java.io.ObjectInputStream(java.io.BufferedInputStream(java.io.FileInputStream(old), 1 shl 16)).use { it.readObject() } as HomeSnapshot)
+                .takeIf { it.key == key && it.top.isNotEmpty() }
+        }.getOrElse { homeSnapshotFile().delete(); null }
     }
 
     private suspend fun loadHomeSnapshot(): Boolean {
         if (topFilms.isNotEmpty()) return false
         val key = homeSnapshotKey()
-        val snap = withContext(Dispatchers.IO) {
-            runCatching {
-                val f = homeSnapshotFile()
-                if (!f.exists() || f.length() > 12L * 1024 * 1024) { f.delete(); return@runCatching null }
-                (java.io.ObjectInputStream(java.io.BufferedInputStream(java.io.FileInputStream(f))).use { it.readObject() } as HomeSnapshot)
-                    .takeIf { it.key == key && it.top.isNotEmpty() }
-            }.getOrElse { homeSnapshotFile().delete(); null }
+        // Süzme ve sıra kuralları da arka iş parçacığında: ana iş parçacığı yalnız hazır listeyi gösterir
+        val snap = withContext(Dispatchers.Default) {
+            readHomeSnapshot(key)?.let { s ->
+                val rows = homeRows(s.genres, emptyList())
+                HomeSnapshot(key, s.top.filter { filmRecentEnough(it) && !blocked(it) }, s.home.filter { filmRecentEnough(it) && !blocked(it) }, rows,
+                    s.steamy.filter(::filmRecentEnough), s.series.filterNot(::blocked), s.freeSeries.filterNot(::blocked))
+            }
         } ?: return false
-        topFilms = snap.top.filter { filmRecentEnough(it) && !blocked(it) }; homeFilms = snap.home.filter { filmRecentEnough(it) && !blocked(it) }; homeGenres = snap.genres
-        steamyFilms = snap.steamy.filter(::filmRecentEnough); homeSeries = snap.series.filterNot(::blocked); freeSeries = snap.freeSeries.filterNot(::blocked)
+        topFilms = snap.top; homeFilms = snap.home; homeGenresState = snap.genres
+        steamyFilms = snap.steamy; homeSeries = snap.series; freeSeries = snap.freeSeries
         homeSnapshotShown = true; keepHomeRows = true
         return true
     }
@@ -564,7 +597,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 else -> rest += p
             }
         }
-        val name = rest.joinToString(" - ").ifBlank { c.name }.replace(RX_YEAR_SUFFIX, "").trim()
+        val name = rest.joinToString(" - ").ifBlank { c.name }.let { if (it.trimEnd().endsWith(')')) it.replace(RX_YEAR_SUFFIX, "") else it }.trim()
         val group = c.group.substringAfterLast('⇒').substringAfterLast("=>").substringAfter("• ").trim().ifBlank { c.group }
         // Sağlayıcının puanı yalnız bilgi olarak (5'lik) tutulur; sıralamaya girmez
         return c.copy(name = name, year = year, rating = c.rating ?: score?.let { it / 2 }, group = group,
@@ -600,16 +633,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         .filter { it.isLetterOrDigit() }.joinToString("")
     // Hızlı ön eleme (100 bin adlık katalogda ana iş parçacığını tutmaz): yalnız aday adlar harf harf denetlenir
     private val RX_BLOCKED_HINT = Regex("kimler|horror|plak|alternative|family ?guy|gilmore|belal|overboard|kardashian|shlesinger", RegexOption.IGNORE_CASE)
-    private fun blocked(c: Channel) = RX_BLOCKED_HINT.containsMatchIn(c.name) && foldKey(c.name).let { n -> BLOCKED_TITLES.any { it in n } }
+    private val blockedHints = com.iptvplayer.app.data.Hints("kimler", "horror", "plak", "alternative", "family", "gilmore", "belal", "overboard", "kardashian", "shlesinger")
+    private fun blocked(c: Channel) = blockedHints.any(c.name) && RX_BLOCKED_HINT.containsMatchIn(c.name) && foldKey(c.name).let { n -> BLOCKED_TITLES.any { it in n } }
     /** Sıralardan çıkarılan içerikler: yalnız aramada, adıyla bulunur. */
     @Volatile private var hiddenTitles: List<Channel> = emptyList()
     /** Bizim IPTV filmleri ada göre (YouTube/platform kaydı yerine bunlar oynatılır). */
     @Volatile private var iptvFilmIndex: Map<String, Channel> = emptyMap()
     fun iptvVersionOf(c: Channel): Channel? = if (c.kind == "show") null
         else iptvFilmIndex[normTitle(c.name)] ?: c.originalName?.let { iptvFilmIndex[normTitle(it)] }
-    private fun normTitle(n: String) = com.iptvplayer.app.data.M3uParser.cleanName(n)
-        .replace(RX_YEAR_ANY, "").replace(RX_TAGS, "")
-        .lowercase(java.util.Locale("tr")).filter { it.isLetterOrDigit() }
+    private fun normTitle(n: String) = com.iptvplayer.app.data.TitleKey.of(n)
     @Volatile private var metaIndex: Map<String, List<Channel>> = emptyMap()
     private fun enrichIptv(c: Channel): Channel {
         val cands = metaIndex[normTitle(c.name)] ?: return c
@@ -632,6 +664,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Bölüm adresi → dizisi (bölüm listesi yüklendikçe dolar). */
     private val episodeOwner = java.util.concurrent.ConcurrentHashMap<String, Channel>()
     private val EPISODE = Regex("(?i)(\\d+)\\s*\\.?\\s*bölüm|\\bS\\d{1,2}\\s*E(\\d{1,4})\\b|\\bepisode\\s*(\\d+)")
+    // "S01E02" de rakam ister: rakamsız ad bölüm olamaz
+    private val episodeHints = com.iptvplayer.app.data.Hints("0", "1", "2", "3", "4", "5", "6", "7", "8", "9")
     private fun episodeNo(n: String) = EPISODE.find(n)?.groupValues?.drop(1)?.firstOrNull { it.isNotBlank() }?.toIntOrNull() ?: 0
     private fun seriesName(n: String) = n.substring(0, EPISODE.find(n)?.range?.first ?: n.length)
         .replace(RX_SEASON_TAIL, "").trim().trimEnd('|', '-', '–', ':', '.', ' ').trim()
@@ -672,6 +706,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val inApp = builtInCatalog; val redirect = redirectCatalog
         // Gizli içerikler arka iş parçacığında ayrılır (2026-12-15: ana iş parçacığında açılışı donduruyordu)
         val rawStream = streamAll; val rawYt = youtubeFilms; val rawF = iptvFilms; val rawS = iptvSeries
+        // Girdiler son hesaptakiyle aynıysa yeniden hesaplanmaz (açılışta aynı katalog üst üste üç kez hesaplanıyordu)
+        val inputs = listOf<Any>(rawStream, rawYt, rawF, rawS); val flags = listOf<Any>(inApp, redirect, adultVod.size, broken)
+        if (composedFlags == flags && composedFor.size == inputs.size && composedFor.indices.all { composedFor[it] === inputs[it] }) return
         val (stream, yt, iF, iS) = withContext(lowPrio) {
             val parts = listOf(rawStream, rawYt, rawF, rawS).map { l -> l.partition(::blocked) }
             hiddenTitles = parts.flatMap { it.first }
@@ -718,7 +755,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         iptvCategories = b.iptvCats
         seriesSections = withContext(lowPrio) { buildSeriesSections(b.allSeries, stream) }
+        composedFor = inputs; composedFlags = flags
     }
+    private var composedFor: List<Any> = emptyList()
+    private var composedFlags: List<Any> = emptyList()
 
     /** İki listeyi sırayla karıştırır (a1, b1, a2, b2…), kalanlar sona. */
     private fun interleave(a: List<Channel>, b: List<Channel>): List<Channel> {
@@ -910,15 +950,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return null
     }
 
+    private fun mark(step: String) = android.util.Log.i("FTV-acilis", "$step ${android.os.SystemClock.elapsedRealtime() - BORN} ms")
+
     /** Filmler ve diziler katalogunu (önbellekten, gerekirse internetten) yükler. */
     fun loadCatalog() {
         if (browseLoading) return
         browseLoading = true
         viewModelScope.launch {
             try {
+                // Kayıtlı ana sayfa her şeyden önce (sahip 2026-12-24: açılış 20 sn): 15 MB'lık film paketi ve IPTV listesi aynı anda
+                // okunduğu için TV'nin işlemcisi bölünüyor, ana sayfa geç geliyordu. Ağır işler ilk ekran çizildikten sonra başlar.
+                val quick = loadHomeSnapshot()
+                if (quick) { catalogReady = true; mark("kayıtlı ana sayfa"); delay(1500) }
                 // Archive.org eski film arşivi kaldırıldı (sahip isteği 2026-11-30); filmler = Türkiye'de ücretsiz platform filmleri
                 playlists.filter { it.source == ArchiveSource.SOURCE }.forEach { runCatching { store.delete(it) } }
                 playlists = store.playlists()
+                // IPTV listesinin dosyası film paketiyle aynı anda okunur; işlenmesi paketi bekler
+                val hasIptv = iptvLists().isNotEmpty()
+                val lists = if (hasIptv) async(lowPrio) { readIptvLists() } else null
                 // 1980 öncesi filmler uygulamada yok (sahip isteği 2026-12-01)
                 // 2026-12-03 (sahip: "tıklayınca başka siteye yönlendiriyor, iptal et; uygulama içinden açıyorsa açsın"):
                 // TMDB/JustWatch platform filmleri ve dizileri kaldırıldı; filmler = uygulama içinde oynayan YouTube filmleri
@@ -932,22 +981,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 withContext(Dispatchers.IO) { runCatching { iptvCacheFile().delete(); java.io.File(iptvCacheFile().path + ".tmp").delete() } }
                 // Açılış hızı (sahip 2026-12-14: "açılış hâlâ çok uzun"): son açılışın ana sayfası (yalnız görünen sıralar, birkaç bin
                 // film; tüm katalog değil) hemen gösterilir, IPTV listesi arkada işlenip yerine konur
-                if (loadHomeSnapshot()) catalogReady = true
+                // (kayıtlı ana sayfa yukarıda, en başta yüklenir)
                 yt?.let { d -> kotlinx.coroutines.withTimeoutOrNull(8_000) { d.await() }?.let { youtubeFilms = it }
                     ?: launch { youtubeFilms = d.await(); composeCatalogNow() } }
                 st?.let { d -> kotlinx.coroutines.withTimeoutOrNull(8_000) { d.await() }?.let { streamAll = it }
                     ?: launch { streamAll = d.await(); composeCatalogNow() } }
                 freeFilms = emptyList()
-                // Önce hazır katalog gösterilir; IPTV hesabının on binlerce içeriği arkadan eklenir
-                composeCatalogNow()
+                // IPTV hesabı yoksa hazır katalog hemen gösterilir; varsa ana sayfa zaten IPTV'yi bekler, yarım katalog boşuna hesaplanmaz
+                if (!hasIptv) composeCatalogNow()
                 // Ana sayfa doğrudan son hâliyle açılsın (sahip 2026-12-14: önce eksik sıralar, birkaç sn sonra TOP 1000 geliyordu):
                 // IPTV hesabı yüklenene kadar (en çok 90 sn; sahip 2026-12-14: yarım ana sayfa hiç görünmesin) "Yükleniyor..." kalır
                 // IPTV filmlerinin IMDb puanları platform listesinden gelir: o gelmeden katalog işlenmez 
                 st?.let { if (streamAll.isEmpty()) streamAll = it.await() }
-                val iptv = async { runCatching { withContext(lowPrio) { loadIptvCatalog() } } }
+                val iptv = async { runCatching { withContext(lowPrio) { if (lists != null) loadIptvCatalog { lists.await() } else loadIptvCatalog() } } }
                 val inTime = kotlinx.coroutines.withTimeoutOrNull(90_000) { iptv.await() } != null
                 if (inTime) { homeSnapshotShown = false; composeCatalogNow(); saveHomeSnapshot(); keepHomeRows = true }
                 if (homeSnapshotShown) { iptv.await(); homeSnapshotShown = false; composeCatalogNow(); saveHomeSnapshot() }
+                if (!inTime) composeCatalogNow() // "yine de aç" için hazır katalog
+                mark("tam katalog")
                 // 90 sn'de gelmediyse ana sayfa hata + seçenek gösterir (sonsuz "Yükleniyor" yok); yükleme arkada sürer
                 catalogTimedOut = !inTime
                 catalogReady = true
@@ -1057,9 +1108,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Animasyon mu: türü, IPTV kategorisi, adı/özgün adı, açıklaması ya da aynı adlı katalog kaydının türü. */
     private val RX_CARTOON = Regex("(?iu)animasyon|çizgi ?film|animation|animated|cartoon|\\banime\\b|pixar|dreamworks anim|illumination")
+    private val cartoonHints = com.iptvplayer.app.data.Hints("anim", "çizgi", "cartoon", "pixar", "illumination")
+    private fun cartoon(t: String?) = cartoonHints.any(t) && RX_CARTOON.containsMatchIn(t!!)
     private fun isAnimation(c: Channel, animTitles: Set<String>): Boolean =
-        c.genres.any { RX_CARTOON.containsMatchIn(it) } || RX_CARTOON.containsMatchIn(c.group) ||
-            RX_CARTOON.containsMatchIn(c.description.orEmpty()) ||
+        c.genres.any(::cartoon) || cartoon(c.group) || cartoon(c.description) ||
             normTitle(c.name) in animTitles || (c.originalName?.let { normTitle(it) in animTitles } ?: false)
 
     /**
@@ -1197,6 +1249,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 catch (_: Exception) { null }
             if (ok != null) {
                 playlists = store.playlists()
+                adoptAccounts()
                 reloadIptvCatalog()
                 message = "\"${ok.name}\" IPTV hesabı olarak eklendi: ${ok.channelCount} içerik (kanallar, filmler ve diziler)."
                 return@work
@@ -1204,6 +1257,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         val p = store.add(name, source)
         playlists = store.playlists()
+        adoptAccounts()
         reloadIptvCatalog()
         message = "\"${p.name}\" eklendi: ${p.channelCount} kanal"
     }
@@ -1241,7 +1295,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun delete(p: Playlist) {
         store.delete(p)
         playlists = store.playlists()
+        adoptAccounts()
         reloadIptvCatalog()
+    }
+
+    /** Hesap yenilenince eski kartlar (İzlemeye devam et, Listem) yeni girişle açılır. */
+    private fun adoptAccounts() {
+        if (!runCatching { store.adoptRenewedAccounts() }.getOrDefault(false)) return
+        favorites = store.favorites()
+        myList = store.myList().filterNot { com.iptvplayer.app.data.FreeSource.isFree(it.url) || hiddenStream(it) }
+        refreshWatchState()
     }
 
     fun toggleFavorite(c: Channel) {
@@ -1327,6 +1390,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     companion object {
+        /** Sürecin başladığı an (açılış süresi günlüğü için; Android 7 öncesinde ilk kullanım anı). */
+        private val BORN = if (android.os.Build.VERSION.SDK_INT >= 24) android.os.Process.getStartElapsedRealtime() else android.os.SystemClock.elapsedRealtime()
         const val ALL = "Tümü"
         const val FAVORITES = "★ Favoriler"
         const val RECENT = "🕘 Son izlenenler"
@@ -1346,12 +1411,15 @@ const val HERO_MIN_YEAR = 2000
 /** Film 1980 ve sonrası mı (dizi her zaman geçer; yılı bilinmeyen film kalır). */
 fun filmRecentEnough(c: Channel): Boolean {
     if (c.isSeries || c.kind == "show") return true
-    val y = c.year ?: RX_GROUP_YEAR.find(c.group)?.groupValues?.get(1)?.toIntOrNull() ?: return true
+    val y = c.year ?: groupYear(c.group) ?: return true
     return y >= MIN_FILM_YEAR
 }
 
+/** "1990'lar" gibi grup adından yıl (rakamla başlamıyorsa regex çalıştırılmaz). */
+private fun groupYear(g: String): Int? = if (g.isEmpty() || !g[0].isDigit()) null else RX_GROUP_YEAR.find(g)?.groupValues?.get(1)?.toIntOrNull()
+
 fun recentEnough(c: Channel): Boolean {
-    val y = c.year ?: RX_GROUP_YEAR.find(c.group)?.groupValues?.get(1)?.toIntOrNull() ?: return true
+    val y = c.year ?: groupYear(c.group) ?: return true
     return y >= MIN_YEAR
 }
 

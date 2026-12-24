@@ -107,25 +107,69 @@ object XtreamSource {
         Account(base, decodePathSegment(parts[i + 1]), decodePathSegment(parts[i + 2]))
     }.getOrNull()
 
-    fun accountStatus(streamUrl: String): String? {
-        val a = accountFromStreamUrl(streamUrl) ?: return null
-        return try {
-            val info = JSONObject(api(a)).optJSONObject("user_info") ?: return null
-            val active = info.optString("active_cons").toIntOrNull()
-            val max = info.optString("max_connections").toIntOrNull()
-            val valid = info.optInt("auth", 0) == 1
-            val exp = info.optString("exp_date").toLongOrNull()?.let { java.text.SimpleDateFormat("dd.MM.yyyy", java.util.Locale("tr")).format(java.util.Date(it * 1000)) }
-            buildString {
-                append("Hesap: ").append(if (valid) info.optString("status").ifBlank { "Active" } else "sunucu girişe izin vermedi")
-                if (active != null && max != null) append(" · bağlantı ").append(active).append("/").append(max)
-                exp?.let { append(" · bitiş ").append(it) }
-                if (valid && active != null && max != null && max > 0 && active >= max)
-                    append("\nSağlayıcının bildirdiği bağlantı sınırı dolu.")
-            }
-        } catch (_: AccessDeniedException) {
-            "Hesap: sunucu girişe izin vermedi. Bağlantı kotası doğrulanamadı."
-        } catch (_: Exception) { null }
+    /** Sunucunun hesap için söyledikleri. [accepted] false: kullanıcı adı/şifre tanınmadı. */
+    data class AccountInfo(val accepted: Boolean, val status: String = "", val active: Int? = null, val max: Int? = null, val expires: Long? = null) {
+        fun expired(now: Long = System.currentTimeMillis()) = status.equals("Expired", true) || (expires != null && expires * 1000 < now)
+        val full get() = active != null && max != null && max > 0 && active >= max
+        val expiryText get() = expires?.let { java.text.SimpleDateFormat("d MMMM yyyy", java.util.Locale("tr")).format(java.util.Date(it * 1000)) }
     }
+
+    /** Hesabın durumu; sunucu hiç yanıt vermezse ya da yanıtı anlaşılmazsa null. */
+    fun accountInfo(streamUrl: String): AccountInfo? {
+        val a = accountFromStreamUrl(streamUrl) ?: return null
+        return runCatching { parseAccount(api(a)) }.getOrNull()
+    }
+
+    internal fun parseAccount(json: String): AccountInfo? {
+        val o = JSONObject(json).optJSONObject("user_info") ?: return null
+        if (!o.has("auth")) return null
+        return AccountInfo(o.optInt("auth", 0) == 1, o.optString("status"), o.optString("active_cons").toIntOrNull(),
+            o.optString("max_connections").toIntOrNull(), o.optString("exp_date").toLongOrNull()?.takeIf { it > 0 })
+    }
+
+    /**
+     * Sunucu yayını reddedince (HTTP 401…) ekrana yazılacak sade neden: başlık ve ne yapılacağı (sahip 2026-12-24: TV'de "İzin vermiyor. Neden?").
+     * Yalnız sunucunun gerçekten söylediği yazılır. [listName]: bu adresin ait olduğu kayıtlı hesap, null = kayıtlı hesaplarda yok.
+     */
+    fun explainDenial(info: AccountInfo?, listName: String?, now: Long = System.currentTimeMillis()): Pair<String, String> {
+        val which = listName?.let { "“$it” hesabı" } ?: "Bu hesap"
+        return when {
+            info == null -> "Sunucu bu yayını açmıyor" to "Nedenini de söylemedi. Başka bir film açılıyorsa sorun yalnız bu yayındadır. Hiçbiri açılmıyorsa hesabı sağlayıcına sor."
+            !info.accepted && listName == null -> "Bu kart eski bir hesaptan kalma" to "Sunucu o hesabı artık tanımıyor. Filmi aramadan açarsan güncel hesabınla oynar."
+            !info.accepted -> "Sunucu bu cihazdaki girişi tanımıyor" to
+                "$which için kayıtlı kullanıcı adı ya da şifre artık geçerli değil. Ayarlar > Listeler ve hesaplar'dan hesabı sil, güncel bilgilerle yeniden ekle."
+            info.expired(now) -> "IPTV hesabının süresi dolmuş" to "$which ${info.expiryText?.let { "$it tarihinde" } ?: ""} bitmiş. Sağlayıcından uzat ya da güncel hesabını ekle.".replace("  ", " ")
+            info.status.isNotBlank() && !info.status.equals("Active", true) -> "IPTV hesabı kapalı" to "Sunucu $which için “${info.status}” diyor. Sağlayıcına sor."
+            info.full -> "Hesap şu an başka yerde açık" to
+                "Aynı anda en çok ${info.max} yerde izlenebiliyor, ${info.active} yerde açık. Diğer TV'de ya da telefonda yayını kapat, birkaç dakika sonra tekrar dene."
+            else -> "Sunucu bu yayını açmıyor" to "Hesabın geçerli görünüyor ama bu yayına izin verilmedi. Başka bir film açılıyorsa sorun yalnız bu yayındadır."
+        }
+    }
+
+    /** Aynı hesap mı (sunucu, kullanıcı, şifre). */
+    internal fun same(a: Account, b: Account) = a.base.equals(b.base, true) && a.user == b.user && a.pass == b.pass
+
+    /**
+     * Hesap yenilenince "İzlemeye devam et", Listem ve kaldığı yer kayıtları eski kullanıcı adı/şifreyi taşımaya devam ediyordu ve
+     * sunucu onları reddediyordu (2026-12-24). Adresin hesabı artık kayıtlı değilse ve AYNI sunucuda tek kayıtlı hesap varsa ona çevrilir;
+     * başka her durumda adres olduğu gibi kalır.
+     */
+    fun rebind(url: String, saved: List<Account>): String {
+        if (url.startsWith(SERIES_SCHEME)) {
+            val rest = url.removePrefix(SERIES_SCHEME)
+            val old = runCatching { decode(PREFIX + rest.substringBeforeLast('/')) }.getOrNull() ?: return url
+            val now = successor(old, saved) ?: return url
+            return SERIES_SCHEME + encode(now.server, now.user, now.pass).removePrefix(PREFIX) + "/" + rest.substringAfterLast('/')
+        }
+        val old = accountFromStreamUrl(url) ?: return url
+        val now = successor(old, saved) ?: return url
+        val parts = url.substringBefore('?').split('/')
+        return "${now.base}/${parts[parts.size - 4]}/${pathSegment(now.user)}/${pathSegment(now.pass)}/${parts.last()}" +
+            (if ('?' in url) "?" + url.substringAfter('?') else "")
+    }
+
+    private fun successor(old: Account, saved: List<Account>): Account? =
+        if (saved.any { same(it, old) }) null else saved.filter { it.base.equals(old.base, true) }.distinct().singleOrNull()
 
     private fun arr(text: String): JSONArray = runCatching { JSONArray(text) }.getOrElse { JSONArray() }
 

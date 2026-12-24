@@ -90,9 +90,14 @@ import com.iptvplayer.app.ui.tvCard
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+/** Açılamayan yayın: ne oldu, ne yapılabilir, küçük yazıyla hata kodu. */
+data class PlayError(val title: String, val detail: String, val code: String = "")
+
 /** Oynatıcı ekranının durumu (aktivite günceller, arayüz okur). */
 class ControlsState {
     var visible by mutableStateOf(true)
+    /** Doluysa kontrollerin yerine hata ekranı çizilir */
+    var error by mutableStateOf<PlayError?>(null)
     var playing by mutableStateOf(false)
     var buffering by mutableStateOf(false)
     var live by mutableStateOf(false)
@@ -146,6 +151,7 @@ interface ControlsActions {
     fun playSuggestion(c: com.iptvplayer.app.data.Channel) {}
     fun episodes() {}
     fun playEpisode(i: Int) {}
+    fun retry() {}
 }
 
 private fun fmt(ms: Long): String {
@@ -169,6 +175,7 @@ private suspend fun FocusRequester.focusSoon(done: () -> Boolean) {
 
 @Composable
 fun PlayerControls(st: ControlsState, act: ControlsActions) {
+    st.error?.let { ErrorScreen(st, it, act); return }
     val playFocus = remember { FocusRequester() }
     val topFocus = remember { FocusRequester() }
     val seekFocus = remember { FocusRequester() }
@@ -411,6 +418,49 @@ fun PlayerControls(st: ControlsState, act: ControlsActions) {
                 Icon(Icons.Rounded.Lock, "Kilidi aç", tint = Color.White, modifier = Modifier.size(30.dp))
             }
         }
+    }
+}
+
+/** Yayın açılamadı ekranı: üstte film adı, ortada neden ve yapılacak iş, altında Tekrar dene / Sonraki / Geri. */
+@Composable
+private fun ErrorScreen(st: ControlsState, e: PlayError, act: ControlsActions) {
+    val first = remember { FocusRequester() }
+    var focused by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { first.focusSoon { focused } }
+    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+        // Telefonda dik ekranda da sığsın diye ölçü kısa kenardan alınır
+        val u = minOf(maxHeight, maxWidth) / 900f
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        fun fs(v: Float) = with(density) { (u * v).toSp() }
+        val center = androidx.compose.ui.text.style.TextAlign.Center
+        Column(Modifier.fillMaxWidth(0.72f), horizontalAlignment = Alignment.CenterHorizontally) {
+            if (st.title.isNotBlank()) Text(st.title, color = Color.White.copy(alpha = 0.7f), fontSize = fs(34f), maxLines = 1,
+                overflow = TextOverflow.Ellipsis, textAlign = center)
+            Spacer(Modifier.height(u * 22f))
+            Text(e.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = fs(54f), lineHeight = fs(64f), textAlign = center)
+            Spacer(Modifier.height(u * 22f))
+            Text(e.detail, color = Color.White.copy(alpha = 0.88f), fontSize = fs(36f), lineHeight = fs(50f), textAlign = center)
+            Spacer(Modifier.height(u * 48f))
+            Row(horizontalArrangement = Arrangement.spacedBy(u * 26f)) {
+                ErrorButton("Tekrar dene", u, Modifier.focusRequester(first).onFocusChanged { if (it.isFocused) focused = true }) { act.retry() }
+                if (st.hasNext && (st.live || st.isEpisode)) ErrorButton(if (st.live) "Sonraki kanal" else "Sonraki bölüm", u) { act.next() }
+                ErrorButton("Geri", u) { act.back() }
+            }
+            if (e.code.isNotBlank()) {
+                Spacer(Modifier.height(u * 40f))
+                Text(e.code, color = Color.White.copy(alpha = 0.45f), fontSize = fs(24f), maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ErrorButton(label: String, u: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    var on by remember { mutableStateOf(false) }
+    Box(modifier.onFocusChanged { on = it.hasFocus }.tvCard(outline = false, shape = RoundedCornerShape(u * 16f), onClick = onClick)
+        .background(if (on) Color.White else Color(0xFF333333)).padding(horizontal = u * 40f, vertical = u * 20f)) {
+        Text(label, color = if (on) Color.Black else Color.White, fontWeight = FontWeight.SemiBold, fontSize = with(density) { (u * 34f).toSp() }, maxLines = 1)
     }
 }
 

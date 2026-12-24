@@ -10,13 +10,58 @@ permissions:
 concurrency:
   group: acilis-olcum-${{ github.ref }}
   cancel-in-progress: true
+env:
+  VERSION: '368'
+  PKG: com.iptvplayer.app
+  CERT: 67f222c237763bc8fcbd29d5ed3c8714b7ac5b8f67b695258b938d725748b604
 jobs:
+  derle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+      - name: İmzalı F TV ve birim testleri
+        env:
+          KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077; keyfile="$(mktemp "$RUNNER_TEMP/k.XXXXXX")"; trap 'rm -f "$keyfile"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$keyfile"; unset KEYSTORE_BASE64
+          export RELEASE_STORE_FILE="$keyfile"; chmod +x gradlew
+          ./gradlew --no-daemon :app:assembleFtvRelease -PversionCode="$VERSION" -PupdateRepo=FatihKoc81/F_TV
+          mkdir -p cikti; cp app/build/outputs/apk/ftv/release/*.apk cikti/F-TV.apk
+          BT="$(ls -d $ANDROID_HOME/build-tools/35* | tail -1)"
+          "$BT/apksigner" verify --print-certs cikti/F-TV.apk | grep -Fiq "$CERT"
+          "$BT/aapt" dump badging cikti/F-TV.apk | grep -F "package: name='$PKG' versionCode='$VERSION' versionName='1.0.$VERSION'"
+          unzip -l cikti/F-TV.apk | grep -i 'baseline.prof'
+          ./gradlew --no-daemon :app:testFtvDebugUnitTest
+      - name: Ekran görüntüleri <dal>-kanit-ekran dalına
+        if: always()
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          mkdir -p app/build/shots; cd app/build/shots; git init -q -b kanit; git add -A
+          git -c user.name=olcum -c user.email=olcum@users.noreply.github.com commit -qm "Ekran görüntüleri [skip ci]" --allow-empty
+          git push -qf "https://x-access-token:$GH_TOKEN@github.com/${{ github.repository }}" "HEAD:refs/heads/${{ github.ref_name }}-kanit-ekran"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: ftv-368, path: cikti, retention-days: 7 }
   olc:
+    needs: derle
+    if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     env: { GH_TOKEN: '${{ github.token }}' }
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with: { name: ftv-368, path: yeni }
       - name: KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -24,7 +69,8 @@ jobs:
       - name: Yayındaki APK'lar ve liste
         run: |
           mkdir -p apk
-          for v in 366 367; do gh release download v1.0.$v -p F-TV.apk -O apk/$v.apk -R "$GITHUB_REPOSITORY"; done
+          for v in 367; do gh release download v1.0.$v -p F-TV.apk -O apk/$v.apk -R "$GITHUB_REPOSITORY"; done
+          [ -f yeni/F-TV.apk ] && cp yeni/F-TV.apk apk/368.apk
           python3 -m pip install -q --break-system-packages pillow
           python3 tools/olcum-liste.py paketler/stream.json.gz liste.m3u
           ls -la apk liste.m3u
@@ -39,9 +85,8 @@ jobs:
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 31
-          target: android-tv
-          arch: x86
-          profile: tv_1080p
+          target: google_apis # android-tv görüntüsü root vermiyor, liste yerleştirilemiyor; ekran ölçüsü betikte TV'ninki
+          arch: x86_64
           ram-size: 2048M
           cores: 4
           emulator-boot-timeout: 600

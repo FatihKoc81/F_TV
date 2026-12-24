@@ -3,7 +3,6 @@ package com.iptvplayer.app.data
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.util.zip.GZIPInputStream
@@ -73,12 +72,55 @@ object StreamSource {
         // Yalnız ilk kurulumda beklenir; dosya varsa hemen kullanılır, güncellemeden sonra ya da 6 saatte bir arkada yenilenir
         if (!f.exists()) runCatching { download(f) }
         else if (f.lastModified() < updated || System.currentTimeMillis() - f.lastModified() > 6 * 3600_000L)
-            Thread { runCatching { download(f) } }.apply { isDaemon = true }.start()
-        return runCatching { parse(GZIPInputStream(f.inputStream()).use { it.readBytes().toString(Charsets.UTF_8) }) }
-            .getOrDefault(emptyList())
+            // Yeni paket inince hızlı kopyası da hemen hazırlanır (kayıt kayıt, belleğe toplanmadan): sonraki açılış beklemez
+            Thread {
+                runCatching {
+                    Thread.sleep(30_000) // açılışla yarışmasın
+                    if (download(f)) convert(f, fast(f))
+                }
+            }.apply { isDaemon = true; priority = Thread.MIN_PRIORITY }.start()
+        // Açılış (sahip 2026-12-24: 20 sn): 15 MB'lık JSON her açılışta baştan çözülüyordu; bir kez çözülüp hızlı biçimde saklanır
+        readFast(f)?.let { return it }
+        runCatching { convert(f, fast(f)) }
+        return readFast(f) ?: runCatching { parse(GZIPInputStream(f.inputStream()).use { it.readBytes().toString(Charsets.UTF_8) }) }.getOrDefault(emptyList())
     }
 
-    private fun download(dest: File) {
+    private fun fast(f: File) = File(f.parentFile, "stream.bin")
+    private fun stamp(f: File) = "${ChannelCodec.VERSION}|${f.length()}|${f.lastModified()}"
+
+    internal fun readFast(f: File): List<Channel>? {
+        val bin = fast(f)
+        if (!f.exists() || !bin.exists()) return null
+        return runCatching {
+            java.io.DataInputStream(java.io.BufferedInputStream(bin.inputStream(), 1 shl 16)).use { i ->
+                val r = ChannelCodec.Reader(i)
+                if (r.text() != stamp(f)) return null
+                val items = ArrayList<Channel>(16_000); val extra = ArrayList<Channel>(4_000)
+                while (true) when (i.readByte().toInt()) { 1 -> items += r.channel(); 2 -> extra += r.channel(); else -> break }
+                meta = extra
+                items
+            }
+        }.getOrElse { bin.delete(); null }
+    }
+
+    /** Paketi (json.gz) okuyup hızlı biçimde yazar; aynı anda bellekte tek kayıt durur. */
+    internal fun convert(f: File, bin: File) {
+        val tmp = File(bin.path + ".tmp")
+        val key = stamp(f)
+        try {
+            java.io.DataOutputStream(java.io.BufferedOutputStream(tmp.outputStream(), 1 shl 16)).use { o ->
+                val w = ChannelCodec.Writer(o)
+                w.text(key)
+                android.util.JsonReader(GZIPInputStream(f.inputStream(), 1 shl 15).bufferedReader(Charsets.UTF_8)).use { r ->
+                    read(r, { o.writeByte(1); w.channel(it) }, { o.writeByte(2); w.channel(it) })
+                }
+                o.writeByte(0)
+            }
+            if (key != stamp(f) || !tmp.renameTo(bin)) tmp.delete()
+        } catch (e: Throwable) { tmp.delete(); throw e }
+    }
+
+    private fun download(dest: File): Boolean {
         var url = URL
         repeat(5) {
             val c = java.net.URL(url).openConnection() as HttpURLConnection
@@ -87,63 +129,87 @@ object StreamSource {
             c.readTimeout = 60_000
             val code = c.responseCode
             if (code in 300..399) { url = java.net.URL(java.net.URL(url), c.getHeaderField("Location")).toString(); c.disconnect(); return@repeat }
-            if (code !in 200..299) { c.disconnect(); return }
+            if (code !in 200..299) { c.disconnect(); return false }
             val tmp = File(dest.path + ".tmp")
             c.inputStream.use { i -> tmp.outputStream().use { i.copyTo(it) } }
             c.disconnect()
-            tmp.renameTo(dest)
-            return
+            return tmp.renameTo(dest)
         }
+        return false
     }
 
     /** Teyit listesi: IMDb puanı ve oy sayısı belli filmler (IPTV filmlerini doğrulamak için; katalogda gösterilmez). */
     @Volatile var meta: List<Channel> = emptyList()
 
     fun parse(json: String): List<Channel> {
-        val root = JSONObject(json)
-        root.optJSONArray("meta")?.let { m ->
-            meta = (0 until m.length()).map { i ->
-                val o = m.getJSONObject(i)
-                fun strings(k: String) = o.optJSONArray(k)?.let { a -> List(a.length()) { a.optString(it) } }.orEmpty()
-                Channel(
-                    name = o.optString("t").ifBlank { o.optString("o") }, url = "meta://$i", kind = "movie",
-                    logo = o.optString("p").ifBlank { null }, backdrop = o.optString("b").ifBlank { null },
-                    genres = strings("g"), year = o.optInt("y", 0).takeIf { it > 0 }, description = o.optString("d").ifBlank { null },
-                    score = o.optDouble("v").takeIf { !it.isNaN() && it > 0 }, votes = o.optInt("n", 0).takeIf { it > 0 },
-                    originalName = o.optString("o").ifBlank { null }, runtime = o.optInt("r", 0).takeIf { it > 0 },
-                    cast = strings("c"), directors = strings("dr"),
-                )
+        val items = ArrayList<Channel>(); val extra = ArrayList<Channel>()
+        android.util.JsonReader(java.io.StringReader(json)).use { r -> read(r, items::add, extra::add) }
+        if (extra.isNotEmpty()) meta = extra
+        return items
+    }
+
+    /** Paketteki tek kayıt (alan adları kısa: t ad, o özgün ad, p afiş, b geniş resim, g türler, v puan, n oy…). */
+    private class Raw {
+        val s = HashMap<String, String>(); val n = HashMap<String, Double>(); val l = HashMap<String, List<String>>()
+        fun text(k: String) = s[k]?.ifBlank { null }
+        fun int(k: String) = n[k]?.toInt()?.takeIf { it > 0 }
+        fun list(k: String) = l[k].orEmpty()
+    }
+
+    private fun read(r: android.util.JsonReader, item: (Channel) -> Unit, extra: (Channel) -> Unit) {
+        r.beginObject()
+        while (r.hasNext()) when (r.nextName()) {
+            "items" -> each(r) { o -> itemOf(o)?.let(item) }
+            "meta" -> { var i = 0; each(r) { o -> extra(metaOf(o, i++)) } }
+            else -> r.skipValue()
+        }
+        r.endObject()
+    }
+
+    private fun each(r: android.util.JsonReader, use: (Raw) -> Unit) {
+        r.beginArray()
+        while (r.hasNext()) {
+            val o = Raw()
+            r.beginObject()
+            while (r.hasNext()) {
+                val k = r.nextName()
+                when (r.peek()) {
+                    android.util.JsonToken.STRING -> o.s[k] = r.nextString()
+                    android.util.JsonToken.NUMBER -> o.n[k] = r.nextDouble()
+                    android.util.JsonToken.BEGIN_ARRAY -> {
+                        val l = ArrayList<String>(4)
+                        r.beginArray()
+                        while (r.hasNext()) if (r.peek() == android.util.JsonToken.STRING) l += r.nextString() else r.skipValue()
+                        r.endArray(); o.l[k] = l
+                    }
+                    else -> r.skipValue()
+                }
             }
+            r.endObject()
+            use(o)
         }
-        val items = root.getJSONArray("items")
-        return (0 until items.length()).mapNotNull { i ->
-            val o = items.getJSONObject(i)
-            val p = Platform.values().firstOrNull { it.key == o.optString("pf") } ?: return@mapNotNull null
-            fun strings(k: String) = o.optJSONArray(k)?.let { a -> List(a.length()) { a.optString(it) } }.orEmpty()
-            val genres = strings("g")
-            val show = o.optString("k") == "show"
-            // Web adresi kimliği taşır; açarken uygulamaya verilir
-            Channel(
-                name = o.optString("t").ifBlank { o.optString("o").ifBlank { "Film" } },
-                url = p.scheme + o.getString("id") + "|" + o.optString("u"),
-                logo = o.optString("p").ifBlank { null },
-                backdrop = o.optString("b").ifBlank { null },
-                group = genres.firstOrNull() ?: p.label,
-                genres = genres,
-                year = o.optInt("y", 0).takeIf { it > 0 },
-                description = o.optString("d").ifBlank { null },
-                score = o.optDouble("v").takeIf { !it.isNaN() && it > 0 },
-                votes = o.optInt("n", 0).takeIf { it > 0 },
-                originalName = o.optString("o").ifBlank { null },
-                runtime = o.optInt("r", 0).takeIf { it > 0 },
-                cast = strings("c"), directors = strings("dr"),
-                age = o.optString("a").ifBlank { null },
-                kind = if (show) "show" else "movie",
-                platforms = p.label,
-                seasons = o.optInt("s", 0).takeIf { it > 0 },
-                episodes = o.optInt("e", 0).takeIf { it > 0 },
-            )
-        }
+        r.endArray()
+    }
+
+    private fun metaOf(o: Raw, i: Int) = Channel(
+        name = o.text("t") ?: o.s["o"].orEmpty(), url = "meta://$i", kind = "movie",
+        logo = o.text("p"), backdrop = o.text("b"), genres = o.list("g"), year = o.int("y"), description = o.text("d"),
+        score = o.n["v"]?.takeIf { it > 0 }, votes = o.int("n"), originalName = o.text("o"), runtime = o.int("r"),
+        cast = o.list("c"), directors = o.list("dr"),
+    )
+
+    private fun itemOf(o: Raw): Channel? {
+        val p = Platform.values().firstOrNull { it.key == o.s["pf"] } ?: return null
+        val genres = o.list("g")
+        // Web adresi kimliği taşır; açarken uygulamaya verilir
+        return Channel(
+            name = o.text("t") ?: o.text("o") ?: "Film",
+            url = p.scheme + (o.s["id"] ?: return null) + "|" + o.s["u"].orEmpty(),
+            logo = o.text("p"), backdrop = o.text("b"), group = genres.firstOrNull() ?: p.label, genres = genres,
+            year = o.int("y"), description = o.text("d"), score = o.n["v"]?.takeIf { it > 0 }, votes = o.int("n"),
+            originalName = o.text("o"), runtime = o.int("r"), cast = o.list("c"), directors = o.list("dr"), age = o.text("a"),
+            kind = if (o.s["k"] == "show") "show" else "movie", platforms = p.label, seasons = o.int("s"), episodes = o.int("e"),
+        )
     }
 
     /**
