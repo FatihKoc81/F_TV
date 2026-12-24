@@ -7,7 +7,9 @@ on:
     branches: ['claude/ftv-368']
 permissions:
   contents: write
-concurrency: { group: acilis-olcum-${{ github.ref }}, cancel-in-progress: true }
+concurrency:
+  group: acilis-olcum-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   olc:
     runs-on: ubuntu-24.04
