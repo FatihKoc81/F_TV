@@ -123,7 +123,7 @@ jobs:
   # Ekran görüntüleri ve ölçümler küçültülüp <dal>-kanit dalına konur (her koşu öncekinin yerine)
   kanit:
     needs: dene
-    if: always() && github.ref != 'refs/heads/main'
+    if: always() && needs.dene.result != 'skipped' && github.ref != 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
