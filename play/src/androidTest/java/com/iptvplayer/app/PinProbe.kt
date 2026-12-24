@@ -29,7 +29,8 @@ class PinProbe : Instrumentation() {
 
     private fun nodes(): List<AccessibilityNodeInfo> {
         val out = mutableListOf<AccessibilityNodeInfo>()
-        fun walk(n: AccessibilityNodeInfo?) { n ?: return; out += n; for (i in 0 until n.childCount) walk(n.getChild(i)) }
+        fun walk(n: AccessibilityNodeInfo?) { n ?: return; n.refresh(); out += n; // önbellekteki eski ağaç yazıyı ve odağı yanlış verebiliyor
+            for (i in 0 until n.childCount) walk(n.getChild(i)) }
         walk(uiAutomation.rootInActiveWindow)
         return out
     }
