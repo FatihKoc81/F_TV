@@ -28,15 +28,16 @@ def inject(m3u):
              f"chown -R {uid}:{uid} {d}/files {d}/shared_prefs; restorecon -R {d}; ls -la {d}/files {d}/files/playlists"))
 def launch(ad, limit=150, settle=75):
     sh(f"am force-stop {PKG}"); time.sleep(3); adb("logcat", "-c")
-    d = f"/data/data/{PKG}/files"; snap = sh(f"ls -s {d} | grep home_snap") or "yok"
+    d = f"/data/data/{PKG}/files"; snap = sh(f"ls -s {d} | grep home") or "yok"
     t0 = time.monotonic(); subprocess.Popen(["adb", "shell", f"am start -n {PKG}/com.iptvplayer.app.MainActivity"], stdout=subprocess.DEVNULL)
     ilk = home = None; strip = []
     while time.monotonic() - t0 < limit:
         t = time.monotonic() - t0; im = frame()
         if im is None: continue
         v = dolu(im); strip.append((t, v, im))
-        if ilk is None and 0.0005 < v < 0.06: ilk = t
-        if v > 0.06 and t > 0.8:
+        # Açılıştan önce ekranda launcher (dolu) durur: ana sayfa ancak uygulamanın koyu ilk ekranından sonra sayılır
+        if ilk is None and v < 0.06: ilk = t
+        if ilk is not None and v > 0.06:
             home = t; break
     time.sleep(settle)
     son = frame()
@@ -59,12 +60,12 @@ for i, apk in enumerate(apks):
     v = os.path.basename(apk).replace(".apk", "")
     if i == 0:
         print(adb("install", "-r", apk).stdout.decode()); sh(f"am start -n {PKG}/com.iptvplayer.app.MainActivity"); time.sleep(40); inject(m3u)
-        sh(f"rm -f /data/data/{PKG}/files/home_snapshot*")
+        sh(f"rm -f /data/data/{PKG}/files/home*.bin")
         launch(f"{v} kayitsiz ilk acilis"); launch(f"{v} normal acilis"); launch(f"{v} normal acilis 2")
     else:
         # TV'deki gibi: eski sürüm açıkken (ilk 25 sn içinde) güncelleme kurulur, sistem uygulamayı kapatır
         sh(f"am start -n {PKG}/com.iptvplayer.app.MainActivity"); time.sleep(14)
         print(adb("install", "-r", apk).stdout.decode())
         launch(f"{v} guncellemeden hemen sonra"); launch(f"{v} normal acilis")
-        sh(f"am force-stop {PKG}; rm -f /data/data/{PKG}/files/home_snapshot*"); launch(f"{v} kayitsiz acilis")
+        sh(f"am force-stop {PKG}; rm -f /data/data/{PKG}/files/home*.bin"); launch(f"{v} kayitsiz acilis")
 print("\n".join(rows)); open(f"{OUT}/sonuc.txt", "w").write("\n".join(rows) + "\n")
