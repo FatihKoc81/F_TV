@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.relocation.bringIntoViewResponder
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.border
@@ -105,6 +106,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material.icons.outlined.Info
@@ -234,7 +236,7 @@ private fun navHeight(wide: Boolean) = if (wide) 48.dp else 60.dp
 private fun CategoriesPage(vm: MainViewModel, wide: Boolean) {
     // Kategori adları alt alta; dokununca o kategori açılır (sahip 2026-12-12). Katalogdan doğrudan hesaplanır.
     val pad = if (wide) 36.dp else 16.dp
-    val films = remember(vm.allFilms, vm.allSeries) { com.iptvplayer.app.Brand.pinRows(vm.categoryRows(vm.allFilms.filterNot(com.iptvplayer.app.data.Adult::isSteamy)), vm.allSeries + vm.allFilms + vm.streamAll) }
+    val films = remember(vm.allFilms, vm.allSeries) { com.iptvplayer.app.Brand.pinRows(vm.categoryRows(vm.allFilms.filterNot(com.iptvplayer.app.data.Adult::isSteamy)), vm.pinCatalog()) }
     val shows = remember(vm.allSeries, vm.freeSeries) { vm.categoryRows((vm.freeSeries + vm.allSeries).distinctBy { it.url }) }
     val steamy = vm.steamyFilms
     if (films.isEmpty() && shows.isEmpty()) {
@@ -595,12 +597,15 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
     var scrollJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val heroHasFocus = remember { mutableStateOf(false) }
     // İBRAHİM kilidi (sahip 2026-12-15): ekrana çizilen sıralarda da Aksiyon'un ilk kartı Eşref Tek (F TV'de değişiklik yok)
-    val pinnedGenres = remember(vm.homeGenres, vm.allSeries, vm.allFilms) { com.iptvplayer.app.Brand.pinRows(vm.homeGenres, vm.allSeries + vm.allFilms + vm.streamAll) }
-    val pinnedSeries = remember(vm.seriesSections, vm.allSeries) { com.iptvplayer.app.Brand.pinRows(vm.seriesSections, vm.allSeries + vm.streamAll) }
+    val posterVersion = NoPoster.version
+    val pinCatalog = remember(vm.allSeries, vm.allFilms) { vm.pinCatalog() }
+    val pinnedGenres = remember(kind, vm.homeGenres, vm.allSeries, vm.allFilms, posterVersion) {
+        if (kind == Tab.HOME) com.iptvplayer.app.Brand.pinRows(vm.homeGenres, pinCatalog) else vm.homeGenres
+    }
+    val pinnedSeries = vm.seriesSections
     val firstRowHasFocus = remember { mutableStateOf(false) }
     // Hiç afişi kalmayan sıra (sahip 2026-12-19: afişsiz gösterilmez) başlığıyla birlikte kalkar: boş sırada seçilecek kart olmadığı
     // için aşağı basınca sayfa ona kayıp geri dönüyordu (2026-12-23). Afişler sonradan elendikçe NoPoster.version bunu yeniler.
-    val posterVersion = NoPoster.version
     val shownSeries = remember(pinnedSeries, posterVersion) { pinnedSeries.filter { it.second.anyPoster() } }
     val newSeries = remember(vm.freeSeries, posterVersion) { vm.freeSeries.filter { (it.year ?: 0) >= 2015 }.takeIf { it.anyPoster() }.orEmpty() }
     val turkishSeries = remember(vm.freeSeries, posterVersion) { vm.freeSeries.filter { it.language == "tr" }.takeIf { it.size >= 4 && it.anyPoster() }.orEmpty() }
@@ -1191,7 +1196,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
                         }
                     }
                     ExpandRow(genreLabel(genre), list, wide, pad, firstFocus = rowEntry,
-                        onAll = { vm.openGenre(genre) }, verticalEpoch = { verticalEpoch },
+                        onAll = { if (kind == Tab.HOME) vm.openAll(genreLabel(genre), list) else vm.openGenre(genre) }, verticalEpoch = { verticalEpoch },
                         onRowHandle = { handle ->
                             if (handle != null) genreLeafTargets[key] = handle
                             else genreLeafTargets.remove(key)
@@ -2087,7 +2092,22 @@ private fun metaLine(c: Channel) = listOfNotNull(
 
 // ---------------------------------------------------------------- Detay
 
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+/** İçindeki bir düğme seçilince düğmenin değil, bu bölümün tamamının görünmesi istenir. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun Modifier.wholeInView(): Modifier {
+    val size = remember { mutableStateOf(androidx.compose.ui.geometry.Size.Zero) }
+    val responder = remember {
+        object : androidx.compose.foundation.relocation.BringIntoViewResponder {
+            override fun calculateRectForParent(localRect: androidx.compose.ui.geometry.Rect) =
+                androidx.compose.ui.geometry.Rect(androidx.compose.ui.geometry.Offset.Zero, size.value)
+            override suspend fun bringChildIntoView(localRect: () -> androidx.compose.ui.geometry.Rect?) = Unit
+        }
+    }
+    return onSizeChanged { size.value = androidx.compose.ui.geometry.Size(it.width.toFloat(), it.height.toFloat()) }.bringIntoViewResponder(responder)
+}
+
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun DetailsOverlay(vm: MainViewModel, c: Channel, wide: Boolean) {
     if (!wide) { PhoneDetails(vm, c); return }
@@ -2197,6 +2217,15 @@ private fun DetailsOverlay(vm: MainViewModel, c: Channel, wide: Boolean) {
             }
         }
     }
+    // TV'nin varsayılanı seçili öğeyi ekranın üst üçte birine çeker: bölümler gelince sayfa kendiliğinden aşağı kayıyor, başlık
+    // kesiliyordu (sahip videosu 2026-12-24). Üst bölümde bir düğme seçiliyken sayfa hep en üstte durur; bölümlerde kaydırma aynı.
+    val parentSpec = androidx.compose.foundation.gestures.LocalBringIntoViewSpec.current
+    val headerSpec = remember(parentSpec) {
+        object : androidx.compose.foundation.gestures.BringIntoViewSpec {
+            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float =
+                if (size >= containerSize * 0.9f) offset else parentSpec.calculateScrollDistance(offset, size, containerSize)
+        }
+    }
     BoxWithConstraints(Modifier.fillMaxSize().background(Background).onPreviewKeyEvent { if (it.type == androidx.compose.ui.input.key.KeyEventType.KeyDown) touched = true; false }) {
         val screenH = maxHeight
         if (!wide && !c.isSeries) {
@@ -2208,11 +2237,12 @@ private fun DetailsOverlay(vm: MainViewModel, c: Channel, wide: Boolean) {
                 }
                 info(Modifier.weight(1f).padding(start = 16.dp, end = 16.dp, bottom = 12.dp), fixed = true)
             }
-        } else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
+        } else androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides headerSpec) {
+          LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
             item {
                 if (wide) {
                     // TV: resim tüm ekranı kaplar; yazılar ve seçenekler solda, karartılmış alanda
-                    Box(Modifier.fillMaxWidth().height(screenH)) {
+                    Box(Modifier.fillMaxWidth().height(screenH).wholeInView()) {
                         SubcomposeAsyncImage(model = c.backdrop ?: c.logo, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                         Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Background, 0.38f to Background.copy(alpha = 0.75f), 0.65f to Color.Transparent)))
                         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.65f to Color.Transparent, 1f to Background)))
@@ -2282,6 +2312,7 @@ private fun DetailsOverlay(vm: MainViewModel, c: Channel, wide: Boolean) {
                     }
                 }
             }
+          }
         }
     }
     LaunchedEffect(c) { delay(250); runCatching { playFocus.requestFocus() } }

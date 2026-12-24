@@ -383,9 +383,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var homeGenresState by mutableStateOf<List<Pair<String, List<Channel>>>>(emptyList())
     var homeGenres: List<Pair<String, List<Channel>>>
         get() = homeGenresState
-        private set(v) { homeGenresState = homeRows(v, allSeries + allFilms + streamAll) }
-    private fun homeRows(v: List<Pair<String, List<Channel>>>, all: List<Channel>) =
-        com.iptvplayer.app.Brand.pinRows(animationOnly(v.map { (g, l) -> g to l.filter { filmRecentEnough(it) && !blocked(it) } }.filter { it.second.isNotEmpty() }), all)
+        private set(v) { homeGenresState = homeRows(v) }
+    private fun homeRows(v: List<Pair<String, List<Channel>>>) =
+        animationOnly(v.map { (g, l) -> g to l.filter { filmRecentEnough(it) && !blocked(it) } }.filter { it.second.isNotEmpty() })
+    /** İBRAHİM kilidinin aradığı katalog; arka planda bir kez hazırlanır (ana iş parçacığı 50 bin adı taramasın). */
+    private var pinSource: Triple<List<Channel>, List<Channel>, List<Channel>>? = null
+    fun pinCatalog(): List<Channel> = pinSource?.takeIf { it.first === allSeries && it.second === allFilms }?.third ?: (allSeries + allFilms)
     /** Sevişme ağırlıklı filmler: yalnız kendi sıralarında (ana sayfada üstten 20. kategori, sahip 2026-12-12). */
     var steamyFilms by mutableStateOf<List<Channel>>(emptyList()); private set
     private var steamyBase: List<Channel> = emptyList()
@@ -563,7 +566,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // Süzme ve sıra kuralları da arka iş parçacığında: ana iş parçacığı yalnız hazır listeyi gösterir
         val snap = withContext(Dispatchers.Default) {
             readHomeSnapshot(key)?.let { s ->
-                val rows = homeRows(s.genres, emptyList())
+                val rows = homeRows(s.genres)
                 HomeSnapshot(key, s.top.filter { filmRecentEnough(it) && !blocked(it) }, s.home.filter { filmRecentEnough(it) && !blocked(it) }, rows,
                     s.steamy.filter(::filmRecentEnough), s.series.filterNot(::blocked), s.freeSeries.filterNot(::blocked))
             }
@@ -740,15 +743,29 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         streamFilms = b.streamFilms; streamSeries = b.streamSeries
         allFilms = b.allFilms; allSeries = b.allSeries; if (!keepHomeRows) homeSeries = b.allSeries.take(30)
-        val genres = com.iptvplayer.app.Brand.pinRows(animationOnly(b.genres), b.allSeries + b.allFilms + stream)
-        freshHome = HomeSnapshot("", b.top, b.home, genres, b.steamy + adultVod, b.allSeries.take(30), b.freeSeries)
+        // Kayda Eşref'li sıra yazılır: sonraki açılışta katalog gelmeden de Aksiyon'un ilk kartı odur (İBRAHİM; F TV'de değişmez)
+        val (genres, savedGenres) = withContext(lowPrio) {
+            val all = b.allSeries + b.allFilms
+            pinSource = Triple(b.allSeries, b.allFilms, all)
+            val g = animationOnly(b.genres)
+            g to com.iptvplayer.app.Brand.pinRows(g, all)
+        }
+        freshHome = HomeSnapshot("", b.top, b.home, savedGenres, b.steamy + adultVod, b.allSeries.take(30), b.freeSeries)
         steamyBase = b.steamy; seriesGenres = b.seriesGenres
         if (keepHomeRows) {
             // Kayıtlı ana sayfa açıkken (sahip 2026-12-14: "donuyor", sıralar yenilenince en başa atlıyordu) görünen kartlar
             // değişmez: her sıranın kayıtlı kartları önde kalır, yeni gelenler arkaya eklenir ("Tümü" tam listeyi açar)
             fun keep(old: List<Channel>, new: List<Channel>) = (old + new).distinctBy { it.url }
             val byName = genres.toMap()
-            homeGenres = homeGenres.map { (g, l) -> g to keep(l, byName[g].orEmpty()) } + genres.filter { (g, _) -> homeGenres.none { it.first == g } }
+            homeGenres = homeGenres.map { (g, l) ->
+                // Prior İBRAHİM builds put a synthetic fallback in the cached action row,
+                // sometimes discarding its original first entry. Use the real catalog order
+                // for that old pinned row when data arrives; the new Home pin is visual only.
+                val oldPin = com.iptvplayer.app.BuildConfig.FLAVOR == "ibrahim" && g == "Aksiyon" && l.firstOrNull()?.let { c ->
+                    c.url.startsWith("primevideo://tmdb337372|") || c.name.replace(" ", "").lowercase(java.util.Locale("tr")) in setOf("eşreftek", "esreftek")
+                } == true
+                g to (if (oldPin) byName[g]?.takeIf { it.isNotEmpty() } ?: l else keep(l, byName[g].orEmpty()))
+            } + genres.filter { (g, _) -> homeGenres.none { it.first == g } }
             steamyFilms = keep(steamyFilms, steamyBase + adultVod); freeSeries = keep(freeSeries, b.freeSeries)
         } else {
             steamyFilms = steamyBase + adultVod; topFilms = b.top; homeFilms = b.home; homeGenres = genres; freeSeries = b.freeSeries

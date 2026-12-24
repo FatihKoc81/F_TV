@@ -36,11 +36,15 @@ class TvPopulatedNavigationFixture : Instrumentation() {
     private var focused365 = false
     private var broad366 = false
     private var edge367 = false
+    private var ibrahim367 = false
+    private var details368 = false
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         focused365 = arguments?.getString("focused365") == "1"
         broad366 = arguments?.getString("broad366") == "1"
         edge367 = arguments?.getString("edge367") == "1"
+        ibrahim367 = arguments?.getString("ibrahim367") == "1"
+        details368 = arguments?.getString("details368") == "1"
         start()
     }
 
@@ -565,6 +569,163 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         sendStatus(2,Bundle().apply { putString("stream","One RIGHT from actual last genre film focused its own Tümünü Gör header; two long rows capped at 16, LEFT restored exact last film, UP/DOWN stayed sequential, CENTER opened correct full 20-item category.\n") })
     }
 
+    private fun testIbrahimHomePin(activity: MainActivity) {
+        lateinit var vm: MainViewModel
+        runOnMainSync { vm=ViewModelProvider(activity)[MainViewModel::class.java]; vm.selectTab(com.iptvplayer.app.ui.Tab.HOME) }
+        catalog(activity)
+        fun homeHero(): Scene {
+            var focus=settledFocus("Ibrahim Home hero")
+            repeat(18) { if(!focus.heroFocused()) focus=key(KeyEvent.KEYCODE_DPAD_UP) }
+            check(focus.heroFocused())
+            return focus
+        }
+        // The absent fixture contains no Eşref Tek. There must never be a made-up card.
+        var absent=homeHero()
+        repeat(3) { absent=key(KeyEvent.KEYCODE_DPAD_DOWN) }
+        check(absent.labels.none { it.contains("Eşref Tek",ignoreCase=true) }) { "Missing catalog title was fabricated" }
+        val firstOriginal=card(absent)
+        check(firstOriginal==CardId(1,1)) { "Original action row did not remain first when title absent: ${absent.focus}" }
+        screenshotEvidence("ibrahim-absent-original-action",absent)
+        runOnMainSync {
+            val original=vm.allSeries.first()
+            val exact=original.copy(name="Eşref Tek", originalName="Esref Tek", url="xtream-series://fixture-a", kind="series")
+            val duplicate=original.copy(name="TR: EŞREF TEK", originalName="Esref Tek", url="xtream-series://fixture-z", kind="series")
+            val unrelated=original.copy(name="Eşref Tek 2",url="archive-series://fixture/other",kind="series")
+            val list=vm.allSeries + duplicate + exact + unrelated
+            state<List<Channel>>(vm,"allSeries").value=list
+            val rows=vm.homeGenres
+            val action=rows.first { it.first=="Aksiyon" }.second
+            val extended=action+(13..20).map { i -> action.first().copy(name="Fixture Film 1-$i",url="https://fixture.invalid/movie/1/$i.mp4") }
+            state<List<Pair<String,List<Channel>>>>(vm,"homeGenresState").value=rows.map { (g,l) -> g to if(g=="Aksiyon") extended+duplicate else l }
+            check(com.iptvplayer.app.Brand.pinRows(vm.homeGenres, vm.allSeries + vm.allFilms).first { it.first=="Aksiyon" }.second.first().url==exact.url)
+        }
+        var focus=homeHero()
+        repeat(3) { focus=key(KeyEvent.KEYCODE_DPAD_DOWN) }
+        if (!focus.focus?.label.orEmpty().contains("Eşref Tek",ignoreCase=true)) {
+            check(card(focus)==CardId(1,1)) { "Async insert unexpectedly changed current row focus: ${focus.focus}" }
+            focus=key(KeyEvent.KEYCODE_DPAD_LEFT)
+            check(focus.focus?.label.orEmpty().contains("Eşref Tek",ignoreCase=true)) { "New first catalog title not reachable LEFT after safe focus retention: ${focus.focus}" }
+            screenshotEvidence("ibrahim-pin-after-async-left",focus)
+        }
+        // Re-enter Home after the catalog is loaded, so the row starts at its true beginning.
+        runOnMainSync { vm.selectTab(com.iptvplayer.app.ui.Tab.FILMS) }; waitForIdleSync(); SystemClock.sleep(350)
+        runOnMainSync { vm.selectTab(com.iptvplayer.app.ui.Tab.HOME) }; waitForIdleSync(); SystemClock.sleep(350)
+        focus=homeHero()
+        // Continue Watching may be reloaded from actual persisted history on a new Home route;
+        // stop at the real action card, not a fixed number of DOWNs.
+        repeat(5) { if (!focus.focus?.label.orEmpty().contains("Eşref Tek",ignoreCase=true)) focus=key(KeyEvent.KEYCODE_DPAD_DOWN) }
+        check(focus.focus?.label.orEmpty().contains("Eşref Tek",ignoreCase=true)) { "Fresh Home: existing exact catalog title is not first Aksiyon card: ${focus.focus}" }
+        screenshotEvidence("ibrahim-esref-first",focus)
+        focus=key(KeyEvent.KEYCODE_DPAD_RIGHT)
+        check(card(focus)==CardId(1,1)) { "Promoting Eşref Tek dropped the original first film" }
+        repeat(14) { focus=key(KeyEvent.KEYCODE_DPAD_RIGHT) }
+        check(card(focus)==CardId(1,15)) { "Aksiyon preview must contain pin plus 15 original films: ${focus.focus}" }
+        screenshotEvidence("ibrahim-action-film16",focus)
+        focus=key(KeyEvent.KEYCODE_DPAD_RIGHT)
+        check(focus.focus?.label.orEmpty().contains("Tümünü Gör")) { "16th slot right did not focus Aksiyon header" }
+        check(card(key(KeyEvent.KEYCODE_DPAD_LEFT))==CardId(1,15)) { "Header LEFT did not restore slot16" }
+        focus=key(KeyEvent.KEYCODE_DPAD_RIGHT)
+        check(focus.focus?.label.orEmpty().contains("Tümünü Gör"))
+        sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+        var opened=false
+        val deadline=SystemClock.elapsedRealtime()+5000
+        while(!opened && SystemClock.elapsedRealtime()<deadline) {
+            runOnMainSync {
+                opened=vm.openPlaylist?.name=="Aksiyon" && vm.channels.firstOrNull()?.url=="xtream-series://fixture-a" &&
+                    vm.channels.count { it.name.contains("Eşref Tek", ignoreCase=true) }==1 && vm.channels.size==21
+            }
+            if(!opened) SystemClock.sleep(100)
+        }
+        check(opened) { "Full Aksiyon list did not retain promoted title and all originals" }
+        sendStatus(2, Bundle().apply { putString("stream", "IBRAHIM actual HOME: absent title no fabrication, exact existing series first once, all originals retained, 16 slots and own header RIGHT/LEFT, full Aksiyon list verified.\n") })
+    }
+
+    /** Ekranda bu yazının (en büyük olanının) görünen kısmı; kesilirse yükseklik düşer. */
+    private fun textBounds(text: String): Rect? {
+        var best: Rect? = null
+        runOnMainSync {
+            val (_, root) = composeRoot(runningActivity.window.decorView) ?: return@runOnMainSync
+            fun walk(node: SemanticsNode) {
+                if (node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == text }) {
+                    val b = node.boundsInWindow
+                    val r = Rect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt())
+                    if (!r.isEmpty && (best == null || r.height() > best!!.height())) best = r
+                }
+                node.children.forEach(::walk)
+            }
+            walk(root.semanticsOwner.rootSemanticsNode)
+        }
+        return best
+    }
+
+    /** Sahip videosu 2026-12-24: bölümler gelince detay sayfası kendiliğinden aşağı kayıyor, başlık kesiliyordu. */
+    private fun testDetailsStaysOnTop(activity: MainActivity) {
+        lateinit var vm: MainViewModel
+        lateinit var film: Channel
+        runOnMainSync { vm = ViewModelProvider(activity)[MainViewModel::class.java]; film = vm.allFilms.first() }
+        val moved = ArrayList<String>()
+        val long = "Uydurma özet. ".repeat(40)
+        fun eps(n: Int) = List(n) { i -> film.copy(name = "${i + 1}. Bölüm: ${i + 1}. Bölüm", url = "https://fixture.invalid/series/kayma/${i + 1}.mp4", group = "1. Sezon", description = long) }
+        fun open(c: Channel, episodes: List<Channel>?) = runOnMainSync {
+            state<List<Channel>?>(vm, "episodes").value = episodes
+            vm.details = c
+        }
+        fun close() { runOnMainSync { vm.details = null; state<List<Channel>?>(vm, "episodes").value = null }; waitForIdleSync(); SystemClock.sleep(400) }
+        fun shot(name: String) = uiAutomation.takeScreenshot()?.let { b ->
+            val dir = File(targetContext.getExternalFilesDir(null), "ftv-evidence").apply { mkdirs() }
+            File(dir, "detay-$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            b.recycle()
+        }
+        fun measure(case: String, title: String, first: Rect) {
+            val now = textBounds(title)
+            sendStatus(2, Bundle().apply { putString("stream", "Detay $case: ilk $first, sonra $now\n") })
+            if (now != first) moved += "$case ($first -> $now)"
+            shot(case)
+        }
+        fun firstBounds(title: String): Rect {
+            // Odak 250 ms sonra düğmeye verilir; başlığın yeri ondan önce ölçülür
+            val end = SystemClock.elapsedRealtime() + 5000
+            var r = textBounds(title)
+            while (r == null && SystemClock.elapsedRealtime() < end) { SystemClock.sleep(20); r = textBounds(title) }
+            return requireNotNull(r) { "Detay açılmadı: $title" }
+        }
+        // 1) Dizi: bölümler sayfa açıldıktan sonra gelir (videodaki durum)
+        val series = film.copy(name = "Kayma Dizisi", url = "archive-series://fixture/kayma", kind = "series", description = long)
+        open(series, null)
+        var first = firstBounds("Kayma Dizisi")
+        SystemClock.sleep(1200); measure("dizi-bolum-beklerken", "Kayma Dizisi", first)
+        runOnMainSync { state<List<Channel>?>(vm, "episodes").value = eps(12) }
+        SystemClock.sleep(1800); measure("dizi-bolum-gelince", "Kayma Dizisi", first)
+        check(textBounds("Oynat") != null) { "Bölümler gelince Oynat görünmüyor" }
+        // 2) Aşağıdaki bölümlere inilir (normal kaydırma), sonra yukarı dönülür: sayfa yine en üstte
+        var down = false
+        repeat(9) { if (!down) { sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN); SystemClock.sleep(500); down = textBounds("Kayma Dizisi") != first && textBounds("3. Bölüm: 3. Bölüm") != null } }
+        check(down) { "Aşağı basınca bölümlere inilmedi" }
+        shot("dizi-bolumlerde")
+        repeat(12) { sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_UP); SystemClock.sleep(350) }
+        SystemClock.sleep(600); measure("dizi-yukari-donunce", "Kayma Dizisi", first)
+        close()
+        // 3) Dizi: bölümler hazırken açılır, tek bölümlü (videodaki gibi kısa liste)
+        val short = series.copy(name = "Kısa Dizi", url = "archive-series://fixture/kisa")
+        open(short, eps(2)); first = firstBounds("Kısa Dizi")
+        SystemClock.sleep(1800); measure("dizi-bolum-hazir", "Kısa Dizi", first); close()
+        // 4) Kaldığı bölüm olan dizi
+        val store = com.iptvplayer.app.data.PlaylistStore(targetContext)
+        val resumed = series.copy(name = "Devam Dizisi", url = "archive-series://fixture/devam")
+        eps(12)[4].let { e -> store.addRecentChannel(e, resumed); store.savePosition(e.url, 41000, 90000) }
+        runOnMainSync { vm.refreshWatchState() }
+        open(resumed, null); first = firstBounds("Devam Dizisi")
+        SystemClock.sleep(700); runOnMainSync { state<List<Channel>?>(vm, "episodes").value = eps(12) }
+        SystemClock.sleep(1800); measure("dizi-devam", "Devam Dizisi", first); close()
+        // 5) Film (5 sn'de kendiliğinden açılmasın diye bir tuş)
+        val movie = film.copy(name = "Kayma Filmi", description = long)
+        open(movie, null); first = firstBounds("Kayma Filmi")
+        SystemClock.sleep(900); sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN); SystemClock.sleep(900)
+        measure("film", "Kayma Filmi", first); close()
+        check(moved.isEmpty()) { "DETAY KAYDI: $moved" }
+        sendStatus(2, Bundle().apply { putString("stream", "DETAY KAYMADI: dizi, kısa dizi, devam eden dizi ve film en üstte kaldı; bölümlere inip dönünce de.\n") })
+    }
+
     private fun testFilmTitleVisibility(activity: MainActivity) {
         runOnMainSync {
             val vm=ViewModelProvider(activity)[MainViewModel::class.java]
@@ -1081,6 +1242,16 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             runningActivity = activity
             catalog(activity)
             until { it.labels.any { label -> label.contains("Oynat") } && it.focus != null }
+            if (ibrahim367) {
+                testIbrahimHomePin(activity)
+                finish(Activity.RESULT_OK, Bundle().apply { putString("stream","IBRAHIM pin UI passed.\n") })
+                return
+            }
+            if (details368) {
+                testDetailsStaysOnTop(activity)
+                finish(Activity.RESULT_OK, Bundle().apply { putString("stream","Detay sayfasi denemesi bitti.\n") })
+                return
+            }
             if (edge367) {
                 testGenreEndHeader(activity)
                 finish(Activity.RESULT_OK, Bundle().apply { putString("stream","Exact candidate sixteen-card row edges verified.\n") })
