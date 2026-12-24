@@ -63,7 +63,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         val backdrop = artwork("synthetic-focus-backdrop.png", 256, 144)
         val items = List(8) { row ->
             val group = "Fixture Sıra ${row + 1}"
-            group to List(12) { index ->
+            group to List(if (row == 0) 12 else 20) { index ->
                 Channel(
                     name = "Fixture Film ${row + 1}-${index + 1}",
                     url = "https://fixture.invalid/movie/${row + 1}/${index + 1}.mp4",
@@ -515,29 +515,45 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         repeat(12) { if((card(focus)?.row ?: 0) != 2) focus=key(KeyEvent.KEYCODE_DPAD_DOWN) }
         val first=requireNotNull(card(focus))
         check(first.row==2)
-        repeat(12-first.item) { focus=key(KeyEvent.KEYCODE_DPAD_RIGHT) }
-        check(card(focus)==CardId(2,12)) { "Could not reach last film: ${focus.focus}" }
+        repeat(16-first.item) { focus=key(KeyEvent.KEYCODE_DPAD_RIGHT) }
+        check(card(focus)==CardId(2,16) && focus.labels.none { it == "Fixture Film 2-17" }) { "Could not reach last film: ${focus.focus}" }
         val last = requireNotNull(focus.focus).bounds
         focus=key(KeyEvent.KEYCODE_DPAD_RIGHT)
         check(focus.focus?.label.orEmpty().contains("Tümünü Gör") && requireNotNull(focus.focus).bounds.bottom<=last.top+5) {
             "One RIGHT did not select the same row header: ${focus.focus}, last=$last"
         }
         screenshotEvidence("genre-last-right-header",focus)
-        check(card(key(KeyEvent.KEYCODE_DPAD_LEFT))==CardId(2,12)) { "LEFT did not return to exact last film" }
+        check(key(KeyEvent.KEYCODE_DPAD_RIGHT).focus?.label.orEmpty().contains("Tümünü Gör")) { "RIGHT escaped the row header" }
+        check(card(key(KeyEvent.KEYCODE_DPAD_LEFT))==CardId(2,16)) { "LEFT did not return to exact last film" }
+        focus=key(KeyEvent.KEYCODE_DPAD_RIGHT)
+        check(focus.focus?.label.orEmpty().contains("Tümünü Gör"))
+        // The row directly below uses the same 16-slot preview; verify the next row too.
+        focus=key(KeyEvent.KEYCODE_DPAD_DOWN)
+        val row3=requireNotNull(card(focus))
+        check(row3.row==3) { "DOWN from row2 header skipped rows: $row3" }
+        repeat(16-row3.item) { focus=key(KeyEvent.KEYCODE_DPAD_RIGHT) }
+        check(card(focus)==CardId(3,16) && focus.labels.none { it == "Fixture Film 3-17" })
+        check(key(KeyEvent.KEYCODE_DPAD_RIGHT).focus?.label.orEmpty().contains("Tümünü Gör"))
+        check(card(key(KeyEvent.KEYCODE_DPAD_LEFT))==CardId(3,16))
+        focus=key(KeyEvent.KEYCODE_DPAD_UP)
+        val row2=requireNotNull(card(focus))
+        check(row2.row==2) { "UP did not return to row2: $row2" }
+        repeat(16-row2.item) { focus=key(KeyEvent.KEYCODE_DPAD_RIGHT) }
+        check(card(focus)==CardId(2,16))
         focus=key(KeyEvent.KEYCODE_DPAD_RIGHT)
         check(focus.focus?.label.orEmpty().contains("Tümünü Gör"))
         sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
         var opened=false
         val deadline=SystemClock.elapsedRealtime()+5000
         while(!opened && SystemClock.elapsedRealtime()<deadline) {
-            runOnMainSync { opened=vm.openPlaylist?.name=="Fixture Sıra 2" && vm.channels.size==12 }
+            runOnMainSync { opened=vm.openPlaylist?.name=="Fixture Sıra 2" && vm.channels.size==20 }
             if(!opened) SystemClock.sleep(100)
         }
         check(opened) { "Header CENTER did not open its own category" }
         sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
         val restored=until("return from its own category") { it.focus!=null && it.labels.contains("Oynat") || it.focus?.label.orEmpty().contains("Tümünü Gör") }
         check(restored.focus!=null)
-        sendStatus(2,Bundle().apply { putString("stream","One RIGHT from actual last genre film focused its own Tümünü Gör header; LEFT restored exact last film, CENTER opened correct category.\n") })
+        sendStatus(2,Bundle().apply { putString("stream","One RIGHT from actual last genre film focused its own Tümünü Gör header; two long rows capped at 16, LEFT restored exact last film, UP/DOWN stayed sequential, CENTER opened correct full 20-item category.\n") })
     }
 
     private fun testFilmTitleVisibility(activity: MainActivity) {

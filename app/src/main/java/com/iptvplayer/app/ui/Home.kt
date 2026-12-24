@@ -275,6 +275,7 @@ private fun CategoryHeader(text: String) {
 
 /** Bir sırada gösterilen en çok kart; gerisi "Tümü"nde. */
 private const val ROW_LIMIT = 20
+private const val TV_HEADER_ROW_LIMIT = 16
 
 /** Kumanda kurtarma: hiçbir öğe seçili değilken MainActivity buradan seçiciyi büyük filme ya da ilk sıraya koyar. */
 object TvFocus {
@@ -1723,7 +1724,8 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
     // Afişsiz kart yok (sahip 2026-12-19, kalıcı kural; NoPoster)
     val pv = NoPoster.version
     // Sahip 2026-12-20: afişi düzgün olmayan (yatay/kare resimli) hiçbir sırada görünmez
-    val shown = remember(list, pv) { list.goodPosters().let { if (onAll != null) it.take(ROW_LIMIT) else it } }
+    val previewLimit = if (wide && showHeader) TV_HEADER_ROW_LIMIT else ROW_LIMIT
+    val shown = remember(list, pv, previewLimit, onAll != null) { list.goodPosters().let { if (onAll != null) it.take(previewLimit) else it } }
     val allFocus = remember { FocusRequester() }
     // Sağdaki iki kartın geniş resmi önceden indirilir: kart açılınca resim hazır olur
     val ctx = LocalContext.current
@@ -1738,7 +1740,7 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
     val firstAttached = remember { mutableStateOf(false) }
     // A wide catalog row can move on screen while focus changes, so directional
     // geometry alone can select a different card after the previous scroll.
-    val trackCards = wide && onRowFocus != null
+    val trackCards = wide && (onRowFocus != null || (showHeader && onAll != null))
     val cardKeys = remember(shown, trackCards) {
         if (!trackCards) emptyList()
         else {
@@ -2008,7 +2010,7 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
                 }
             }
             // Son kartın sağında aynı hizada "Tüm filmler" kartı; basınca listenin tamamı açılır (sahip 2026-12-13)
-            if (onAll != null && list.size > shown.size && !(wide && showHeader && trackCards)) item(key = "all_card") {
+            if (onAll != null && list.size > shown.size && !(wide && showHeader)) item(key = "all_card") {
                 val cardShape = RoundedCornerShape(if (wide) 12.dp else 6.dp)
                 Box(Modifier.width(if (wide) tvPoster else h * 2 / 3).height(h)
                     .tvCard(outline = false, shape = cardShape, onClick = onAll)
