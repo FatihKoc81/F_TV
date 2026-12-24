@@ -377,7 +377,8 @@ private fun TopNav(vm: MainViewModel, wide: Boolean, onSettings: () -> Unit, onH
         verticalAlignment = Alignment.CenterVertically,
     ) {
         LogoMenu(vm, wide, onSettings, onHelp)
-        if (wide) Spacer(Modifier.width((tvW * 0.039f).coerceAtLeast(12.dp))) else divider()
+        // TV: logo grubu, Ara ve dört sekmenin arası hep aynı (sahip isteği 2026-12-24)
+        if (wide) Spacer(Modifier.width(NAV_GAP)) else divider()
         // Sahibin tasarımı (2026-12-15): "Ara" yazılı arama + mikrofon tek koyu kapsülde
         Row((if (wide) Modifier.width(tvW * 0.177f).testTag("ftv_tv_search_pill") else Modifier).clip(pill).border(1.dp, Color.White.copy(alpha = if (wide) 0.4f else 0.45f), pill).then(if (wide) Modifier else Modifier.background(Color(0xFF141414).copy(alpha = 0.85f))),
             verticalAlignment = Alignment.CenterVertically) {
@@ -392,7 +393,7 @@ private fun TopNav(vm: MainViewModel, wide: Boolean, onSettings: () -> Unit, onH
                 Icon(Icons.Rounded.Mic, "Sesli ara", tint = Color.White, modifier = Modifier.size(if (wide) 20.dp else 20.dp))
             }
         }
-        if (wide) Spacer(Modifier.width((tvW * 0.021f).coerceAtLeast(10.dp))) else divider()
+        if (wide) Spacer(Modifier.width(NAV_GAP)) else divider()
         @Composable
         fun tab(t: Tab, slot: Modifier = Modifier) {
             val sel = vm.tab == t
@@ -418,7 +419,7 @@ private fun TopNav(vm: MainViewModel, wide: Boolean, onSettings: () -> Unit, onH
         }
         val pillMod = Modifier.clip(pill).border(1.dp, Color.White.copy(alpha = 0.28f), pill).background(Color.Black.copy(alpha = 0.4f))
         // TV: sekme kapsülü sağ kenara kadar uzar, sekmeler eşit aralıklı; Listem logo menüsünde (sahibin tasarımı 2026-12-12)
-        if (wide) Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp),
+        if (wide) Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(NAV_GAP),
             verticalAlignment = Alignment.CenterVertically) {
             val tabs = NAV_TABS.filter { it != Tab.LISTS && it != Tab.HOME }
             tabs.forEach { t -> tab(t, Modifier.weight(1f)) }
@@ -429,6 +430,9 @@ private fun TopNav(vm: MainViewModel, wide: Boolean, onSettings: () -> Unit, onH
         ) { items(NAV_TABS) { tab(it) } }
     }
 }
+
+/** TV üst menüsünde yan yana duran düğmelerin arası. */
+private val NAV_GAP = 4.dp
 
 private fun tabIcon(t: Tab) = when (t) {
     Tab.HOME -> Icons.Rounded.Home
@@ -468,7 +472,7 @@ private fun LogoMenu(vm: MainViewModel, wide: Boolean, onSettings: () -> Unit, o
                 .tvCard(outline = false, shape = RoundedCornerShape(14.dp), focusScale = 1f, focusShadow = 0.dp,
                     onLongClick = { vm.settingsOpen = true; vm.settingsPage = null }) {
                     vm.selectTab(Tab.HOME)
-                }.padding(3.dp)) { Logo(40) }
+                }.padding(3.dp)) { WideLogo(40) }
             Box(Modifier.testTag("ftv_tv_logo_menu")
                 .tvCard(outline = false, shape = RoundedCornerShape(10.dp), focusScale = 1f, focusShadow = 0.dp) { open = true }
                 .padding(3.dp)) {

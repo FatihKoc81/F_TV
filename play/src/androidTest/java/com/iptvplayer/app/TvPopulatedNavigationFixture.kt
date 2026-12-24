@@ -327,6 +327,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         check(navs.map{it.height()}.distinct().size<=2 && navs.last().right>1800)
         val search=requireNotNull(tags["ftv_tv_search_pill"]).bounds
         check(search.width()>=310 && search.right<navs.first().left)
+        assertEqualNavGaps("content focused")
         screenshotEvidence("top1000-eight-and-compact-nav",scene())
         val first=key(KeyEvent.KEYCODE_DPAD_DOWN)
         check(card(first)==CardId(1,1)) { "First ranked film not reached" }
@@ -712,6 +713,16 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         sendStatus(2, Bundle().apply { putString("stream", "Continue Watching newest series episode only; unrelated tile and actual stored resume positions preserved.\n") })
     }
 
+    /** Çizilen kenardan kenara: logo grubu | Ara | Filmler | Diziler | Canlı TV | Kategoriler arası birebir aynı. */
+    private fun assertEqualNavGaps(where: String) {
+        val t=tagged()
+        val order=listOf("ftv_tv_logo_menu","ftv_tv_search_pill","ftv_tv_nav_FILMS","ftv_tv_nav_SERIES","ftv_tv_nav_LIVE","ftv_tv_nav_CATEGORIES")
+        val b=order.map { requireNotNull(t[it]).bounds }
+        val gaps=b.zipWithNext { l,r -> r.left-l.right }
+        check(gaps.distinct().size==1 && gaps.first() in 2..12) { "Unequal top menu gaps ($where): $gaps; $b" }
+        sendStatus(2, Bundle().apply { putString("stream", "Top menu gaps ($where): $gaps px; edges ${requireNotNull(t["ftv_tv_logo_home"]).bounds.left}..${b.last().right}\n") })
+    }
+
     private fun testLogoHomeAndSettings(activity: MainActivity) {
         lateinit var vm: MainViewModel
         runOnMainSync { vm = ViewModelProvider(activity)[MainViewModel::class.java] }
@@ -731,6 +742,8 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             check(focus.focus?.bounds?.let { logo.contains(it.centerX(), it.centerY()) } == true) { "TV logo not reachable: ${focus.focus}" }
         }
         selectFilmAndFocusLogo()
+        assertEqualNavGaps("logo focused, Filmler open")
+        screenshotEvidence("wide-logo-focused", scene())
         sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
         var atHome = false
         val deadline = SystemClock.elapsedRealtime() + 5000

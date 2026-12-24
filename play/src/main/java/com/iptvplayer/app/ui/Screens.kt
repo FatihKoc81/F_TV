@@ -115,6 +115,15 @@ fun Logo(size: Int = 40) {
     )
 }
 
+/** TV üst menüsündeki yatay, "F TV" yazılı logo; genişliği görselin oranından gelir. */
+@Composable
+fun WideLogo(height: Int = 40) {
+    androidx.compose.foundation.Image(
+        painter = androidx.compose.ui.res.painterResource(com.iptvplayer.app.R.drawable.logo_wide),
+        contentDescription = "Logo", modifier = Modifier.height(height.dp),
+    )
+}
+
 
 /** Güncelleme şeridi: tamamı tek düğme (dokun / OK = güncelle, basılı tut = yenilikler). */
 @Composable

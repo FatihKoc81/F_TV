@@ -16,4 +16,5 @@ seçtiği yerel M3U dosyası ve Xtream hesabı. APK güncelleyici, hazır katalo
 - `play/denetle.py` paketi denetler (kimlik, sürüm, izinler, hazır yayın yok).
 - Ebeveyn denetimi (1.0.373): kullanıcının kendi listesindeki yetişkin kanallar gizlidir, yalnız belirlediği şifreyle açılır. 1.0.372'ye kadar şifre kaydı
   Play'de kapalıydı ve ekran her şifreye "yanlış" diyordu. Açılan kanallar ana sayfaya eklenmez. Google'ın cinsel içerik kuralı inceleme riski taşır.
-- Son paket: 1.0.373 (2026-12-24), `play-v1.0.373`. Şifre ekranı telefon öykünücüsünde geçti; TV'de denenmedi, sahip beklemeden istedi (`[denemesiz]`).
+- TV afişi ve üst menü logosu (1.0.374): `drawable-*/tv_launcher_banner.png` ve `logo_wide.png`, her yoğunluk için ayrı. Üst menüde logo grubu, Ara ve dört sekmenin arası tek değerden gelir (`NAV_GAP`); TV denemesi çizilen boşlukları ölçer.
+- Son paket: 1.0.374 (2026-12-24), `play-v1.0.374`.
