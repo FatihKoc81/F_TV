@@ -342,11 +342,11 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         val twentieth=requireNotNull(tagged()["ftv_top1000_card_19"]).bounds
         state=key(KeyEvent.KEYCODE_DPAD_RIGHT)
         val end=requireNotNull(tagged()["ftv_top1000_end"]).bounds
-        check(state.focus?.label.orEmpty().contains("Tümünü izle") && end.contains(state.focus!!.bounds.centerX(),state.focus!!.bounds.centerY())) { "End button not focused: "+state.focus }
+        check(state.focus?.label.orEmpty().contains("TOP 1000 FİLM") && end.contains(state.focus!!.bounds.centerX(),state.focus!!.bounds.centerY())) { "End button not focused: "+state.focus }
         check(kotlin.math.abs(end.width()*2-twentieth.width())<=3 && kotlin.math.abs(end.height()-twentieth.height())<=2) { "End action not half-width and equal height: $end film=$twentieth" }
         screenshotEvidence("top1000-end-half-width",state)
         state=key(KeyEvent.KEYCODE_DPAD_RIGHT)
-        check(state.focus?.label.orEmpty().contains("Tümünü izle")) { "Right from end escaped" }
+        check(state.focus?.label.orEmpty().contains("TOP 1000 FİLM")) { "Right from end escaped" }
         for (n in 20 downTo 1) {
             state=key(KeyEvent.KEYCODE_DPAD_LEFT)
             check(card(state)==CardId(1,n)) { "LEFT skipped film $n actual "+card(state) }
@@ -363,7 +363,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         assertHeroFrame(initial)
         key(KeyEvent.KEYCODE_DPAD_UP)
         until("hero after ranked/continue/action regression") { it.heroFocused() }
-        sendStatus(2, Bundle().apply { putString("stream", "Eight equal visible cards, numbered 1–20, half-width Tümünü izle, 21 focus leaves, both horizontal directions, compact nav and unchanged hero/Continue Watching passed.\n") })
+        sendStatus(2, Bundle().apply { putString("stream", "Eight equal visible cards, numbered 1–20, half-width TOP 1000 FİLM, 21 focus leaves, both horizontal directions, compact nav and unchanged hero/Continue Watching passed.\n") })
     }
 
     private fun testStatsNavbarGap(activity: MainActivity) {
@@ -489,7 +489,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         home=key(KeyEvent.KEYCODE_DPAD_DOWN)
         check(card(home)==CardId(1,1))
         repeat(20) { home=key(KeyEvent.KEYCODE_DPAD_RIGHT) }
-        check(home.focus?.label.orEmpty().contains("Tümünü izle"))
+        check(home.focus?.label.orEmpty().contains("TOP 1000 FİLM"))
         sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
         var opened=false
         val deadline=SystemClock.elapsedRealtime()+5000
@@ -497,12 +497,47 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             runOnMainSync { opened=vm.openPlaylist?.name=="En yüksek puanlı filmler" && vm.channels.size==20 }
             if(!opened) SystemClock.sleep(125)
         }
-        check(opened) { "Tümünü izle did not open original full ranked-list destination" }
+        check(opened) { "TOP 1000 FİLM did not open original full ranked-list destination" }
         sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
-        val restored=until("BACK restored exact end action") { it.focus?.label.orEmpty().contains("Tümünü izle") }
+        val restored=until("BACK restored exact end action") { it.focus?.label.orEmpty().contains("TOP 1000 FİLM") }
         screenshotEvidence("top1000-end-after-back",restored)
         check(card(key(KeyEvent.KEYCODE_DPAD_LEFT))==CardId(1,20))
         sendStatus(2, Bundle().apply { putString("stream", "IPTV-only series DOWN and held DOWN never returned to earlier row; end action opens original full list and BACK restores exact end focus.\n") })
+    }
+
+    private fun testGenreEndHeader(activity: MainActivity) {
+        lateinit var vm: MainViewModel
+        runOnMainSync { vm=ViewModelProvider(activity)[MainViewModel::class.java]; vm.selectTab(com.iptvplayer.app.ui.Tab.HOME) }
+        catalog(activity)
+        var focus=settledFocus("home before category right edge")
+        repeat(15) { if(!focus.heroFocused()) focus=key(KeyEvent.KEYCODE_DPAD_UP) }
+        check(focus.heroFocused())
+        repeat(12) { if((card(focus)?.row ?: 0) != 2) focus=key(KeyEvent.KEYCODE_DPAD_DOWN) }
+        val first=requireNotNull(card(focus))
+        check(first.row==2)
+        repeat(12-first.item) { focus=key(KeyEvent.KEYCODE_DPAD_RIGHT) }
+        check(card(focus)==CardId(2,12)) { "Could not reach last film: ${focus.focus}" }
+        val last = requireNotNull(focus.focus).bounds
+        focus=key(KeyEvent.KEYCODE_DPAD_RIGHT)
+        check(focus.focus?.label.orEmpty().contains("Tümünü Gör") && requireNotNull(focus.focus).bounds.bottom<=last.top+5) {
+            "One RIGHT did not select the same row header: ${focus.focus}, last=$last"
+        }
+        screenshotEvidence("genre-last-right-header",focus)
+        check(card(key(KeyEvent.KEYCODE_DPAD_LEFT))==CardId(2,12)) { "LEFT did not return to exact last film" }
+        focus=key(KeyEvent.KEYCODE_DPAD_RIGHT)
+        check(focus.focus?.label.orEmpty().contains("Tümünü Gör"))
+        sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+        var opened=false
+        val deadline=SystemClock.elapsedRealtime()+5000
+        while(!opened && SystemClock.elapsedRealtime()<deadline) {
+            runOnMainSync { opened=vm.openPlaylist?.name=="Fixture Sıra 2" && vm.channels.size==12 }
+            if(!opened) SystemClock.sleep(100)
+        }
+        check(opened) { "Header CENTER did not open its own category" }
+        sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        val restored=until("return from its own category") { it.focus!=null && it.labels.contains("Oynat") || it.focus?.label.orEmpty().contains("Tümünü Gör") }
+        check(restored.focus!=null)
+        sendStatus(2,Bundle().apply { putString("stream","One RIGHT from actual last genre film focused its own Tümünü Gör header; LEFT restored exact last film, CENTER opened correct category.\n") })
     }
 
     private fun testFilmTitleVisibility(activity: MainActivity) {
@@ -810,54 +845,182 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         }
     }
 
+    // Loopback-only provider. No credentials, stream or artwork from the owner.
+    private class FixtureProvider(private val media: ByteArray? = null) : java.io.Closeable {
+        private val server = java.net.ServerSocket(0, 16, java.net.InetAddress.getByName("127.0.0.1"))
+        val base = "http://127.0.0.1:${server.localPort}/provider"
+        val user = "fixture +user"
+        val pass = "fixture password/+?"
+        val requests = java.util.concurrent.atomic.AtomicInteger()
+        val deniedMedia = java.util.concurrent.atomic.AtomicInteger()
+        val acceptedMedia = java.util.concurrent.atomic.AtomicInteger()
+        val fallbackMedia = java.util.concurrent.atomic.AtomicInteger()
+        val badAgent = java.util.concurrent.atomic.AtomicInteger()
+        private val worker = Thread {
+            while (!server.isClosed) {
+                try {
+                    server.accept().use { socket ->
+                        val input = socket.getInputStream().bufferedReader()
+                        val line = input.readLine() ?: ""
+                        val headers = generateSequence { input.readLine() }.takeWhile { it.isNotEmpty() }.toList()
+                        val agent = headers.firstOrNull { it.startsWith("User-Agent:", true) }?.substringAfter(':')?.trim()
+                        val uri = java.net.URI(line.split(' ').getOrElse(1) { "/" })
+                        val path = uri.rawPath
+                        val query = uri.rawQuery.orEmpty().split('&').filter { it.contains('=') }.associate {
+                            java.net.URLDecoder.decode(it.substringBefore('='), "UTF-8") to java.net.URLDecoder.decode(it.substringAfter('='), "UTF-8")
+                        }
+                        val isApi = path == "/provider/player_api.php"
+                        val isMedia = path.startsWith("/provider/movie/")
+                        val trustedAgent = agent == com.iptvplayer.app.data.XtreamSource.USER_AGENT
+                        if ((isApi || isMedia) && !trustedAgent) badAgent.incrementAndGet()
+                        requests.incrementAndGet()
+                        val account = query["username"] == user && query["password"] == pass
+                        val correctPath = path == "/provider/movie/fixture%20%2Buser/fixture%20password%2F%2B%3F/7.mp4"
+                        val noAccessPath = path.endsWith("/8.mp4")
+                        var code = 200
+                        var type = "application/json"
+                        var body = ""
+                        var payload: ByteArray? = null
+                        if (!trustedAgent && (isApi || isMedia)) code = 403
+                        else if (isApi && !account) code = 401
+                        else if (isApi) body = when (query["action"]) {
+                            null -> """{"user_info":{"auth":1,"status":"Active","active_cons":"0","max_connections":"2"}}"""
+                            "get_live_streams" -> """[{"stream_id":"1","name":"Synthetic Fixture","category_id":"1"}]"""
+                            "get_vod_streams" -> """[{"stream_id":"7","name":"Synthetic Film","category_id":"1","container_extension":"mp4"}]"""
+                            "get_series" -> """[{"series_id":"3","name":"Synthetic Series","category_id":"1"}]"""
+                            "get_series_info" -> """{"episodes":{"1":[{"id":"9","episode_num":1,"container_extension":"mp4"}]}}"""
+                            else -> "[]"
+                        } else if (isMedia) {
+                            if (path.endsWith("/fallback.mp4")) { fallbackMedia.incrementAndGet(); code = 401 }
+                            else if (noAccessPath || !correctPath) { deniedMedia.incrementAndGet(); code = 401 }
+                            else { acceptedMedia.incrementAndGet(); type = "video/mp4"; payload = media ?: ByteArray(1) }
+                        } else if (path == "/fixture-a.m3u" || path == "/fixture-b.m3u") {
+                            type = "text/plain"
+                            val which = if (path.endsWith("a.m3u")) "A" else "B"
+                            body = "#EXTM3U\n#EXTINF:-1 kind=\"movie\",Fixture Stored $which\n$base/movie/fixture%20%2Buser/fixture%20password%2F%2B%3F/7.mp4\n"
+                        } else code = 404
+                        var bytes = payload ?: body.toByteArray(Charsets.UTF_8)
+                        var range = ""
+                        val requestRange = headers.firstOrNull { it.startsWith("Range: bytes=", true) }
+                        if (code == 200 && payload != null && requestRange != null) {
+                            val from = requestRange.substringAfter('=').substringBefore('-').toIntOrNull() ?: 0
+                            val total = bytes.size
+                            if (from in 0 until total) {
+                                val to = requestRange.substringAfter('-').toIntOrNull()?.coerceAtMost(total-1) ?: (total-1)
+                                if (to >= from) {
+                                    bytes = bytes.copyOfRange(from, to+1)
+                                    code = 206
+                                    range = "Content-Range: bytes $from-$to/$total\r\n"
+                                }
+                            }
+                        }
+                        val status = when (code) { 200 -> "OK"; 206 -> "Partial Content"; 401 -> "Unauthorized"; 403 -> "Forbidden"; else -> "Not Found" }
+                        socket.getOutputStream().apply {
+                            write("HTTP/1.1 $code $status\r\nContent-Type: $type\r\nContent-Length: ${bytes.size}\r\nAccept-Ranges: bytes\r\n${range}Connection: close\r\n\r\n".toByteArray())
+                            write(bytes); flush()
+                        }
+                    }
+                } catch (_: java.net.SocketException) { if (server.isClosed) break }
+                catch (_: java.io.IOException) { if (server.isClosed) break }
+            }
+        }.apply { isDaemon = true; start() }
+        override fun close() { server.close(); worker.join(2000) }
+    }
+
     private fun testHttpPolicy() {
         val xtream = com.iptvplayer.app.data.XtreamSource
         check(xtream.decode(xtream.encode("http://example.test:8080", "u", "p")).server == "http://example.test:8080")
-        // Personal 350 accepts both explicit HTTP and HTTPS. Keep the original
-        // encoding and verify the saved account schema with synthetic values.
         val secure = xtream.encode("https://fixture.invalid", "fixture-user", "fixture password")
         check(xtream.decode(secure).server == "https://fixture.invalid")
         check(xtream.decode(secure).pass == "fixture password")
-        java.net.ServerSocket(0, 16, java.net.InetAddress.getByName("127.0.0.1")).use { server ->
-            val base = "http://127.0.0.1:${server.localPort}"
-            val source = xtream.encode(base, "fixture-user", "fixture password")
-            check(xtream.decode(source).server == base)
-            check(xtream.decode(source).pass == "fixture password")
-            val requests = java.util.concurrent.atomic.AtomicInteger(0)
-            val worker = Thread {
-                while (!server.isClosed) {
-                    try {
-                        server.accept().use { socket ->
-                            val input = socket.getInputStream().bufferedReader()
-                            val line = input.readLine() ?: ""
-                            while (!input.readLine().isNullOrEmpty()) { }
-                            requests.incrementAndGet()
-                            val body = when {
-                                !line.contains("action=") -> """{"user_info":{"auth":1}}"""
-                                line.contains("get_live_streams") -> """[{"stream_id":"1","name":"Synthetic Fixture","category_id":"1"}]"""
-                                else -> "[]"
-                            }
-                            val bytes = body.toByteArray(Charsets.UTF_8)
-                            socket.getOutputStream().apply {
-                                write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray())
-                                write(bytes)
-                                flush()
-                            }
-                        }
-                    } catch (_: java.net.SocketException) { break }
-                }
-            }.apply { isDaemon = true; start() }
-            try {
-                val m3u = xtream.buildM3u(source)
-                check(m3u.contains("Synthetic Fixture") && m3u.contains(base + "/live/"))
-                check(requests.get() >= 7) { "Synthetic Xtream endpoints were not queried" }
-            } finally {
-                server.close()
-                worker.join(2000)
-
-            }
+        FixtureProvider().use { provider ->
+            val source = xtream.encode(provider.base, provider.user, provider.pass)
+            val m3uSource = xtream.fromM3uUrl("${provider.base}/get.php?username=fixture+%2Buser&password=fixture+password%2F%2B%3F")!!
+            check(xtream.decode(m3uSource) == xtream.decode(source))
+            val m3u = xtream.buildM3u(m3uSource)
+            val list = com.iptvplayer.app.data.M3uParser.parse(m3u)
+            val film = list.single { it.name == "Synthetic Film" }
+            check(film.url == provider.base + "/movie/fixture%20%2Buser/fixture%20password%2F%2B%3F/7.mp4")
+            check(list.single { it.name == "Synthetic Fixture" }.url.contains("/live/fixture%20%2Buser/"))
+            val series = list.single { it.name == "Synthetic Series" }
+            check(xtream.episodes(series.url, series.name).single().url.contains("/series/fixture%20%2Buser/"))
+            check(xtream.accountStatus(film.url)?.contains("0/2") == true)
+            val before = provider.requests.get()
+            val wrong = runCatching { xtream.buildM3u(xtream.encode(provider.base, provider.user, "wrong")) }.exceptionOrNull()
+            check(wrong is com.iptvplayer.app.data.XtreamSource.AccessDeniedException)
+            check(provider.requests.get() == before + 1 && provider.badAgent.get() == 0)
         }
-        sendStatus(2, Bundle().apply { putString("stream", "Personal HTTP and HTTPS account encoding; synthetic local HTTP Xtream authentication and catalog passed.\n") })
+        sendStatus(2, Bundle().apply { putString("stream", "Personal HTTP and HTTPS account encoding; synthetic local HTTP Xtream authentication and catalog passed.\nCorrect RFC path credentials for live/movie/series and server subpath; invalid credentials rejected after single request.\n") })
+    }
+
+    private fun testMediaAuthorization(activity: MainActivity) {
+        val playerClass = com.iptvplayer.app.player.PlayerActivity::class.java
+        val media = context.assets.open("fixture-silent.mp4").use { it.readBytes() }
+        FixtureProvider(media).use { provider ->
+            val xtream = com.iptvplayer.app.data.XtreamSource
+            val source = xtream.encode(provider.base, provider.user, provider.pass)
+            val valid = com.iptvplayer.app.data.M3uParser.parse(xtream.buildM3u(source)).single { it.name == "Synthetic Film" }
+            val bad = valid.copy(name="Synthetic Denied", url=valid.url.substringBeforeLast('/')+"/8.mp4",
+                alternatives=listOf(valid.url.substringBeforeLast('/')+"/fallback.mp4"))
+            fun launch(c: Channel): Activity {
+                val monitor = addMonitor(playerClass.name, null, false)
+                runOnMainSync { com.iptvplayer.app.player.PlayerActivity.start(activity, listOf(c), 0) }
+                val p = waitForMonitorWithTimeout(monitor, 8000) ?: error("Real media player did not launch")
+                removeMonitor(monitor)
+                return p
+            }
+            val playerField = playerClass.getDeclaredField("player").apply { isAccessible = true }
+            val infoField = playerClass.getDeclaredField("info").apply { isAccessible = true }
+            val ok = launch(valid)
+            var playing = false
+            val ready = SystemClock.elapsedRealtime()+18000
+            while (!playing && SystemClock.elapsedRealtime()<ready) {
+                runOnMainSync {
+                    val p = playerField.get(ok) as? androidx.media3.exoplayer.ExoPlayer
+                    playing = p != null && p.playbackState == androidx.media3.common.Player.STATE_READY && p.currentPosition > 100
+                }
+                if (!playing) SystemClock.sleep(150)
+            }
+            check(playing && provider.acceptedMedia.get() > 0) { "Correct authorized synthetic MP4 did not play" }
+            runOnMainSync { ok.finish() }; waitForIdleSync(); SystemClock.sleep(400)
+            val denied = launch(bad)
+            var text = ""
+            val deadline = SystemClock.elapsedRealtime()+12000
+            while (!text.contains("HTTP 401") && SystemClock.elapsedRealtime()<deadline) {
+                runOnMainSync { text = (infoField.get(denied) as android.widget.TextView).text.toString() }
+                if (!text.contains("HTTP 401")) SystemClock.sleep(150)
+            }
+            check(text.contains("HTTP 401")) { "Provider 401 not displayed" }
+            SystemClock.sleep(22000) // old retry/watchdog delays were 15 and 20 seconds.
+            check(provider.deniedMedia.get()==1 && provider.fallbackMedia.get()==0 && provider.badAgent.get()==0) { "An explicitly denied stream was retried, changed or used another identity" }
+            runOnMainSync { denied.finish() }; waitForIdleSync(); SystemClock.sleep(400)
+            // Persist two actual M3U lists and activate the second through the TV UI.
+            val store = com.iptvplayer.app.data.PlaylistStore(targetContext)
+            val root = provider.base.substringBeforeLast('/')
+            val one = runBlocking { store.add("Fixture M3U A", "$root/fixture-a.m3u") }
+            val two = runBlocking { store.add("Fixture M3U B", "$root/fixture-b.m3u") }
+            lateinit var vm: MainViewModel
+            runOnMainSync {
+                vm = ViewModelProvider(activity)[MainViewModel::class.java]
+                state<List<com.iptvplayer.app.data.Playlist>>(vm,"playlists").value = store.playlists()
+                vm.selectTab(com.iptvplayer.app.ui.Tab.LISTS)
+            }
+            var selection = settledFocus("M3U lists")
+            // Test actual focus navigation, not dispatch to ViewModel.open().
+            repeat(35) {
+                if (!selection.focus?.label.orEmpty().contains("Fixture M3U B")) selection = key(KeyEvent.KEYCODE_DPAD_DOWN)
+            }
+            check(selection.focus?.label.orEmpty().contains("Fixture M3U B")) { "Could not focus persisted M3U B with remote: ${selection.focus}" }
+            sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+            var opened = false
+            val until = SystemClock.elapsedRealtime()+5000
+            while (!opened && SystemClock.elapsedRealtime()<until) {
+                runOnMainSync { opened = vm.openPlaylist?.id==two.id && vm.channels.singleOrNull()?.name=="Fixture Stored B" }
+                if (!opened) SystemClock.sleep(150)
+            }
+            check(opened && store.playlists().any { it.id==one.id } && store.playlists().any { it.id==two.id }) { "M3U activation or persistence failed" }
+            sendStatus(2, Bundle().apply { putString("stream", "Authorized synthetic MP4 actually played; explicit 401 displayed and never retried or switched to fallback/identity, including watchdog period. Persisted M3U B remote CENTER opened correct list; both stored lists preserved.\n") })
+        }
     }
 
     override fun onStart() {
@@ -872,6 +1035,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             if (focused365) {
                 testContinueWatchingDedup(activity)
                 testLogoHomeAndSettings(activity)
+                testMediaAuthorization(activity)
                 finish(Activity.RESULT_OK, Bundle().apply { putString("stream", "Focused exact-source Test365 checks passed.\n") })
                 return
             }
@@ -1017,6 +1181,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             testStatsNavbarGap(activity)
             testBrowseTabNoBounce(activity)
             testHeldSeriesAndEndReturn(activity)
+            testGenreEndHeader(activity)
             if (!broad366) {
                 testContinueWatchingDedup(activity)
                 testLogoHomeAndSettings(activity)

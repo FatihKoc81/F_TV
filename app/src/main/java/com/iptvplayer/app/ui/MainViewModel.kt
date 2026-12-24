@@ -1192,7 +1192,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // Xtream biçimli M3U adresi: filmler/diziler için Xtream olarak eklemeyi dene, olmazsa M3U olarak devam et
         val x = com.iptvplayer.app.data.XtreamSource.fromM3uUrl(source)
         if (x != null) {
-            val ok = runCatching { store.add(name.ifBlank { "IPTV hesabım" }, x) }.getOrNull()
+            val ok = try { store.add(name.ifBlank { "IPTV hesabım" }, x) }
+                catch (denied: com.iptvplayer.app.data.XtreamSource.AccessDeniedException) { throw denied }
+                catch (_: Exception) { null }
             if (ok != null) {
                 playlists = store.playlists()
                 reloadIptvCatalog()

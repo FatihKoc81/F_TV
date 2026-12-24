@@ -1625,13 +1625,19 @@ private fun TopWideRow(list: List<Channel>, pad: Dp, rowHeight: Dp, firstFocus: 
                         if (it.isFocused) focusedCardKey = TOP_STRIP_END_KEY
                         else if (focusedCardKey == TOP_STRIP_END_KEY) focusedCardKey = null
                     }
-                    .semantics { contentDescription = "Tümünü izle" }
+                    .semantics { contentDescription = "TOP 1000 FİLM" }
                     .tvCard(outline = false, shape = shape, focusScale = 1f, focusShadow = 0.dp, onClick = onAll)
                     .border(1.dp, Accent1, shape).background(Brush.verticalGradient(listOf(Color(0xFF2A0A0E), Color(0xFF111111)))),
                     contentAlignment = Alignment.Center) {
-                    Text("Tümünü izle", color = Color.White, fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center, fontSize = 13.sp, maxLines = 2,
-                        modifier = Modifier.padding(horizontal = 4.dp))
+                    BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 3.dp, vertical = 2.dp),
+                        contentAlignment = Alignment.Center) {
+                        val size = with(androidx.compose.ui.platform.LocalDensity.current) {
+                            minOf(maxWidth / 3.6f, maxHeight / 3.45f).toSp().value.coerceAtMost(13f).sp
+                        }
+                        Text("TOP\n1000\nFİLM", color = Color.White, fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center, fontSize = size, lineHeight = size * 1.08f,
+                            softWrap = false, maxLines = 3)
+                    }
                 }
             }
         }
@@ -1765,6 +1771,10 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
                 headerLeafFocused
             }
             val captureRestore: () -> (() -> Boolean)? = capture@{
+                if (headerLeafFocused && showHeader && onAll != null) return@capture {
+                    runCatching { allFocus.requestFocus() }
+                    headerLeafFocused
+                }
                 val key = focusedCardKey ?: return@capture null
                 val restore: () -> Boolean = {
                     val requester = attachedCards[key]
@@ -1789,8 +1799,13 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
     fun stepCard(from: String, step: Int): Boolean {
         val ids = latestCardKeys.value
         val fromIndex = ids.indexOf(from)
-        val target = ids.getOrNull(fromIndex + step) ?: return false
         if (fromIndex < 0) return false
+        if (step > 0 && fromIndex == ids.lastIndex && showHeader && onAll != null) {
+            horizontalJob?.cancel()
+            runCatching { allFocus.requestFocus() }
+            return true
+        }
+        val target = ids.getOrNull(fromIndex + step) ?: return false
         val epoch = verticalEpoch?.invoke()
         horizontalJob?.cancel()
         horizontalJob = rowScope.launch {
@@ -1833,7 +1848,36 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
             if (onAll != null) Text("Tümünü Gör  ›", color = Color.White, fontWeight = FontWeight.SemiBold,
                 style = if (wide) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.focusRequester(allFocus)
-                    .then(if (trackCards) Modifier.onFocusChanged { headerLeafFocused = it.isFocused } else Modifier)
+                    .then(if (trackCards) Modifier.onFocusChanged { headerLeafFocused = it.isFocused }
+                        .onPreviewKeyEvent { event ->
+                            if (event.type != androidx.compose.ui.input.key.KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            when (event.key) {
+                                androidx.compose.ui.input.key.Key.DirectionRight -> true
+                                androidx.compose.ui.input.key.Key.DirectionLeft -> {
+                                    val last = latestCardKeys.value.lastOrNull() ?: return@onPreviewKeyEvent true
+                                    val req = attachedCards[last]
+                                    if (req != null) runCatching { req.requestFocus() }
+                                    else {
+                                        horizontalJob?.cancel()
+                                        val epoch = verticalEpoch?.invoke()
+                                        horizontalJob = rowScope.launch {
+                                            repeat(6) {
+                                                if (verticalEpoch?.invoke() != epoch) return@launch
+                                                val pos = latestCardKeys.value.indexOf(last)
+                                                if (pos < 0) return@launch
+                                                rowState.scrollToItem(pos)
+                                                androidx.compose.runtime.withFrameNanos { }
+                                                if (verticalEpoch?.invoke() != epoch) return@launch
+                                                runCatching { attachedCards[last]?.requestFocus() }
+                                                if (focusedCardKey == last) return@launch
+                                            }
+                                        }
+                                    }
+                                    true
+                                }
+                                else -> false
+                            }
+                        } else Modifier)
                     .tvCard(outline = false, shape = CircleShape, onClick = onAll)
                     .border(1.5.dp, Accent1, CircleShape).background(Color.Black.copy(alpha = 0.3f))
                     .padding(horizontal = if (wide) 16.dp else 12.dp, vertical = if (wide) 2.dp else 6.dp))
@@ -1964,7 +2008,7 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
                 }
             }
             // Son kartın sağında aynı hizada "Tüm filmler" kartı; basınca listenin tamamı açılır (sahip 2026-12-13)
-            if (onAll != null && list.size > shown.size) item(key = "all_card") {
+            if (onAll != null && list.size > shown.size && !(wide && showHeader && trackCards)) item(key = "all_card") {
                 val cardShape = RoundedCornerShape(if (wide) 12.dp else 6.dp)
                 Box(Modifier.width(if (wide) tvPoster else h * 2 / 3).height(h)
                     .tvCard(outline = false, shape = cardShape, onClick = onAll)
