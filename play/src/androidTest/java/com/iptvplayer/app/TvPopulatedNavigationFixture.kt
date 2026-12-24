@@ -1414,7 +1414,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             testStatsNavbarGap(activity)
             testBrowseTabNoBounce(activity)
             testHeldSeriesAndEndReturn(activity)
-            testGenreEndHeader(activity)
+            // 16 kart ölçümü temiz açılışta (edge367): yukarıda bir afiş bilerek elendiği için sıraya 17. film girer
             if (!broad366) {
                 testContinueWatchingDedup(activity)
                 testLogoHomeAndSettings(activity)
