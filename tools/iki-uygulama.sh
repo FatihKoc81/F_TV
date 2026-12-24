@@ -20,8 +20,8 @@ if [ "$1" = tv ] && [ "$MODE" = details ]; then
   # Kıyas: aynı deneme yayındaki sürümde ne diyor (sonucu karara girmez)
   adb shell am force-stop "$PKG"
   adb install cikti/gezinme.apk
-  calistir -e details368 1 > kanit/detay-onceki-surum.txt || true
-  grep -E '^Detay |DETAY' kanit/detay-onceki-surum.txt || true
+  calistir -e details368 1 -e kiyas 1 > kanit/detay-onceki-surum.txt || true
+  echo "--- ONCEKI SURUM (kiyas) ---"; tail -25 kanit/detay-onceki-surum.txt; echo "--- KIYAS BITTI ---"
   adb pull "/sdcard/Android/data/$PKG/files/ftv-evidence" kanit/onceki-goruntu || true
   adb shell am force-stop "$PKG"
 fi

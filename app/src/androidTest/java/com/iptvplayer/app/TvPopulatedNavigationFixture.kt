@@ -38,6 +38,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
     private var edge367 = false
     private var ibrahim367 = false
     private var details368 = false
+    private var kiyas = false // yayındaki eski sürümde kıyas: hesap denemesi yeni sınıfları kullandığı için atlanır
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         focused365 = arguments?.getString("focused365") == "1"
@@ -45,6 +46,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         edge367 = arguments?.getString("edge367") == "1"
         ibrahim367 = arguments?.getString("ibrahim367") == "1"
         details368 = arguments?.getString("details368") == "1"
+        kiyas = arguments?.getString("kiyas") == "1"
         start()
     }
 
@@ -1239,7 +1241,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
 
     override fun onStart() {
         try {
-            testHttpPolicy()
+            if (!kiyas) testHttpPolicy()
             check(targetContext.packageManager.hasSystemFeature("android.software.leanback"))
             val activity = startActivitySync(Intent(targetContext, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
