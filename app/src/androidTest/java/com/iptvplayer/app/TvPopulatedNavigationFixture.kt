@@ -513,7 +513,11 @@ class TvPopulatedNavigationFixture : Instrumentation() {
 
     private fun testGenreEndHeader(activity: MainActivity) {
         lateinit var vm: MainViewModel
-        runOnMainSync { vm=ViewModelProvider(activity)[MainViewModel::class.java]; vm.selectTab(com.iptvplayer.app.ui.Tab.HOME) }
+        runOnMainSync { vm=ViewModelProvider(activity)[MainViewModel::class.java]; vm.selectTab(com.iptvplayer.app.ui.Tab.HOME)
+            // Önceki deneme 2. sıradan bir afişi eledi; o durumda 17. film haklı olarak 16. kart olur. Sıra sonu tam sırayla denenir.
+            for (name in listOf("wide", "failed")) (NoPoster::class.java.getDeclaredField(name).apply { isAccessible = true }.get(NoPoster) as MutableCollection<*>).clear()
+            (NoPoster::class.java.getDeclaredField("version\$delegate").apply { isAccessible = true }.get(NoPoster) as androidx.compose.runtime.MutableIntState).intValue++
+        }
         catalog(activity)
         var focus=settledFocus("home before category right edge")
         repeat(15) { if(!focus.heroFocused()) focus=key(KeyEvent.KEYCODE_DPAD_UP) }
