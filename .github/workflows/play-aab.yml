@@ -72,6 +72,8 @@ jobs:
   dene:
     name: dene (${{ matrix.ad }})
     needs: derle
+    # Sahip beklemeden isterse commit mesajına [denemesiz] yazılır; paket yine derlenir, denetlenir ve imzalanır
+    if: ${{ !contains(github.event.head_commit.message, '[denemesiz]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -147,6 +149,7 @@ jobs:
 
   imzala:
     needs: [derle, dene]
+    if: ${{ !cancelled() && needs.derle.result == 'success' && (needs.dene.result == 'success' || needs.dene.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
