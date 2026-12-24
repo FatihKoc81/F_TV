@@ -1,4 +1,4 @@
-name: F TV 367 focused playback verification (same signed app)
+name: F TV 367 focused playback and real persisted-list verification
 on:
   push:
     branches: [verify/ftv-normal-367]

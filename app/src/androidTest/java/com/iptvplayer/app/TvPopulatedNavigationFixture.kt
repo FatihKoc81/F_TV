@@ -970,6 +970,16 @@ class TvPopulatedNavigationFixture : Instrumentation() {
     }
 
     private fun testMediaAuthorization(activity: MainActivity) {
+        // The immediately preceding held-logo test intentionally leaves its Settings
+        // overlay open. Close it through a real BACK before testing other routes.
+        sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        var closed = false
+        val closing = SystemClock.elapsedRealtime()+5000
+        while (!closed && SystemClock.elapsedRealtime()<closing) {
+            runOnMainSync { closed = !ViewModelProvider(activity)[MainViewModel::class.java].settingsOpen }
+            if (!closed) SystemClock.sleep(100)
+        }
+        check(closed) { "Settings overlay did not close after physical BACK" }
         val playerClass = com.iptvplayer.app.player.PlayerActivity::class.java
         val media = context.assets.open("fixture-silent.mp4").use { it.readBytes() }
         FixtureProvider(media).use { provider ->
@@ -1016,6 +1026,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             SystemClock.sleep(22000) // old retry/watchdog delays were 15 and 20 seconds.
             check(provider.deniedMedia.get()==1 && provider.fallbackMedia.get()==0 && provider.badAgent.get()==0) { "An explicitly denied stream was retried, changed or used another identity" }
             runOnMainSync { denied.finish() }; waitForIdleSync(); SystemClock.sleep(400)
+            sendStatus(2, Bundle().apply { putString("stream", "Authorized synthetic MP4 actually played; explicit 401 displayed and never retried or switched to fallback/identity, including watchdog period.\n") })
             // Persist two actual M3U lists and activate the second through the TV UI.
             val store = com.iptvplayer.app.data.PlaylistStore(targetContext)
             val root = provider.base.substringBeforeLast('/')
