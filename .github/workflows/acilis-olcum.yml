@@ -5,6 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches: ['claude/ftv-368', 'claude/ftv-368-birim']
+    paths: ['app/**', 'tools/**', 'paketler/**']
 permissions:
   contents: write
 concurrency:
