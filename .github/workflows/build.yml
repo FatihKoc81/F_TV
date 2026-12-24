@@ -7,6 +7,7 @@ name: APK Derle
 on:
   push:
     branches: [main]
+    paths-ignore: ['play/**', '.github/workflows/play-aab.yml'] # Play sürümü ayrı uygulama
   pull_request:
   workflow_dispatch:
 

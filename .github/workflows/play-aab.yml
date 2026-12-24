@@ -1,0 +1,197 @@
+name: Play AAB
+
+# F TV'nin Google Play sürümü (play/ klasörü, com.fatihkoc.ftvplayer). Play'e göndermez: derler, telefon ve Android TV
+# öykünücüsünde dener, aynı paketi Play yükleme anahtarıyla imzalar ve play-v1.0.N sürümüne koyar.
+# Sürüm numarası play/build.gradle.kts içindedir; her yeni AAB için artırılır.
+on:
+  push:
+    branches: ['claude/ftv-play*', '!claude/**-kanit']
+    paths: ['play/**', '.github/workflows/play-aab.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: play-aab-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  derle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      kod: ${{ steps.surum.outputs.kod }}
+      ad: ${{ steps.surum.outputs.ad }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: android-actions/setup-android@v3
+        with: { packages: 'platform-tools platforms;android-36' }
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Sürüm numarası
+        id: surum
+        run: |
+          K=$(sed -n 's/.*ftvVersionCode.*?: \([0-9]*\)$/\1/p' play/build.gradle.kts); A=$(sed -n 's/.*ftvVersionName.*?: "\(.*\)"$/\1/p' play/build.gradle.kts)
+          [ -n "$K" ] && [ "$A" = "1.0.$K" ]
+          echo "kod=$K" >> "$GITHUB_OUTPUT"; echo "ad=$A" >> "$GITHUB_OUTPUT"
+      - name: Derle
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Yalnız testin kullandığı geçici TLS sertifikası; yayın paketine girmez (denetle.py bakar)
+          mkdir -p play/src/androidTest/assets
+          keytool -J-Dkeystore.pkcs12.legacy -genkeypair -storetype PKCS12 -keystore play/src/androidTest/assets/fixture-tls.p12 -alias fixture \
+            -storepass fixture-only-password -keypass fixture-only-password -keyalg RSA -keysize 2048 -validity 2 -dname "CN=localhost" -ext SAN=dns:localhost
+          # Yalnız testin oynattığı 125 saniyelik boş görüntü
+          command -v ffmpeg >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg; }
+          ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=160x90:rate=8 -t 125 -an -c:v libx264 -pix_fmt yuv420p -movflags +faststart play/src/androidTest/assets/fixture-silent.mp4
+          for deneme in 1 2 3; do
+            if bash ./gradlew --max-workers=2 -p play assembleDebug assembleDebugAndroidTest bundleRelease 2>&1 | tee derleme.log; then break; fi
+            # Yalnız paket deposunun istek sınırında (429) yeniden denenir
+            grep -Eq 'status code 429|HTTP 429|429 Too Many Requests' derleme.log && [ $deneme -lt 3 ] || exit 1
+            sleep $((deneme * 60))
+          done
+          # Öteki denemelerin test APK'ları: aynı kod, başka çalıştırıcı
+          mkdir -p play/build/outputs/apk/probe
+          cp play/build/outputs/apk/androidTest/debug/*.apk gezinme.apk
+          for p in DownJumpProbe HttpLoginProbe PinProbe; do
+            bash ./gradlew --max-workers=2 -p play assembleDebugAndroidTest -PftvTestRunner=$p
+            cp play/build/outputs/apk/androidTest/debug/*.apk play/build/outputs/apk/probe/$p.apk
+          done
+          mv gezinme.apk "$(ls play/build/outputs/apk/androidTest/debug/*.apk)"
+      - name: Paketi denetle
+        run: python3 play/denetle.py "${{ steps.surum.outputs.kod }}" "${{ steps.surum.outputs.ad }}"
+      - uses: actions/upload-artifact@v4
+        with: { name: play-test-apk, path: play/build/outputs/apk, if-no-files-found: error, retention-days: 7 }
+      - uses: actions/upload-artifact@v4
+        with: { name: play-imzasiz-aab, path: play/build/outputs/bundle/release/*.aab, if-no-files-found: error, retention-days: 7 }
+
+  dene:
+    name: dene (${{ matrix.ad }})
+    needs: derle
+    # Sahip beklemeden isterse commit mesajına [denemesiz] yazılır; paket yine derlenir, denetlenir ve imzalanır
+    if: ${{ !contains(github.event.head_commit.message, '[denemesiz]') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { ad: telefon, api: 34, target: google_apis, arch: x86_64, profile: pixel_6, ram: 3072M, script: 'bash play/smoke-entry.sh && bash play/smoke-dpad-355.sh' }
+          - { ad: tv-240, api: 31, target: android-tv, arch: x86, profile: tv_1080p, ram: 2048M, script: 'adb shell cmd connectivity airplane-mode enable && adb shell svc wifi disable && bash play/smoke-tv-355.sh && FTV_DENSITY=240 bash play/smoke-populated-tv-355.sh' }
+          - { ad: tv-320, api: 31, target: android-tv, arch: x86, profile: tv_1080p, ram: 2048M, script: 'adb shell cmd connectivity airplane-mode enable && adb shell svc wifi disable && FTV_DENSITY=320 bash play/smoke-populated-tv-355.sh' }
+          - { ad: zipla, api: 31, target: android-tv, arch: x86, profile: tv_1080p, ram: 2048M, script: 'bash play/smoke-zipla.sh zipla' }
+          - { ad: http, api: 31, target: android-tv, arch: x86, profile: tv_1080p, ram: 2048M, script: 'bash play/smoke-zipla.sh http' }
+          - { ad: yayin, api: 31, target: android-tv, arch: x86, profile: tv_1080p, ram: 2048M, script: 'bash play/smoke-yayin.sh' }
+          - { ad: sifre-telefon, api: 34, target: google_apis, arch: x86_64, profile: pixel_6, ram: 3072M, script: "bash play/smoke-zipla.sh sifre 'telefon 1080x2400 420 0'" }
+          - { ad: sifre-tv, api: 31, target: android-tv, arch: x86, profile: tv_1080p, ram: 2048M, script: "bash play/smoke-zipla.sh sifre 'tv 1920x1080 320 1'" }
+          - { ad: goruntu, api: 31, target: android-tv, arch: x86, profile: tv_1080p, ram: 2048M, script: 'bash play/smoke-zipla.sh goruntu' }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        with: { name: play-test-apk, path: play/build/outputs/apk }
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.target }}
+          arch: ${{ matrix.arch }}
+          profile: ${{ matrix.profile }}
+          ram-size: ${{ matrix.ram }}
+          emulator-boot-timeout: 300
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save
+          script: ${{ matrix.script }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: play-kanit-${{ matrix.ad }}
+          path: |
+            play-tv-screens/
+            /tmp/ftv-populated-result.txt
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # Ekran görüntüleri ve ölçümler küçültülüp <dal>-kanit dalına konur (her koşu öncekinin yerine)
+  kanit:
+    needs: dene
+    if: always() && needs.dene.result != 'skipped' && github.ref != 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { pattern: play-kanit-*, path: kanit }
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -m pip install -q --break-system-packages pillow
+          python3 - <<'PY'
+          import pathlib
+          from PIL import Image
+          for p in pathlib.Path("kanit").rglob("*.png"):
+              try: Image.open(p).convert("RGB").save(p.with_suffix(".jpg"), quality=88)
+              except Exception as e: print(p, e)
+              p.unlink()
+          PY
+          cd kanit; git init -q -b kanit; git add -A
+          git -c user.name=github-actions -c user.email=github-actions@github.com commit -qm "Play denemesi ${{ github.sha }}"
+          git push -qf "https://x-access-token:$GH_TOKEN@github.com/${{ github.repository }}" "HEAD:refs/heads/${{ github.ref_name }}-kanit"
+
+  imzala:
+    needs: [derle, dene]
+    if: ${{ !cancelled() && needs.derle.result == 'success' && (needs.dene.result == 'success' || needs.dene.result == 'skipped') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      AAB: F-TV-${{ needs.derle.outputs.ad }}-PLAY.aab
+      ETIKET: play-v${{ needs.derle.outputs.ad }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: actions/download-artifact@v4
+        with: { name: play-imzasiz-aab, path: imzasiz }
+      - name: Denenen paketi Play yükleme anahtarıyla imzala
+        env:
+          F_TV_PLAY_UPLOAD_P12_B64: ${{ secrets.F_TV_PLAY_UPLOAD_P12_B64 }}
+          F_TV_PLAY_UPLOAD_PASSWORD: ${{ secrets.F_TV_PLAY_UPLOAD_PASSWORD }}
+          FTV_UPLOAD_CERT_SHA256: "274BF145E8A7F9E4F6C2A9F94B68769449BE9A91BDFB2D7BB34A56BDE7402B8B"
+        run: |
+          bash play/imzala.sh imzasiz/*.aab "$PWD/$AAB"
+          python3 - "$AAB" imzasiz/*.aab <<'PY'
+          import sys, zipfile
+          def icerik(f):
+              with zipfile.ZipFile(f) as z:
+                  return {n: z.read(n) for n in z.namelist() if not n.upper().startswith("META-INF/")}
+          assert icerik(sys.argv[1]) == icerik(sys.argv[2]), "İmzalanan paket denenenle aynı değil"
+          PY
+      - uses: actions/upload-artifact@v4
+        with: { name: play-imzali-aab, path: '${{ env.AAB }}', if-no-files-found: error, retention-days: 30 }
+      # "latest" yapılmaz: mağaza dışı F TV'nin güncelleyicisi en son sürümü oradan okur
+      - name: Sürüme koy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MESAJ: ${{ github.event.head_commit.message }}
+        run: |
+          # Henüz teslim edilmemiş aynı numara yalnız "[yenile]" yazılan gönderimle değiştirilir; yoksa numara artırılır
+          if gh release view "$ETIKET" -R "${{ github.repository }}" >/dev/null 2>&1; then
+            case "$MESAJ" in *"[yenile]"*) ;; *) echo "::error::$ETIKET zaten var, sürüm numarasını artır"; exit 1 ;; esac
+            gh release upload "$ETIKET" "$AAB" --clobber -R "${{ github.repository }}"
+            gh api -X PATCH "repos/${{ github.repository }}/git/refs/tags/$ETIKET" -f sha="${{ github.sha }}" -F force=true
+            exit 0
+          fi
+          gh release create "$ETIKET" "$AAB" -R "${{ github.repository }}" --target "${{ github.sha }}" --latest=false \
+            --title "F TV Play ${{ needs.derle.outputs.ad }}" --notes "Google Play Console'a yüklenecek paket (com.fatihkoc.ftvplayer). Telefona doğrudan kurulmaz."

@@ -1,0 +1,23 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-feature android:name="android.software.leanback" android:required="false" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <!-- HTTP yalnız kullanıcının kendi IPTV sunucusu, listesi ve yayınları için (giriş ekranında uyarı gösterilir) -->
+    <application android:label="F TV" android:banner="@drawable/tv_launcher_banner" android:icon="@mipmap/ic_launcher"
+        android:largeHeap="true" android:allowBackup="false" android:usesCleartextTraffic="true"
+        android:theme="@style/AppTheme" android:supportsRtl="true">
+        <activity android:name="com.iptvplayer.app.MainActivity" android:exported="true" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name="com.iptvplayer.app.player.PlayerActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
+            android:exported="false" android:screenOrientation="sensorLandscape" android:theme="@style/PlayerTheme" />
+    </application>
+</manifest>
