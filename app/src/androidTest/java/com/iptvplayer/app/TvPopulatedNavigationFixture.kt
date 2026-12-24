@@ -35,10 +35,14 @@ import java.io.File
 class TvPopulatedNavigationFixture : Instrumentation() {
     private var focused365 = false
     private var broad366 = false
+    private var edge367 = false
+    private var ibrahim367 = false
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         focused365 = arguments?.getString("focused365") == "1"
         broad366 = arguments?.getString("broad366") == "1"
+        edge367 = arguments?.getString("edge367") == "1"
+        ibrahim367 = arguments?.getString("ibrahim367") == "1"
         start()
     }
 
@@ -516,7 +520,11 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         val first=requireNotNull(card(focus))
         check(first.row==2)
         repeat(16-first.item) { focus=key(KeyEvent.KEYCODE_DPAD_RIGHT) }
-        check(card(focus)==CardId(2,16) && focus.labels.none { it == "Fixture Film 2-17" }) { "Could not reach last film: ${focus.focus}" }
+        check(card(focus)==CardId(2,16)) { "Could not reach last film: ${focus.focus}" }
+        screenshotEvidence("genre-row2-film16",focus)
+        val sameRow = focus.filmLabels.filter { (bounds, _) -> bounds.centerY() in requireNotNull(focus.focus).bounds.let { it.top..it.bottom } }
+        sendStatus(2, Bundle().apply { putString("stream", "Row2 film16 actual focus; nearby visible film labels: $sameRow\n") })
+        check(sameRow.none { (bounds,label) -> bounds.right>0 && bounds.left<1920 && label.contains("Fixture Film 2-17") }) { "Seventeenth card physically visible in row2: $sameRow" }
         val last = requireNotNull(focus.focus).bounds
         focus=key(KeyEvent.KEYCODE_DPAD_RIGHT)
         check(focus.focus?.label.orEmpty().contains("Tümünü Gör") && requireNotNull(focus.focus).bounds.bottom<=last.top+5) {
@@ -532,7 +540,10 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         val row3=requireNotNull(card(focus))
         check(row3.row==3) { "DOWN from row2 header skipped rows: $row3" }
         repeat(16-row3.item) { focus=key(KeyEvent.KEYCODE_DPAD_RIGHT) }
-        check(card(focus)==CardId(3,16) && focus.labels.none { it == "Fixture Film 3-17" })
+        check(card(focus)==CardId(3,16))
+        screenshotEvidence("genre-row3-film16",focus)
+        val sameRow3=focus.filmLabels.filter { (bounds,_) -> bounds.centerY() in requireNotNull(focus.focus).bounds.let { it.top..it.bottom } }
+        check(sameRow3.none { (bounds,label) -> bounds.right>0 && bounds.left<1920 && label.contains("Fixture Film 3-17") }) { "Seventeenth card physically visible in row3: $sameRow3" }
         check(key(KeyEvent.KEYCODE_DPAD_RIGHT).focus?.label.orEmpty().contains("Tümünü Gör"))
         check(card(key(KeyEvent.KEYCODE_DPAD_LEFT))==CardId(3,16))
         focus=key(KeyEvent.KEYCODE_DPAD_UP)
@@ -554,6 +565,64 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         val restored=until("return from its own category") { it.focus!=null && it.labels.contains("Oynat") || it.focus?.label.orEmpty().contains("Tümünü Gör") }
         check(restored.focus!=null)
         sendStatus(2,Bundle().apply { putString("stream","One RIGHT from actual last genre film focused its own Tümünü Gör header; two long rows capped at 16, LEFT restored exact last film, UP/DOWN stayed sequential, CENTER opened correct full 20-item category.\n") })
+    }
+
+    private fun testIbrahimHomePin(activity: MainActivity) {
+        lateinit var vm: MainViewModel
+        runOnMainSync { vm=ViewModelProvider(activity)[MainViewModel::class.java]; vm.selectTab(com.iptvplayer.app.ui.Tab.HOME) }
+        catalog(activity)
+        fun homeHero(): Scene {
+            var focus=settledFocus("Ibrahim Home hero")
+            repeat(18) { if(!focus.heroFocused()) focus=key(KeyEvent.KEYCODE_DPAD_UP) }
+            check(focus.heroFocused())
+            return focus
+        }
+        // The absent fixture contains no Eşref Tek. There must never be a made-up card.
+        var absent=homeHero()
+        repeat(3) { absent=key(KeyEvent.KEYCODE_DPAD_DOWN) }
+        check(absent.labels.none { it.contains("Eşref Tek",ignoreCase=true) }) { "Missing catalog title was fabricated" }
+        val firstOriginal=card(absent)
+        check(firstOriginal==CardId(1,1)) { "Original action row did not remain first when title absent: ${absent.focus}" }
+        screenshotEvidence("ibrahim-absent-original-action",absent)
+        runOnMainSync {
+            val original=vm.allSeries.first()
+            val exact=original.copy(name="Eşref Tek", originalName="Esref Tek", url="xtream-series://fixture-a", kind="series")
+            val duplicate=original.copy(name="TR: EŞREF TEK", originalName="Esref Tek", url="xtream-series://fixture-z", kind="series")
+            val unrelated=original.copy(name="Eşref Tek 2",url="archive-series://fixture/other",kind="series")
+            val list=vm.allSeries + duplicate + exact + unrelated
+            state<List<Channel>>(vm,"allSeries").value=list
+            val rows=vm.homeGenres
+            val action=rows.first { it.first=="Aksiyon" }.second
+            val extended=action+(13..20).map { i -> action.first().copy(name="Fixture Film 1-$i",url="https://fixture.invalid/movie/1/$i.mp4") }
+            state<List<Pair<String,List<Channel>>>>(vm,"homeGenresState").value=rows.map { (g,l) -> g to if(g=="Aksiyon") extended+duplicate else l }
+            check(com.iptvplayer.app.Brand.pinRows(vm.homeGenres, vm.allSeries + vm.allFilms).first { it.first=="Aksiyon" }.second.first().url==exact.url)
+        }
+        var focus=homeHero()
+        repeat(3) { focus=key(KeyEvent.KEYCODE_DPAD_DOWN) }
+        check(focus.focus?.label.orEmpty().contains("Eşref Tek",ignoreCase=true)) { "Existing exact catalog title is not first Aksiyon card: ${focus.focus}" }
+        screenshotEvidence("ibrahim-esref-first",focus)
+        focus=key(KeyEvent.KEYCODE_DPAD_RIGHT)
+        check(card(focus)==CardId(1,1)) { "Promoting Eşref Tek dropped the original first film" }
+        repeat(14) { focus=key(KeyEvent.KEYCODE_DPAD_RIGHT) }
+        check(card(focus)==CardId(1,15)) { "Aksiyon preview must contain pin plus 15 original films: ${focus.focus}" }
+        screenshotEvidence("ibrahim-action-film16",focus)
+        focus=key(KeyEvent.KEYCODE_DPAD_RIGHT)
+        check(focus.focus?.label.orEmpty().contains("Tümünü Gör")) { "16th slot right did not focus Aksiyon header" }
+        check(card(key(KeyEvent.KEYCODE_DPAD_LEFT))==CardId(1,15)) { "Header LEFT did not restore slot16" }
+        focus=key(KeyEvent.KEYCODE_DPAD_RIGHT)
+        check(focus.focus?.label.orEmpty().contains("Tümünü Gör"))
+        sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+        var opened=false
+        val deadline=SystemClock.elapsedRealtime()+5000
+        while(!opened && SystemClock.elapsedRealtime()<deadline) {
+            runOnMainSync {
+                opened=vm.openPlaylist?.name=="Aksiyon" && vm.channels.firstOrNull()?.url=="xtream-series://fixture-a" &&
+                    vm.channels.count { it.name.contains("Eşref Tek", ignoreCase=true) }==1 && vm.channels.size==21
+            }
+            if(!opened) SystemClock.sleep(100)
+        }
+        check(opened) { "Full Aksiyon list did not retain promoted title and all originals" }
+        sendStatus(2, Bundle().apply { putString("stream", "IBRAHIM actual HOME: absent title no fabrication, exact existing series first once, all originals retained, 16 slots and own header RIGHT/LEFT, full Aksiyon list verified.\n") })
     }
 
     private fun testFilmTitleVisibility(activity: MainActivity) {
@@ -587,7 +656,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         }
         val deadline = SystemClock.elapsedRealtime() + 5000L
         var view = gridScene()
-        while (view.visible.size < 24 && SystemClock.elapsedRealtime() < deadline) {
+        while (view.visible.keys != (0 until 24).toSet() && SystemClock.elapsedRealtime() < deadline) {
             SystemClock.sleep(125)
             view = gridScene()
         }
@@ -970,6 +1039,16 @@ class TvPopulatedNavigationFixture : Instrumentation() {
     }
 
     private fun testMediaAuthorization(activity: MainActivity) {
+        // The immediately preceding held-logo test intentionally leaves its Settings
+        // overlay open. Close it through a real BACK before testing other routes.
+        sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        var closed = false
+        val closing = SystemClock.elapsedRealtime()+5000
+        while (!closed && SystemClock.elapsedRealtime()<closing) {
+            runOnMainSync { closed = !ViewModelProvider(activity)[MainViewModel::class.java].settingsOpen }
+            if (!closed) SystemClock.sleep(100)
+        }
+        check(closed) { "Settings overlay did not close after physical BACK" }
         val playerClass = com.iptvplayer.app.player.PlayerActivity::class.java
         val media = context.assets.open("fixture-silent.mp4").use { it.readBytes() }
         FixtureProvider(media).use { provider ->
@@ -997,7 +1076,13 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                 }
                 if (!playing) SystemClock.sleep(150)
             }
-            check(playing && provider.acceptedMedia.get() > 0) { "Correct authorized synthetic MP4 did not play" }
+            var playerState = ""; var playerInfo = ""
+            runOnMainSync {
+                val p = playerField.get(ok) as? androidx.media3.exoplayer.ExoPlayer
+                playerState = "state=${p?.playbackState} duration=${p?.duration} position=${p?.currentPosition} error=${p?.playerError?.errorCodeName}"
+                playerInfo = (infoField.get(ok) as android.widget.TextView).text.toString().take(280)
+            }
+            check(playing && provider.acceptedMedia.get() > 0) { "Correct authorized synthetic MP4 did not play: accepted=${provider.acceptedMedia.get()} denied=${provider.deniedMedia.get()} agent=${provider.badAgent.get()} $playerState $playerInfo" }
             runOnMainSync { ok.finish() }; waitForIdleSync(); SystemClock.sleep(400)
             val denied = launch(bad)
             var text = ""
@@ -1010,6 +1095,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             SystemClock.sleep(22000) // old retry/watchdog delays were 15 and 20 seconds.
             check(provider.deniedMedia.get()==1 && provider.fallbackMedia.get()==0 && provider.badAgent.get()==0) { "An explicitly denied stream was retried, changed or used another identity" }
             runOnMainSync { denied.finish() }; waitForIdleSync(); SystemClock.sleep(400)
+            sendStatus(2, Bundle().apply { putString("stream", "Authorized synthetic MP4 actually played; explicit 401 displayed and never retried or switched to fallback/identity, including watchdog period.\n") })
             // Persist two actual M3U lists and activate the second through the TV UI.
             val store = com.iptvplayer.app.data.PlaylistStore(targetContext)
             val root = provider.base.substringBeforeLast('/')
@@ -1048,6 +1134,16 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             runningActivity = activity
             catalog(activity)
             until { it.labels.any { label -> label.contains("Oynat") } && it.focus != null }
+            if (ibrahim367) {
+                testIbrahimHomePin(activity)
+                finish(Activity.RESULT_OK, Bundle().apply { putString("stream","IBRAHIM pin UI passed.\n") })
+                return
+            }
+            if (edge367) {
+                testGenreEndHeader(activity)
+                finish(Activity.RESULT_OK, Bundle().apply { putString("stream","Exact candidate sixteen-card row edges verified.\n") })
+                return
+            }
             if (focused365) {
                 testContinueWatchingDedup(activity)
                 testLogoHomeAndSettings(activity)

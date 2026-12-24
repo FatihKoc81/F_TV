@@ -382,7 +382,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var homeGenresState by mutableStateOf<List<Pair<String, List<Channel>>>>(emptyList())
     var homeGenres: List<Pair<String, List<Channel>>>
         get() = homeGenresState
-        private set(v) { homeGenresState = com.iptvplayer.app.Brand.pinRows(animationOnly(v.map { (g, l) -> g to l.filter { filmRecentEnough(it) && !blocked(it) } }.filter { it.second.isNotEmpty() }), allSeries + allFilms + streamAll) }
+        private set(v) { homeGenresState = animationOnly(v.map { (g, l) -> g to l.filter { filmRecentEnough(it) && !blocked(it) } }.filter { it.second.isNotEmpty() }) }
     /** Sevişme ağırlıklı filmler: yalnız kendi sıralarında (ana sayfada üstten 20. kategori, sahip 2026-12-12). */
     var steamyFilms by mutableStateOf<List<Channel>>(emptyList()); private set
     private var steamyBase: List<Channel> = emptyList()
@@ -703,7 +703,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         streamFilms = b.streamFilms; streamSeries = b.streamSeries
         allFilms = b.allFilms; allSeries = b.allSeries; if (!keepHomeRows) homeSeries = b.allSeries.take(30)
-        val genres = com.iptvplayer.app.Brand.pinRows(animationOnly(b.genres), b.allSeries + b.allFilms + stream)
+        val genres = animationOnly(b.genres)
         freshHome = HomeSnapshot("", b.top, b.home, genres, b.steamy + adultVod, b.allSeries.take(30), b.freeSeries)
         steamyBase = b.steamy; seriesGenres = b.seriesGenres
         if (keepHomeRows) {

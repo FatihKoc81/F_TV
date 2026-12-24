@@ -234,7 +234,7 @@ private fun navHeight(wide: Boolean) = if (wide) 48.dp else 60.dp
 private fun CategoriesPage(vm: MainViewModel, wide: Boolean) {
     // Kategori adları alt alta; dokununca o kategori açılır (sahip 2026-12-12). Katalogdan doğrudan hesaplanır.
     val pad = if (wide) 36.dp else 16.dp
-    val films = remember(vm.allFilms, vm.allSeries) { com.iptvplayer.app.Brand.pinRows(vm.categoryRows(vm.allFilms.filterNot(com.iptvplayer.app.data.Adult::isSteamy)), vm.allSeries + vm.allFilms + vm.streamAll) }
+    val films = remember(vm.allFilms) { vm.categoryRows(vm.allFilms.filterNot(com.iptvplayer.app.data.Adult::isSteamy)) }
     val shows = remember(vm.allSeries, vm.freeSeries) { vm.categoryRows((vm.freeSeries + vm.allSeries).distinctBy { it.url }) }
     val steamy = vm.steamyFilms
     if (films.isEmpty() && shows.isEmpty()) {
@@ -595,12 +595,14 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
     var scrollJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val heroHasFocus = remember { mutableStateOf(false) }
     // İBRAHİM kilidi (sahip 2026-12-15): ekrana çizilen sıralarda da Aksiyon'un ilk kartı Eşref Tek (F TV'de değişiklik yok)
-    val pinnedGenres = remember(vm.homeGenres, vm.allSeries, vm.allFilms) { com.iptvplayer.app.Brand.pinRows(vm.homeGenres, vm.allSeries + vm.allFilms + vm.streamAll) }
-    val pinnedSeries = remember(vm.seriesSections, vm.allSeries) { com.iptvplayer.app.Brand.pinRows(vm.seriesSections, vm.allSeries + vm.streamAll) }
+    val posterVersion = NoPoster.version
+    val pinnedGenres = remember(kind, vm.homeGenres, vm.allSeries, vm.allFilms, posterVersion) {
+        if (kind == Tab.HOME) com.iptvplayer.app.Brand.pinRows(vm.homeGenres, vm.allSeries + vm.allFilms) else vm.homeGenres
+    }
+    val pinnedSeries = vm.seriesSections
     val firstRowHasFocus = remember { mutableStateOf(false) }
     // Hiç afişi kalmayan sıra (sahip 2026-12-19: afişsiz gösterilmez) başlığıyla birlikte kalkar: boş sırada seçilecek kart olmadığı
     // için aşağı basınca sayfa ona kayıp geri dönüyordu (2026-12-23). Afişler sonradan elendikçe NoPoster.version bunu yeniler.
-    val posterVersion = NoPoster.version
     val shownSeries = remember(pinnedSeries, posterVersion) { pinnedSeries.filter { it.second.anyPoster() } }
     val newSeries = remember(vm.freeSeries, posterVersion) { vm.freeSeries.filter { (it.year ?: 0) >= 2015 }.takeIf { it.anyPoster() }.orEmpty() }
     val turkishSeries = remember(vm.freeSeries, posterVersion) { vm.freeSeries.filter { it.language == "tr" }.takeIf { it.size >= 4 && it.anyPoster() }.orEmpty() }
@@ -1191,7 +1193,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
                         }
                     }
                     ExpandRow(genreLabel(genre), list, wide, pad, firstFocus = rowEntry,
-                        onAll = { vm.openGenre(genre) }, verticalEpoch = { verticalEpoch },
+                        onAll = { if (kind == Tab.HOME) vm.openAll(genreLabel(genre), list) else vm.openGenre(genre) }, verticalEpoch = { verticalEpoch },
                         onRowHandle = { handle ->
                             if (handle != null) genreLeafTargets[key] = handle
                             else genreLeafTargets.remove(key)
