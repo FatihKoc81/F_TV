@@ -587,7 +587,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         }
         val deadline = SystemClock.elapsedRealtime() + 5000L
         var view = gridScene()
-        while (view.visible.size < 24 && SystemClock.elapsedRealtime() < deadline) {
+        while (view.visible.keys != (0 until 24).toSet() && SystemClock.elapsedRealtime() < deadline) {
             SystemClock.sleep(125)
             view = gridScene()
         }
