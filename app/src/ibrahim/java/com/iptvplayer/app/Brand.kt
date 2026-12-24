@@ -46,12 +46,14 @@ object Brand {
 
     fun pinRows(rows: List<Pair<String,List<Channel>>>, all: List<Channel>): List<Pair<String,List<Channel>>> {
         if (rows.none { isPinRow(it.first) }) return rows
-        val rowMatches = rows.asSequence().filter { isPinRow(it.first) }.flatMap { it.second.asSequence() }.filter(::isPin).toList()
-        val selected = (rowMatches + matchesIn(all)).distinctBy { it.url }.filter(::usable)
-            .minWithOrNull(compareBy<Channel>({ rank(it) }, { it.url })) ?: return rows
+        // Only the live catalog can attest the old synthetic fallback or a real
+        // matching item, not a previous rendered snapshot. Never persist or invent it.
+        val confirmed = matchesIn(all).distinctBy { it.url }.filter(::usable)
+        val selected = confirmed.minWithOrNull(compareBy<Channel>({ rank(it) }, { it.url }))
         return rows.map { (name, contents) ->
             if (!isPinRow(name)) name to contents
-            else name to (listOf(selected) + contents.filterNot { it.url == selected.url || isPin(it) })
+            else if (selected != null) name to (listOf(selected) + contents.filterNot { it.url == selected.url || isPin(it) })
+            else name to contents.filterNot { isPin(it) && it.url.startsWith("primevideo://tmdb337372|") }
         }
     }
 }

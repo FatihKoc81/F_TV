@@ -12,6 +12,9 @@ class BrandTest {
         val rows=listOf("Aksiyon" to listOf(f("A"),f("Eşref Tek 2"),f("B")),"Dram" to listOf(f("C")))
         assertEquals(rows,Brand.pinRows(rows,listOf(series("Eşref Tek 2","wrong"))))
         assertEquals(rows,Brand.pinRows(rows,emptyList()))
+        val old=Channel(name="Eşref Tek",url="primevideo://tmdb337372|https://fixture.invalid/fallback",kind="show",logo="https://fixture.invalid/poster.png")
+        val cached=listOf("Aksiyon" to (listOf(old)+rows[0].second),rows[1])
+        assertEquals(rows,Brand.pinRows(cached,emptyList()))
     }
     @Test fun promoteOneExactActualTitleWithoutDiscardingOtherFilms() {
         val a=f("A"); val b=f("B"); val c=f("Eşref Tek 2")

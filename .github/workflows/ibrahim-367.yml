@@ -7,7 +7,7 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: ibrahim-367
+  group: ibrahim-367-current-catalog
   cancel-in-progress: true
 env:
   VERSION: '367'

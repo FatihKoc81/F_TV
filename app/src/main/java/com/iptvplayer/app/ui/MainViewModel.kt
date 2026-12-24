@@ -711,7 +711,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             // değişmez: her sıranın kayıtlı kartları önde kalır, yeni gelenler arkaya eklenir ("Tümü" tam listeyi açar)
             fun keep(old: List<Channel>, new: List<Channel>) = (old + new).distinctBy { it.url }
             val byName = genres.toMap()
-            homeGenres = homeGenres.map { (g, l) -> g to keep(l, byName[g].orEmpty()) } + genres.filter { (g, _) -> homeGenres.none { it.first == g } }
+            homeGenres = homeGenres.map { (g, l) ->
+                // Prior İBRAHİM builds put a synthetic fallback in the cached action row,
+                // sometimes discarding its original first entry. Use the real catalog order
+                // for that old pinned row when data arrives; the new Home pin is visual only.
+                val oldPin = com.iptvplayer.app.BuildConfig.FLAVOR == "ibrahim" && g == "Aksiyon" && l.firstOrNull()?.let { c ->
+                    c.url.startsWith("primevideo://tmdb337372|") || c.name.replace(" ", "").lowercase(java.util.Locale("tr")) in setOf("eşreftek", "esreftek")
+                } == true
+                g to (if (oldPin) byName[g]?.takeIf { it.isNotEmpty() } ?: l else keep(l, byName[g].orEmpty()))
+            } + genres.filter { (g, _) -> homeGenres.none { it.first == g } }
             steamyFilms = keep(steamyFilms, steamyBase + adultVod); freeSeries = keep(freeSeries, b.freeSeries)
         } else {
             steamyFilms = steamyBase + adultVod; topFilms = b.top; homeFilms = b.home; homeGenres = genres; freeSeries = b.freeSeries
