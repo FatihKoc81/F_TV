@@ -609,7 +609,9 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         runOnMainSync { vm.selectTab(com.iptvplayer.app.ui.Tab.FILMS) }; waitForIdleSync(); SystemClock.sleep(350)
         runOnMainSync { vm.selectTab(com.iptvplayer.app.ui.Tab.HOME) }; waitForIdleSync(); SystemClock.sleep(350)
         focus=homeHero()
-        repeat(3) { focus=key(KeyEvent.KEYCODE_DPAD_DOWN) }
+        // Continue Watching may be reloaded from actual persisted history on a new Home route;
+        // stop at the real action card, not a fixed number of DOWNs.
+        repeat(5) { if (!focus.focus?.label.orEmpty().contains("Eşref Tek",ignoreCase=true)) focus=key(KeyEvent.KEYCODE_DPAD_DOWN) }
         check(focus.focus?.label.orEmpty().contains("Eşref Tek",ignoreCase=true)) { "Fresh Home: existing exact catalog title is not first Aksiyon card: ${focus.focus}" }
         screenshotEvidence("ibrahim-esref-first",focus)
         focus=key(KeyEvent.KEYCODE_DPAD_RIGHT)

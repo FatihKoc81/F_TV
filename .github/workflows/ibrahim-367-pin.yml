@@ -1,4 +1,4 @@
-name: İBRAHİM 367 exact signed candidate Home pin verification
+name: İBRAHİM 367 exact signed Home pin and header verification
 on:
   push:
     branches: [verify/ibrahim-367]
