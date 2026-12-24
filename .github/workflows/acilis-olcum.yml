@@ -4,7 +4,7 @@ name: Açılış süresi ölçümü
 on:
   workflow_dispatch:
   push:
-    branches: ['claude/ftv-368']
+    branches: ['claude/ftv-368', 'claude/ftv-368-birim']
 permissions:
   contents: write
 concurrency:
@@ -53,7 +53,7 @@ jobs:
         with: { name: ftv-368, path: cikti, retention-days: 7 }
   olc:
     needs: derle
-    if: always()
+    if: always() && github.ref_name == 'claude/ftv-368'
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     env: { GH_TOKEN: '${{ github.token }}' }

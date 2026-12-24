@@ -401,7 +401,7 @@ class PlayerControlsShot {
     @Test
     fun errorScreen() {
         val x = com.iptvplayer.app.data.XtreamSource
-        val (t, d) = x.explainDenial(x.AccountInfo(accepted = false), "IPTV hesabım")
+        val (t, d) = x.explainDenial(com.iptvplayer.app.data.XtreamSource.AccountInfo(accepted = false), "IPTV hesabım")
         var retried = 0
         val st = com.iptvplayer.app.player.ControlsState().apply {
             title = "Euphoria"; hasNext = true; error = com.iptvplayer.app.player.PlayError(t, d, "Hata kodu: HTTP 401")
