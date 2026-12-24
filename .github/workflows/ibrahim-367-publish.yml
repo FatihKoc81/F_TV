@@ -1,0 +1,64 @@
+name: Publish verified İBRAHİM 1.0.367 only
+on:
+  push:
+    branches: [verify/ibrahim-367]
+    paths: ['.github/workflows/ibrahim-367-publish.yml']
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: ibrahim-367-publish
+  cancel-in-progress: false
+env:
+  GH_TOKEN: ${{ github.token }}
+  SOURCE: 9bd5e00815a4977f95c6b0fe5c21298c0ea01e40
+  CERT: 67f222c237763bc8fcbd29d5ed3c8714b7ac5b8f67b695258b938d725748b604
+  EXPECTED_SHA: 10ba991756f8b44f8d987f092ed0de59da7164e5defbe8be1ddff3938983ffcf
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: android-actions/setup-android@v3
+        with: { packages: 'platform-tools platforms;android-35 build-tools;35.0.0' }
+      - name: Verify exact signed candidate and independent real-emulator gates
+        run: |
+          set -euo pipefail
+          git diff --quiet "$SOURCE" HEAD -- app/src/main app/src/ibrahim app/src/ftv app/build.gradle.kts gradle
+          for id in 159119196621 159122118025 159122118134 159122118190 159122118215 159127325482; do
+            test "$(gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$id" --jq .conclusion)" = success
+          done
+          # Broad prior phases passed; independent fresh edge verification
+          # replaced the broad fixture's deliberately rejected-poster query.
+          gh run view 51488806989 --job 159122118250 --log -R "$GITHUB_REPOSITORY" > "$RUNNER_TEMP/broad.log"
+          for phrase in 'Eight equal visible cards, numbered 1–20, half-width TOP 1000 FİLM' 'TV movie catalogue verified: exact 8x3, symmetric measured gaps' 'TV category grid verified: 8 columns, 3 fully visible rows' 'TV FILMS six physical DOWN moves never bounced upward' 'TV SERIES six physical DOWN moves never bounced upward' 'IPTV-only series DOWN and held DOWN never returned to earlier row'; do
+            grep -Fq "$phrase" "$RUNNER_TEMP/broad.log"
+          done
+          mkdir -p verified
+          gh run download 51488806989 -n IBRAHIM-367-signed -D verified -R "$GITHUB_REPOSITORY"
+          test "$(cat verified/evidence/source.txt)" = "$SOURCE"
+          printf '%s  %s\n' "$EXPECTED_SHA" verified/IBRAHIM.apk | sha256sum --check
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          "$BT/apksigner" verify --print-certs verified/IBRAHIM.apk > "$RUNNER_TEMP/cert.txt"
+          grep -Fiqx "Signer #1 certificate SHA-256 digest: $CERT" "$RUNNER_TEMP/cert.txt"
+          ! grep -Fq 'Signer #2' "$RUNNER_TEMP/cert.txt"
+          "$BT/aapt" dump badging verified/IBRAHIM.apk > "$RUNNER_TEMP/manifest.txt"
+          grep -Fq "package: name='com.iptvplayer.ibrahim' versionCode='367' versionName='1.0.367'" "$RUNNER_TEMP/manifest.txt"
+          grep -Fq "application-label:'İBRAHİM'" "$RUNNER_TEMP/manifest.txt"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = v1.0.367
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq '[.[]|select(.tag_name|startswith("ibrahim-"))][0].tag_name')" = ibrahim-v1.0.362
+          ! gh release view ibrahim-v1.0.367 -R "$GITHUB_REPOSITORY"
+      - name: Publish only existing distinct İBRAHİM channel; no Latest change
+        run: |
+          set -euo pipefail
+          gh release create ibrahim-v1.0.367 verified/IBRAHIM.apk --target "$SOURCE" --title "İBRAHİM 1.0.367" --latest=false -R "$GITHUB_REPOSITORY" --notes "F TV normal 1.0.367 ile aynı TV ve telefon işlevleri. Tek fark: Ana Sayfa Aksiyon sırasında katalogda gerçekten bulunan Eşref Tek ilk kart olarak gösterilir; bulunmazsa sahte yayın oluşturulmaz. Önceki İBRAHİM 362 imzası ve güncelleme kanalı korunur. F TV normal, Test ve Google Play değişmemiştir."
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = v1.0.367
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq '[.[]|select(.tag_name|startswith("ibrahim-"))][0].tag_name')" = ibrahim-v1.0.367
+          for i in $(seq 1 12); do
+            digest="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/ibrahim-v1.0.367" --jq '.assets[]|select(.name=="IBRAHIM.apk")|.digest')"
+            if [ "$digest" = "sha256:$EXPECTED_SHA" ]; then break; fi
+            sleep 2
+          done
+          test "$digest" = "sha256:$EXPECTED_SHA"
