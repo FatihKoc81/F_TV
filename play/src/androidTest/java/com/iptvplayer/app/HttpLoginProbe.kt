@@ -28,7 +28,9 @@ import java.util.concurrent.ConcurrentLinkedQueue
 class HttpLoginProbe : Instrumentation() {
     private var suffix = ""
     private var known = true
-    override fun onCreate(arguments: Bundle?) { super.onCreate(arguments); suffix = arguments?.getString("suffix") ?: ""; known = arguments?.getString("adlar") != "bilinmeyen"; start() }
+    private var bare = false
+    private var again = false
+    override fun onCreate(arguments: Bundle?) { super.onCreate(arguments); suffix = arguments?.getString("suffix") ?: ""; known = arguments?.getString("adlar") != "bilinmeyen"; bare = arguments?.getString("yalin") == "1"; again = arguments?.getString("mode") == "yeniden"; start() }
     private fun say(text: String) = sendStatus(2, Bundle().apply { putString("stream", text + "\n") })
 
     private val requests = ConcurrentLinkedQueue<String>()
@@ -121,14 +123,32 @@ class HttpLoginProbe : Instrumentation() {
         s.recycle()
     }
 
+    private val snapshot by lazy { File(targetContext.filesDir, "home_snapshot.bin") }
+
+    /** İkinci açılış: hesap durur, kayıtlı ana sayfa gelir (1.0.367 ile aynı), sunucu kapalıyken de filmler görünür. */
+    private fun reopen() {
+        check(snapshot.exists()) { "Kayıtlı ana sayfa yok" }
+        val start = SystemClock.uptimeMillis()
+        val activity = startActivitySync(Intent(targetContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        val vm = ViewModelProvider(activity)[MainViewModel::class.java]
+        wait("İkinci açılışta ana sayfa", 60_000) { if (vm.catalogReady && vm.topFilms.size >= 10) true else null }
+        val ms = SystemClock.uptimeMillis() - start
+        wait("Listenin arkada işlenmesi", 60_000) { if (!vm.browseLoading && vm.allFilms.size == 12) true else null }
+        SystemClock.sleep(2500)
+        check(!has("KENDİ YAYINLARIN") && vm.topFilms.size >= 10 && vm.topFilms.map { it.url }.distinct().size == vm.topFilms.size) { "İkinci açılışta ana sayfa bozuk" }
+        shot("http-ikinci-acilis")
+        finish(Activity.RESULT_OK, Bundle().apply { putString("stream", "IKINCI ACILIS TAMAM ($ms ms)\n") })
+    }
+
     override fun onStart() {
         try {
+            if (again) return reopen()
             servers()
             val activity = startActivitySync(Intent(targetContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
             SystemClock.sleep(3000)
             runOnMainSync { ViewModelProvider(activity)[MainViewModel::class.java].selectTab(Tab.LISTS) }
             press("M3U listesi ekle")
-            type(0, "fixture-user"); type(1, "fixture-pass"); type(2, base)
+            type(0, "fixture-user"); type(1, "fixture-pass"); type(2, if (bare) base.removePrefix("http://") else base)
             wait("HTTP uyarısı") { if (has("HTTP bağlantısı şifrelenmez")) true else null }
             wait("HTTP düğmesi") { if (has("HTTP ile giriş yap")) true else null }
             SystemClock.sleep(2500)
@@ -143,6 +163,7 @@ class HttpLoginProbe : Instrumentation() {
             say("HTTP GİRİŞ TAMAM: hesap ve ${films.size} film geldi")
             val vm = ViewModelProvider(activity)[MainViewModel::class.java]
             wait("Kataloğun hazırlanması", 90_000) { if (!vm.browseLoading && vm.allFilms.size == 12) true else null }
+            wait("Ana sayfanın sonraki açılış için kaydı") { if (snapshot.exists()) true else null }
             runOnMainSync { vm.message = null; vm.selectTab(Tab.HOME) }
             SystemClock.sleep(4000)
             val matched = vm.topFilms.count { it.votes != null && it.backdrop != null }

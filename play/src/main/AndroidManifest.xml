@@ -4,7 +4,7 @@
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <!-- HTTP yalnız kullanıcının kendi IPTV sunucusu, listesi ve yayınları için (giriş ekranında uyarı gösterilir) -->
     <application android:label="F TV" android:banner="@drawable/tv_launcher_banner" android:icon="@mipmap/ic_launcher"
-        android:allowBackup="false" android:usesCleartextTraffic="true"
+        android:largeHeap="true" android:allowBackup="false" android:usesCleartextTraffic="true"
         android:theme="@style/AppTheme" android:supportsRtl="true">
         <activity android:name="com.iptvplayer.app.MainActivity" android:exported="true" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation">
             <intent-filter>

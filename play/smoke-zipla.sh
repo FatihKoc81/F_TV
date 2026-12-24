@@ -18,9 +18,14 @@ elif [ "$1" = http ]; then
   while read -r ad boyut yogunluk; do
     adb shell wm size "$boyut" </dev/null; adb shell wm density "$yogunluk" </dev/null; sleep 4; fresh </dev/null
     ADLAR=bilinen; [ "$ad" = tv-genis ] && ADLAR=bilinmeyen
-    adb shell am instrument -w -e suffix "-$ad" -e adlar $ADLAR $T </dev/null | tee "$OUT/http-$ad.txt"
+    YALIN=0; [ "$ad" = telefon-dik ] && YALIN=1
+    adb shell am instrument -w -e suffix "-$ad" -e adlar $ADLAR -e yalin $YALIN $T </dev/null | tee "$OUT/http-$ad.txt"
     pull </dev/null
     grep -q 'HTTP DENEMESI TAMAM' "$OUT/http-$ad.txt" || { echo "HTTP TESTİ GEÇMEDİ ($ad)"; RC=1; }
+    adb shell am force-stop $PKG </dev/null
+    adb shell am instrument -w -e mode yeniden -e suffix "-$ad" $T </dev/null | tee -a "$OUT/http-$ad.txt"
+    pull </dev/null
+    grep -q 'IKINCI ACILIS TAMAM' "$OUT/http-$ad.txt" || { echo "İKİNCİ AÇILIŞ GEÇMEDİ ($ad)"; RC=1; }
   done <<'L'
 tv 1920x1080 320
 tv-genis 1920x1080 240

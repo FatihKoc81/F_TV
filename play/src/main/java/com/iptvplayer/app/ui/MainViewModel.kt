@@ -21,6 +21,8 @@ import com.iptvplayer.app.data.Playlist
 import com.iptvplayer.app.data.PlaylistStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -298,6 +300,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Oynatıcıdan dönünce son izlenenleri ve bozuk listesini tazele. */
     fun refreshWatchState() {
+        cwFor = null
         recentChannels = store.recentChannels().filterNot { com.iptvplayer.app.data.FreeSource.isFree(it.url) || hiddenStream(it) }
         recent = store.recent()
         broken = store.broken()
@@ -509,7 +512,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun saveHomeSnapshot() {
         val h = freshHome ?: return
-        if (h.top.isEmpty()) return
+        if (h.top.isEmpty()) { withContext(Dispatchers.IO) { homeSnapshotFile().delete() }; return }
         val snap = HomeSnapshot(homeSnapshotKey(), ArrayList(h.top.take(1000)), ArrayList(h.home.take(30)),
             ArrayList(h.genres.map { (g, l) -> g to ArrayList(l.take(40)) }), ArrayList(h.steamy.take(40)),
             ArrayList(h.series.take(30)), ArrayList(h.freeSeries.take(200)))
@@ -634,10 +637,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun seriesName(n: String) = n.substring(0, EPISODE.find(n)?.range?.first ?: n.length)
         .replace(RX_SEASON_TAIL, "").trim().trimEnd('|', '-', '–', ':', '.', ' ').trim()
 
+    private var catalogJob: kotlinx.coroutines.Job? = null
+
     private fun reloadIptvCatalog() {
+        val before = catalogJob
         browseLoading = true // liste eklenince ana sayfa "liste ekle" yerine yükleniyor gösterir
-        viewModelScope.launch {
-            try { withContext(Dispatchers.IO) { loadIptvCatalog() }; composeCatalogNow() }
+        catalogJob = viewModelScope.launch {
+            before?.cancelAndJoin() // eski listelerle hesaplanan ana sayfa yenisinin üstüne yazılmasın
+            // Listeler değişti: kayıtlı ana sayfa ve yerinde tutulan eski kartlar bırakılır
+            homeSnapshotShown = false; keepHomeRows = false; catalogTimedOut = false; browseLoading = true
+            try { withContext(lowPrio) { loadIptvCatalog() }; composeCatalogNow(); saveHomeSnapshot() }
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (_: Exception) { message = "Listelerin içeriği hazırlanamadı." }
             finally { browseLoading = false; catalogReady = true }
@@ -818,7 +827,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var searchQuery by mutableStateOf("")
     /** Artınca arama ekranı sesli aramayı başlatır (kumandadaki mikrofon tuşu, 🎤 düğmesi). */
     var voiceTick by mutableStateOf(0)
-    fun startVoiceSearch() { searchOpen = true }
+    fun startVoiceSearch() { searchOpen = true; voiceTick++ }
     var browseLoading by mutableStateOf(false); private set
     /** Katalog bir kez yüklendi (başarılı ya da değil): ana sayfa ondan önce ara görüntü göstermez. */
     var catalogReady by mutableStateOf(false); private set
@@ -863,11 +872,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val rc = recentChannels
         if (rc === cwFor) return cwList
         cwFor = rc
-        cwList = rc.filter { c ->
+        val owners = store.recentSeriesByUrl()
+        val eligible = rc.filter { c ->
             !c.isSeries && c.kind != "live" && !c.url.startsWith(ArchiveSource.SCHEME) &&
-                (c.isVod || c.kind == "movie" || looksVod(c.url) || store.recentSeries(c.url) != null) &&
+                (c.isVod || c.kind == "movie" || looksVod(c.url) || owners[c.url] != null) &&
                 (store.watchedFraction(c.url) ?: 0f) < 1f
         }
+        // Keep the newest actual resumable episode/movie object and its URL,
+        // so ContinueQueue and the saved playback position remain untouched.
+        cwList = com.iptvplayer.app.data.ContinueWatchingIdentity.uniqueNewest(eligible, owners)
         return cwList
     }
 
@@ -915,13 +928,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (browseLoading) return
         if (playlists.isEmpty()) { catalogReady = true; return }
         browseLoading = true
-        viewModelScope.launch {
+        catalogJob = viewModelScope.launch {
             try {
-                withContext(Dispatchers.IO) { loadIptvCatalog() }
-                composeCatalogNow()
+                // Son açılışın ana sayfası hemen gösterilir, liste arkada işlenip yerine konur (F TV 1.0.367 ile aynı)
+                if (loadHomeSnapshot()) catalogReady = true
+                var failed = false
+                val iptv = async { runCatching { withContext(lowPrio) { loadIptvCatalog() } }.onFailure { failed = it !is kotlinx.coroutines.CancellationException } }
+                val inTime = kotlinx.coroutines.withTimeoutOrNull(90_000) { iptv.await() } != null
+                // 90 sn'de gelmediyse ana sayfa neden ve seçenek gösterir; yükleme arkada sürer
+                if (!inTime && !homeSnapshotShown) catalogTimedOut = true
+                iptv.await()
+                ensureActive()
+                homeSnapshotShown = false
+                composeCatalogNow(); saveHomeSnapshot(); keepHomeRows = true
+                if (failed) message = "Listelerin içeriği hazırlanamadı."
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
               catch (_: Exception) { message = "Listelerin içeriği hazırlanamadı." }
-            finally { browseLoading = false; catalogReady = true }
+            finally { homeSnapshotShown = false; catalogTimedOut = false; browseLoading = false; catalogReady = true }
         }
     }
 
@@ -1114,7 +1137,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // Xtream biçimli M3U adresi: filmler/diziler için Xtream olarak eklemeyi dene, olmazsa M3U olarak devam et
         val x = com.iptvplayer.app.data.XtreamSource.fromM3uUrl(source)
         if (x != null) {
-            val ok = runCatching { store.add(name.ifBlank { "IPTV hesabım" }, x) }.getOrNull()
+            val ok = try { store.add(name.ifBlank { "IPTV hesabım" }, x) }
+                catch (denied: com.iptvplayer.app.data.XtreamSource.AccessDeniedException) { throw denied }
+                catch (_: Exception) { null }
             if (ok != null) {
                 playlists = store.playlists()
                 reloadIptvCatalog()

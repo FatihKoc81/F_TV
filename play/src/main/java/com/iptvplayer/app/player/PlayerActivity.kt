@@ -60,12 +60,11 @@ class PlayerActivity : ComponentActivity() {
     private var index = 0
     private var triedAsHls = false
     private var altIndex = 0
-    // Oynatıcı kimliği (sahip 2026-12-14, TV'de HTTP 401; XP Player aynı TV'de açıyor): film listesinde olduğu gibi sunucunun
-    // kabul ettiği kimlik kullanılır, reddederse sıradaki denenir; işe yarayan cihazda saklanır
-    private var uaIndex = 0
-    private fun agents(ch: Channel): List<String> = listOfNotNull(
-        ch.userAgent, getSharedPreferences("player", MODE_PRIVATE).getString("ua", null), XtreamSource.agent,
-    ).plus(XtreamSource.AGENTS).distinct()
+    // Use the same truthful identity for account and media access. Do not rotate
+    // identities or alternate URLs in response to access control.
+    private var accessRejected = false
+    private var playGeneration = 0L
+    private var accountStatusJob: Job? = null
     private val store by lazy { PlaylistStore(this) }
     private val handler = Handler(Looper.getMainLooper())
     private val hideInfo = Runnable { info.visibility = View.GONE }
@@ -169,6 +168,8 @@ class PlayerActivity : ComponentActivity() {
         player?.let { if (!it.isCurrentMediaItemLive) resumeMs = it.currentPosition }
         stopDub()
         handler.removeCallbacks(watchdog)
+        accountStatusJob?.cancel()
+        playGeneration++
         player?.release()
         player = null
         handler.removeCallbacks(hideInfo)
@@ -581,7 +582,10 @@ class PlayerActivity : ComponentActivity() {
         showControls()
         triedAsHls = false
         altIndex = 0
-        uaIndex = 0
+        accessRejected = false
+        playGeneration++
+        accountStatusJob?.cancel()
+        handler.removeCallbacks(watchdog)
         resumeMs = 0
         emptyChecked = false
         retried = false
@@ -650,7 +654,7 @@ class PlayerActivity : ComponentActivity() {
         val p = player ?: return
         val headers = buildMap { ch.referrer?.let { put("Referer", it) } }
         val http = DefaultHttpDataSource.Factory()
-            .setUserAgent(agents(ch).getOrElse(uaIndex) { PlaylistStore.USER_AGENT })
+            .setUserAgent(if (XtreamSource.accountFromStreamUrl(playUrl) != null) XtreamSource.USER_AGENT else ch.userAgent ?: XtreamSource.USER_AGENT)
             .setAllowCrossProtocolRedirects(playUrl.startsWith("http://", true)) // HTTPS yayın şifresiz adrese düşürülmez
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(20_000)
@@ -658,7 +662,16 @@ class PlayerActivity : ComponentActivity() {
         val item = MediaItem.Builder().setUri(playUrl).apply {
             if (forceHls || playUrl.contains(".m3u8", ignoreCase = true)) setMimeType(MimeTypes.APPLICATION_M3U8)
         }.build()
-        val source = DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http)).createMediaSource(item)
+        val policy = object : androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy() {
+            override fun getRetryDelayMsFor(loadErrorInfo: androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+                val denied = generateSequence<Throwable>(loadErrorInfo.exception) { it.cause }
+                    .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
+                    .any { XtreamSource.isAccessDenied(it.responseCode) }
+                return if (denied) androidx.media3.common.C.TIME_UNSET else super.getRetryDelayMsFor(loadErrorInfo)
+            }
+        }
+        val source = DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http))
+            .setLoadErrorHandlingPolicy(policy).createMediaSource(item)
         p.setMediaSource(source)
         p.prepare()
         if (!reached && pendingStart > 0) p.seekTo(pendingStart)
@@ -671,6 +684,7 @@ class PlayerActivity : ComponentActivity() {
     private var retried = false
     private val watchdog = Runnable {
         val p = player ?: return@Runnable
+        if (accessRejected) return@Runnable
         // 2026-12-19 (sahip: "asla donmasın"): açılmadan önce süre bilinmediği için her yayın "canlı" görünüyor ve bekçi hiç
         // çalışmıyordu; artık canlı kanalda da açılmayan yayın yeniden denenir
         if (p.playbackState == Player.STATE_READY || p.playbackState == Player.STATE_ENDED) return@Runnable
@@ -731,6 +745,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun reconnect(msg: String) {
+        if (accessRejected) return
         val p = player ?: return
         val ch = channels.getOrNull(index) ?: return
         // Art arda denemeler hızlıyken ilk 6'sı hemen, sonra 30 sn arayla sürer: yayın kalıcı olarak donuk kalmaz
@@ -746,7 +761,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun armWatchdog() {
         handler.removeCallbacks(watchdog)
-        handler.postDelayed(watchdog, 20_000)
+        if (!accessRejected) handler.postDelayed(watchdog, 20_000)
     }
 
     /** Hata kodunun Türkçe nedeni (TV'de yalnız "ERROR_CODE…" görünüyordu). */
@@ -754,18 +769,14 @@ class PlayerActivity : ComponentActivity() {
         generateSequence(e.cause) { it.cause }.filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
             .firstOrNull()?.responseCode ?: 0
 
-    // IPTV sağlayıcısı önceki bağlantıyı (telefon) bir süre tutup yeni cihazı reddeder (sahip 2026-12-14, TV'de HTTP hatası):
-    // film bozuk sayılmaz, 15 sn arayla en çok 8 kez (2 dk) kendiliğinden yeniden denenir
-    private var rejectTries = 0
-    private var accountNote: String? = null
-    private fun isReject(code: Int) = code == 401 || code == 403 || code == 429 || code == 456 || code == 458 || code == 509 || code in 500..599
+    private fun isReject(code: Int) = XtreamSource.isAccessDenied(code) || code in 500..599
 
     private fun explainError(e: PlaybackException): String {
         val http = httpCode(e)
         val ssl = generateSequence(e.cause) { it.cause }.any { it is javax.net.ssl.SSLException }
         return when {
-            http == 401 || http == 403 || http == 458 || http == 509 || http == 456 ->
-                "IPTV sunucusu bu cihazı reddetti (HTTP $http). Hesap aynı anda tek cihaza izin veriyor olabilir; telefonda film açıksa kapatıp birkaç dakika bekle."
+            XtreamSource.isAccessDenied(http) ->
+                "IPTV sunucusu bu yayına erişimi reddetti (HTTP $http). Hesap bilgilerini ve sağlayıcı erişim koşullarını kontrol et. Bağlantı sınırı ayrıca doğrulanmadıkça kesin sebep bilinmiyor."
             http == 404 || http == 410 -> "Film sunucuda yok (HTTP $http)."
             http > 0 -> "Sunucu hata verdi (HTTP $http)."
             ssl -> "Güvenli bağlantı kurulamadı (cihazın Android sürümü eski olabilir)."
@@ -801,30 +812,21 @@ class PlayerActivity : ComponentActivity() {
                 return
             }
             val code = httpCode(error)
-            if (isReject(code) && uaIndex + 1 < agents(ch).size) {
-                uaIndex++
-                showInfo("${ch.name}\nSunucu reddetti (HTTP $code), başka oynatıcı kimliği deneniyor (${uaIndex + 1}/${agents(ch).size})…")
-                triedAsHls = false
-                prepare(ch, forceHls = false)
-                return
-            }
-            if (isReject(code) && rejectTries < 8) {
-                rejectTries++
-                val msg = "${ch.name}\nIPTV sunucusu bağlantı vermiyor (HTTP $code).\n15 sn sonra yeniden deneniyor ($rejectTries/8)…"
-                showInfo(msg + (accountNote?.let { "\n$it" } ?: ""), sticky = true)
-                if (accountNote == null) lifecycleScope.launch {
-                    val note = withContext(Dispatchers.IO) { XtreamSource.accountStatus(cur) } ?: return@launch
-                    accountNote = note
-                    // Süresi dolmuş / kapatılmış hesap (sahip 2026-12-14: TV'deki hesap "Expired"): yeniden denemek boşuna
-                    if (!note.startsWith("Hesap: Active")) {
-                        rejectTries = 99
-                        if (channels.getOrNull(index) == ch) showInfo("${ch.name}\nBu cihazdaki IPTV hesabı geçersiz: $note\n" +
-                            "Ayarlar'dan süresi dolan hesabı silip güncel hesabı (sunucu, kullanıcı adı, şifre) ekle.", sticky = true)
-                        return@launch
-                    }
-                    if (channels.getOrNull(index) == ch && rejectTries > 0) showInfo("$msg\n$note", sticky = true)
+            if (XtreamSource.isAccessDenied(code)) {
+                // Stop on the provider's explicit denial. No player-identity
+                // rotation, authentication replay, alternate stream or watchdog retry.
+                accessRejected = true
+                handler.removeCallbacks(watchdog)
+                handler.removeCallbacks(hideInfo)
+                val generation = playGeneration
+                val msg = "${ch.name}\nYayın açılamadı: ${explainError(error)}\n(${error.errorCodeName})"
+                showInfo(msg, sticky = true)
+                accountStatusJob?.cancel()
+                accountStatusJob = lifecycleScope.launch {
+                    val note = withContext(Dispatchers.IO) { XtreamSource.accountStatus(cur) }
+                    if (note != null && player != null && playGeneration == generation && accessRejected)
+                        showInfo("$msg\n$note", sticky = true)
                 }
-                handler.postDelayed({ if (player != null && channels.getOrNull(index) == ch && rejectTries <= 8) { triedAsHls = false; uaIndex = 0; prepare(ch, forceHls = false) } }, 15_000)
                 return
             }
             // Bu adres bozuk: işaretle, sıradaki yedek yayına geç (sunucu reddi bozukluk sayılmaz)
@@ -836,7 +838,7 @@ class PlayerActivity : ComponentActivity() {
                 prepare(ch, forceHls = false)
                 return
             }
-            showInfo("${ch.name}\nYayın açılamadı: ${explainError(error)}\n(${error.errorCodeName})" + (accountNote?.let { "\n$it" } ?: "") + if (!dubMode) "\nYUKARI/AŞAĞI ile başka kanala geç" else "", sticky = true)
+            showInfo("${ch.name}\nYayın açılamadı: ${explainError(error)}\n(${error.errorCodeName})" + if (!dubMode) "\nYUKARI/AŞAĞI ile başka kanala geç" else "", sticky = true)
         }
 
         override fun onPlaybackStateChanged(state: Int) {
@@ -846,8 +848,6 @@ class PlayerActivity : ComponentActivity() {
                 reached = true
                 pendingStart = 0L
                 retried = false
-                rejectTries = 0
-                channels.getOrNull(index)?.let { c -> agents(c).getOrNull(uaIndex)?.takeIf { uaIndex > 0 }?.let { getSharedPreferences("player", MODE_PRIVATE).edit().putString("ua", it).apply() } }
                 handler.removeCallbacks(watchdog)
                 handler.postDelayed(hideInfo, 2500)
                 // Açıldı: daha önce bozuk işaretlendiyse temizle

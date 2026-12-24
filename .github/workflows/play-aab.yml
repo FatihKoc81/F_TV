@@ -45,6 +45,9 @@ jobs:
           mkdir -p play/src/androidTest/assets
           keytool -J-Dkeystore.pkcs12.legacy -genkeypair -storetype PKCS12 -keystore play/src/androidTest/assets/fixture-tls.p12 -alias fixture \
             -storepass fixture-only-password -keypass fixture-only-password -keyalg RSA -keysize 2048 -validity 2 -dname "CN=localhost" -ext SAN=dns:localhost
+          # Yalnız testin oynattığı 125 saniyelik boş görüntü
+          command -v ffmpeg >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg; }
+          ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=160x90:rate=8 -t 125 -an -c:v libx264 -pix_fmt yuv420p -movflags +faststart play/src/androidTest/assets/fixture-silent.mp4
           for deneme in 1 2 3; do
             if bash ./gradlew --max-workers=2 -p play assembleDebug assembleDebugAndroidTest bundleRelease 2>&1 | tee derleme.log; then break; fi
             # Yalnız paket deposunun istek sınırında (429) yeniden denenir
@@ -80,6 +83,7 @@ jobs:
           - { ad: tv-320, api: 31, target: android-tv, arch: x86, profile: tv_1080p, ram: 2048M, script: 'adb shell cmd connectivity airplane-mode enable && adb shell svc wifi disable && FTV_DENSITY=320 bash play/smoke-populated-tv-355.sh' }
           - { ad: zipla, api: 31, target: android-tv, arch: x86, profile: tv_1080p, ram: 2048M, script: 'bash play/smoke-zipla.sh zipla' }
           - { ad: http, api: 31, target: android-tv, arch: x86, profile: tv_1080p, ram: 2048M, script: 'bash play/smoke-zipla.sh http' }
+          - { ad: yayin, api: 31, target: android-tv, arch: x86, profile: tv_1080p, ram: 2048M, script: 'bash play/smoke-yayin.sh' }
           - { ad: goruntu, api: 31, target: android-tv, arch: x86, profile: tv_1080p, ram: 2048M, script: 'bash play/smoke-zipla.sh goruntu' }
     steps:
       - uses: actions/checkout@v4
