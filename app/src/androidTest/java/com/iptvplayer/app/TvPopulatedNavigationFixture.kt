@@ -997,7 +997,13 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                 }
                 if (!playing) SystemClock.sleep(150)
             }
-            check(playing && provider.acceptedMedia.get() > 0) { "Correct authorized synthetic MP4 did not play" }
+            var playerState = ""; var playerInfo = ""
+            runOnMainSync {
+                val p = playerField.get(ok) as? androidx.media3.exoplayer.ExoPlayer
+                playerState = "state=${p?.playbackState} duration=${p?.duration} position=${p?.currentPosition} error=${p?.playerError?.errorCodeName}"
+                playerInfo = (infoField.get(ok) as android.widget.TextView).text.toString().take(280)
+            }
+            check(playing && provider.acceptedMedia.get() > 0) { "Correct authorized synthetic MP4 did not play: accepted=${provider.acceptedMedia.get()} denied=${provider.deniedMedia.get()} agent=${provider.badAgent.get()} $playerState $playerInfo" }
             runOnMainSync { ok.finish() }; waitForIdleSync(); SystemClock.sleep(400)
             val denied = launch(bad)
             var text = ""
