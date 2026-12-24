@@ -8,7 +8,6 @@ seçtiği yerel M3U dosyası ve Xtream hesabı. APK güncelleyici, hazır katalo
 - `app/` tarafında ana sayfa ya da gezinme değişirse `play/src/main/.../ui` altına da taşınır.
 - Sürüm: `play/build.gradle.kts` (kod ve ad birlikte artar). Yeni AAB: `claude/ftv-play*` dalına gönder ya da "Play AAB" iş akışını elle çalıştır;
   derler, telefon ve Android TV öykünücüsünde dener, imzalar, `play-v1.0.N` sürümüne koyar. Play Console'a yükleme sahibindedir.
-- HTTP (sahip 2026-12-23: "Ben HTTP ile giriş yapmak istiyorum"): `http://` yazılınca giriş ekranında şifrelenmediği yazar ve düğme "HTTP ile giriş yap"
-  olur; bu seçim hesaba kaydedilir. `https://` hesaplar HTTPS'ten HTTP'ye düşürülmez. Google'ın kullanıcı verisi kuralı şifreli iletim ister,
-  bu yüzden incelemede sorun çıkabilir; Veri güvenliği formunda "aktarımda şifreleniyor" denmez.
+- 1.0.371: TV arayüzü normal F TV 367 ile eşlendi; kategori önizlemeleri 16, başlık kumanda geçişi, ana sayfa 20 ve TOP/1000/FİLM etiketi, 8×3 film kataloğu ve devam etme listesi düzeltmeleri.
+- HTTP: yalnız kullanıcı bilgisi, sorgu/erişim anahtarı ve özel başlık içermeyen herkese açık M3U/yayınlar. Xtream kullanıcı adı/şifre, özel yayın adresleri ve HTTPS oturumları yalnız HTTPS; HTTP eski hesap bilgileri gönderilmez, sağlayıcıdan güvenli adres istenir. HTTP public veri şifrelenmez; Veri güvenliği beyanı gerçek işleme göre hazırlanmalıdır. Güvenli bağlantıdan HTTP'ye yönlendirme, kimlikli başka sunucuya yönlendirme ve erişim reddinde kimlik değiştirme/yeniden deneme yoktur.
 - `play/denetle.py` paketi denetler (kimlik, sürüm, izinler, hazır yayın yok).

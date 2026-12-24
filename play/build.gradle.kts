@@ -16,8 +16,8 @@ android {
         resValue("string", "app_name", "F TV")
         buildConfigField("String", "APP_NAME", "\"F TV\"")
         buildConfigField("String", "FLAVOR", "\"ftv\"")
-        versionCode = providers.gradleProperty("ftvVersionCode").orNull?.toInt() ?: 370
-        versionName = providers.gradleProperty("ftvVersionName").orNull ?: "1.0.370"
+        versionCode = providers.gradleProperty("ftvVersionCode").orNull?.toInt() ?: 371
+        versionName = providers.gradleProperty("ftvVersionName").orNull ?: "1.0.371"
     }
     val upload = listOf("FTV_PLAY_UPLOAD_KEYSTORE", "FTV_PLAY_UPLOAD_STORE_PASSWORD",
         "FTV_PLAY_UPLOAD_KEY_ALIAS", "FTV_PLAY_UPLOAD_KEY_PASSWORD").map { System.getenv(it) }
@@ -55,4 +55,5 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-hls:1.6.1")
     implementation("androidx.media3:media3-exoplayer-dash:1.6.1")
     implementation("androidx.media3:media3-ui:1.6.1")
+    implementation("androidx.media3:media3-datasource-okhttp:1.6.1")
 }

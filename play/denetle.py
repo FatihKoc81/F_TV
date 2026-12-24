@@ -15,7 +15,7 @@ for m in manifests:
     assert (root.attrib[ns + "versionCode"], root.attrib[ns + "versionName"]) == (code, name), root.attrib
     assert root.find("uses-sdk").attrib[ns + "minSdkVersion"] == "24"
     assert root.find("uses-sdk").attrib[ns + "targetSdkVersion"] == "36"
-    assert app.attrib[ns + "usesCleartextTraffic"] == "true"  # kullanıcının HTTP sunucusu (sahip 2026-12-23)
+    assert app.attrib[ns + "usesCleartextTraffic"] == "true"  # yalnız kimlik bilgisi içermeyen halka açık HTTP listeleri / yayınlar; ağ geçidi bunu denetler
     assert ns + "networkSecurityConfig" not in app.attrib, "Test ağ ayarı yayın paketine girmiş"
     assert app.attrib.get(ns + "debuggable", "false") == "false"
     assert app.attrib[ns + "allowBackup"] == "false"
@@ -31,7 +31,7 @@ with zipfile.ZipFile(bundles[0]) as z:
     names = z.namelist()
 assert "base/manifest/AndroidManifest.xml" in names
 bad = [n for n in names if n.startswith("base/assets/") and n.lower().endswith((".m3u", ".m3u8", ".mp4", ".sqlite", ".db"))]
-bad += [n for n in names if "fixture-tls.p12" in n or "test_network_security_config" in n]
+bad += [n for n in names if "fixture-tls.p12" in n or "fixture_ca" in n or "fixture_debug_network_security" in n or "test_network_security_config" in n]
 assert not bad, bad
 assert not any(n.startswith("META-INF/") and n.upper().endswith((".RSA", ".DSA", ".EC", ".SF")) for n in names), "Paket imzasız olmalıydı"
 print(f"Paket doğru: com.fatihkoc.ftvplayer {name} ({code})")

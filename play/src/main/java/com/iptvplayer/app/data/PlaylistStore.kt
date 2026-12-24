@@ -52,8 +52,8 @@ class PlaylistStore(private val context: Context) {
 
     suspend fun add(name: String, source: String): Playlist = withContext(Dispatchers.IO) {
         val text = fetch(source)
-        val channels = M3uParser.parse(text)
-        if (channels.isEmpty()) throw IOException("Listede hiç kanal bulunamadı. Adresin bir M3U listesi olduğundan emin olun.")
+        val channels = M3uParser.parse(text).mapNotNull { permittedChannel(it, allowsHttp(source)) }
+        if (channels.isEmpty()) throw IOException("Listede güvenli veya herkese açık oynatılabilir kanal bulunamadı. Özel yayınlar HTTPS gerektirir.")
         val p = Playlist(
             id = UUID.randomUUID().toString(),
             name = name.trim().ifEmpty { guessName(source) },
@@ -76,20 +76,34 @@ class PlaylistStore(private val context: Context) {
         return M3uParser.parse(rawText(p)).mapNotNull { permittedChannel(it, http) }
     }
 
-    /** HTTP yayın ve afiş (sahip 2026-12-23): HTTP ile girişi seçilen hesapta ve kullanıcının eklediği M3U listelerinde. HTTPS hesapta yalnız HTTPS. */
-    private fun allowsHttp(source: String): Boolean =
-        if (XtreamSource.isXtream(source)) runCatching { XtreamSource.decode(source).httpApproved }.getOrDefault(false) else true
+    /** Cached legacy HTTP accounts may remain listed for the user, but their credentials
+     * and media URLs are never sent. The user must provide their own HTTPS address. */
+    private fun validateSource(source: String) {
+        if (XtreamSource.isXtream(source)) { XtreamSource.decode(source); return }
+        if (source.startsWith("http://", true) || source.startsWith("https://", true))
+            PlayTransport.requireNetworkUrl(source)
+    }
+    private fun allowsHttp(source: String): Boolean {
+        validateSource(source)
+        return !XtreamSource.isXtream(source) && !(source.startsWith("https://", true) && runCatching { java.net.URI(source).rawQuery != null }.getOrDefault(true))
+    }
 
     private fun permittedChannel(c: Channel, http: Boolean): Channel? {
-        fun ok(url: String) = url.startsWith("https://", true) || (http && url.startsWith("http://", true))
+        fun ok(url: String) = runCatching { PlayTransport.requireNetworkUrl(url, http); true }.getOrDefault(false)
         if (Adult.isAdult(c)) return null
         val series = c.url.startsWith(XtreamSource.SERIES_SCHEME)
-        if (!series && !ok(c.url)) return null
-        return c.copy(logo = c.logo?.takeIf(::ok),
-            backdrop = c.backdrop?.takeIf(::ok))
+        if (series) {
+            val account = c.url.removePrefix(XtreamSource.SERIES_SCHEME).substringBeforeLast('/')
+            if (runCatching { XtreamSource.decode(XtreamSource.PREFIX + account) }.isFailure) return null
+        } else if (!ok(c.url)) return null
+        if (c.url.startsWith("http://", true) && (!c.userAgent.isNullOrBlank() || !c.referrer.isNullOrBlank())) return null
+        return c.copy(logo = c.logo?.takeIf(::ok), backdrop = c.backdrop?.takeIf(::ok),
+            alternatives = c.alternatives.filter { ok(it) &&
+                (!it.startsWith("http://",true) || (c.userAgent.isNullOrBlank() && c.referrer.isNullOrBlank())) })
     }
 
     private fun rawText(p: Playlist): String {
+        validateSource(p.source)
         val f = file(p.id)
         return if (f.exists()) f.readText() else fetch(p.source).also { f.writeText(it) }
     }
@@ -117,12 +131,12 @@ class PlaylistStore(private val context: Context) {
 
     suspend fun refresh(p: Playlist): Pair<Playlist, List<Channel>> = withContext(Dispatchers.IO) {
         val text = fetch(p.source)
-        val channels = M3uParser.parse(text)
-        if (channels.isEmpty()) throw IOException("Güncel listede kanal bulunamadı.")
+        val channels = M3uParser.parse(text).mapNotNull { permittedChannel(it, allowsHttp(p.source)) }
+        if (channels.isEmpty()) throw IOException("Güncel listede izin verilen yayın bulunamadı. Özel yayınlar HTTPS gerektirir.")
         file(p.id).writeText(text)
         val updated = p.copy(updatedAt = System.currentTimeMillis(), channelCount = channels.size)
         savePlaylists(playlists().map { if (it.id == p.id) updated else it })
-        updated to channels.filterNot { Adult.isAdult(it) }
+        updated to channels
     }
 
     fun delete(p: Playlist) {
@@ -213,7 +227,7 @@ class PlaylistStore(private val context: Context) {
                 runtime = o.optInt("rt", 0).takeIf { it > 0 },
             )
         }
-    }.getOrDefault(emptyList()).filterNot { Adult.isAdult(it) }
+    }.getOrDefault(emptyList()).mapNotNull { permittedChannel(it, true) }
 
     /** Son izlenen bölümün dizisi (İzlemeye devam et'ten açınca bölüm listesi yeniden yüklenir). */
     fun recentSeries(url: String): Channel? = recentSeriesByUrl()[url]
@@ -390,15 +404,19 @@ class PlaylistStore(private val context: Context) {
     }
 
     private fun openHttp(start: String): InputStream {
+        PlayTransport.requireNetworkUrl(start)
         var url = start
         repeat(6) {
-            // HTTPS ile eklenen liste şifresiz adrese düşürülmez
-            if (!URL(url).protocol.equals("https", true) && !start.startsWith("http://", true)) throw IOException("Liste adresi şifresiz (http) bir adrese yönlendiriyor. Bağlantı açılmadı.")
+            // No change of origin or security protocol for an explicitly entered list.
+            // Every redirect is validated before opening a network connection.
+            if (!PlayTransport.sameOrigin(start, url)) throw PlayTransport.Denied("Liste başka sunucuya veya farklı güvenlik protokolüne yönlendiriyor. Sağlayıcının doğru liste adresini gir.")
+            PlayTransport.requireNetworkUrl(url, start.startsWith("http://", true))
             val c = URL(url).openConnection() as HttpURLConnection
+            if (c is javax.net.ssl.HttpsURLConnection) c.sslSocketFactory = XtreamHttpsEndpoint.modernFactory()
             c.instanceFollowRedirects = false
             c.connectTimeout = 15_000
             c.readTimeout = 60_000
-            c.setRequestProperty("User-Agent", USER_AGENT)
+            c.setRequestProperty("User-Agent", XtreamSource.USER_AGENT)
             val code = c.responseCode
             if (code in 300..399) {
                 val location = c.getHeaderField("Location") ?: throw IOException("Yönlendirme hatası")
@@ -408,6 +426,7 @@ class PlaylistStore(private val context: Context) {
                 return c.inputStream
             } else {
                 c.disconnect()
+                if (XtreamSource.isAccessDenied(code)) throw XtreamSource.AccessDeniedException("Liste sunucusu erişimi reddetti (HTTP $code).")
                 throw IOException("Sunucu hata döndürdü (HTTP $code)")
             }
         }

@@ -1,0 +1,201 @@
+name: F TV Play 371 secure transport and exact UI verification
+on:
+  push:
+    branches: [verify/ftv-play371-safe]
+    paths: ['.github/workflows/ftv-play371-safe.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ftv-play371-safe
+  cancel-in-progress: true
+env:
+  VERSION: '371'
+  PKG: com.fatihkoc.ftvplayer
+  UPLOAD_CERT: 274BF145E8A7F9E4F6C2A9F94B68769449BE9A91BDFB2D7BB34A56BDE7402B8B
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: android-actions/setup-android@v3
+        with: { packages: 'platform-tools platforms;android-36 build-tools;36.0.0' }
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Confirm isolated Play-only sources
+        run: |
+          set -euo pipefail
+          git diff --check bc85b9bffc414da420443669415b986be555e02f HEAD
+          git diff --quiet bc85b9bffc414da420443669415b986be555e02f HEAD -- app
+          mkdir -p verified
+          git rev-parse HEAD > verified/source.txt
+      - name: Generate test-only TLS CA and silent synthetic VOD
+        run: |
+          set -euo pipefail
+          mkdir -p play/src/androidTest/assets play/src/debug/res/raw
+          keytool -J-Dkeystore.pkcs12.legacy -genkeypair -storetype PKCS12 -keystore play/src/androidTest/assets/fixture-tls.p12 -alias fixture -storepass fixture-only-password -keypass fixture-only-password -keyalg RSA -keysize 2048 -validity 2 -dname "CN=localhost" -ext SAN=dns:localhost -ext bc=ca:true
+          keytool -exportcert -rfc -keystore play/src/androidTest/assets/fixture-tls.p12 -alias fixture -storepass fixture-only-password -file play/src/debug/res/raw/fixture_ca.pem
+          if ! command -v ffmpeg >/dev/null; then sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg; fi
+          ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=160x90:rate=8 -t 125 -an -c:v libx264 -pix_fmt yuv420p -movflags +faststart play/src/androidTest/assets/fixture-silent.mp4
+      - name: Build release AAB and test-only APKs of same Play source
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if bash ./gradlew --max-workers=2 -p play assembleDebug assembleDebugAndroidTest bundleRelease -PftvVersionCode=371 -PftvVersionName=1.0.371 2>&1 | tee gradle.log; then break; fi
+            grep -Eq 'status code 429|HTTP 429|429 Too Many Requests' gradle.log && [ "$attempt" -lt 3 ] || exit 1
+            sleep $((attempt * 60))
+          done
+          python3 play/denetle.py 371 1.0.371
+          cp play/build/outputs/apk/debug/*.apk verified/play-debug.apk
+          cp play/build/outputs/apk/androidTest/debug/*.apk verified/navigation.apk
+          for runner in DownJumpProbe HttpLoginProbe; do
+            bash ./gradlew --max-workers=2 -p play assembleDebugAndroidTest -PftvVersionCode=371 -PftvVersionName=1.0.371 -PftvTestRunner="$runner"
+            cp play/build/outputs/apk/androidTest/debug/*.apk "verified/$runner.apk"
+          done
+          cp play/build/outputs/bundle/release/*.aab verified/F-TV-1.0.371-PLAY-unsigned.aab
+          sha256sum verified/F-TV-1.0.371-PLAY-unsigned.aab > verified/aab-sha.txt
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging verified/play-debug.apk | grep -F "package: name='$PKG' versionCode='371' versionName='1.0.371'"
+      - uses: actions/upload-artifact@v4
+        with: { name: ftv-play371-build, path: verified/, if-no-files-found: error, retention-days: 7 }
+
+  test:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { mode: phone, api: 34, target: google_apis, arch: x86_64, profile: pixel_6, ram: 3072M, density: 420, resolution: '1080x2400' }
+          - { mode: broad, api: 31, target: android-tv, arch: x86, profile: tv_1080p, ram: 2048M, density: 240, resolution: '1920x1080' }
+          - { mode: focused, api: 31, target: android-tv, arch: x86, profile: tv_1080p, ram: 2048M, density: 240, resolution: '1920x1080' }
+          - { mode: edge, api: 31, target: android-tv, arch: x86, profile: tv_1080p, ram: 2048M, density: 320, resolution: '1920x1080' }
+          - { mode: jump, api: 31, target: android-tv, arch: x86, profile: tv_1080p, ram: 2048M, density: 320, resolution: '1920x1080' }
+          - { mode: transport, api: 31, target: android-tv, arch: x86, profile: tv_1080p, ram: 2048M, density: 240, resolution: '1920x1080' }
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: ftv-play371-build, path: verified }
+      - uses: android-actions/setup-android@v3
+        with: { packages: 'platform-tools platforms;android-36' }
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+      - name: Prepare actual emulator test
+        run: |
+          mkdir -p evidence
+          cat > run-tests.sh <<'TEST'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          MODE="$1"; DENSITY="$2"; RESOLUTION="$3"
+          adb shell wm size "$RESOLUTION"
+          adb shell wm density "$DENSITY"
+          adb shell wm dismiss-keyguard
+          for i in $(seq 1 30); do
+            if adb shell pm path android | grep -q '^package:'; then break; fi
+            sleep 1
+          done
+          adb install verified/play-debug.apk | tee evidence/install.txt
+          grep -Fq Success evidence/install.txt
+          adb shell dumpsys package "$PKG" | grep versionCode=371
+          adb shell am start -W -n "$PKG/com.iptvplayer.app.MainActivity" | tee evidence/launch.txt
+          grep -Fq 'Status: ok' evidence/launch.txt
+          sleep 5
+          adb shell pidof "$PKG"
+          adb exec-out screencap -p > evidence/start.png
+          adb shell am force-stop "$PKG"
+          adb logcat -c
+          adb shell cmd connectivity airplane-mode enable
+          adb shell svc wifi disable
+          if [ "$MODE" != phone ]; then adb shell pm list features | grep -F android.software.leanback; fi
+          case "$MODE" in
+            phone|transport)
+              adb install verified/HttpLoginProbe.apk
+              adb shell am instrument -w "$PKG.test/com.iptvplayer.app.HttpLoginProbe" | tee evidence/transport.txt
+              grep -Fq 'HTTP DENEMESI TAMAM' evidence/transport.txt
+              grep -Fq 'PLAY SECURE TRANSPORT PASSED' evidence/transport.txt
+              ;;
+            jump)
+              adb install verified/DownJumpProbe.apk
+              adb shell am instrument -w -e strict 1 "$PKG.test/com.iptvplayer.app.DownJumpProbe" | tee evidence/jump.txt
+              grep -Fq 'ZIPLAMA YOK' evidence/jump.txt
+              ;;
+            broad|focused|edge)
+              adb install verified/navigation.apk
+              args=(-e broad366 1)
+              [ "$MODE" != focused ] || args=(-e focused365 1)
+              [ "$MODE" != edge ] || args=(-e edge367 1)
+              adb shell am instrument -w "${args[@]}" "$PKG.test/com.iptvplayer.app.TvPopulatedNavigationFixture" | tee evidence/navigation.txt
+              case "$MODE" in
+                broad)
+                  for phrase in 'Eight equal visible cards, numbered 1–20, half-width TOP 1000 FİLM' 'TV movie catalogue verified: exact 8x3, symmetric measured gaps' 'TV category grid verified: 8 columns, 3 fully visible rows' 'TV FILMS six physical DOWN moves never bounced upward' 'TV SERIES six physical DOWN moves never bounced upward' 'IPTV-only series DOWN and held DOWN never returned to earlier row' 'Populated TV navigation passed' 'One RIGHT from actual last genre film focused its own Tümünü Gör header'; do
+                    grep -Fq "$phrase" evidence/navigation.txt
+                  done
+                  ;;
+                focused)
+                  grep -Fq 'Continue Watching newest series episode only' evidence/navigation.txt
+                  grep -Fq 'TV logo physical short CENTER opened Home' evidence/navigation.txt
+                  grep -Fq 'Focused Play 371 UX checks passed.' evidence/navigation.txt
+                  ;;
+                edge)
+                  grep -Fq 'One RIGHT from actual last genre film focused its own Tümünü Gör header' evidence/navigation.txt
+                  grep -Fq 'Exact candidate sixteen-card row edges verified.' evidence/navigation.txt
+                  ;;
+              esac
+              ;;
+          esac
+          adb logcat -d -b crash > evidence/crash-buffer.txt
+          ! grep -F "Process: $PKG," evidence/crash-buffer.txt
+          adb pull "/sdcard/Android/data/$PKG/files/ftv-evidence" evidence/screenshots || true
+          TEST
+          bash -n run-tests.sh
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.target }}
+          arch: ${{ matrix.arch }}
+          profile: ${{ matrix.profile }}
+          ram-size: ${{ matrix.ram }}
+          emulator-boot-timeout: 600
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save
+          script: bash run-tests.sh ${{ matrix.mode }} ${{ matrix.density }} ${{ matrix.resolution }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "ftv-play371-evidence-${{ matrix.mode }}", path: evidence/, retention-days: 7 }
+
+  signed-aab:
+    needs: [build, test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: actions/download-artifact@v4
+        with: { name: ftv-play371-build, path: verified }
+      - name: Sign exact verified Play AAB with existing pinned upload key only
+        env:
+          F_TV_PLAY_UPLOAD_P12_B64: ${{ secrets.F_TV_PLAY_UPLOAD_P12_B64 }}
+          F_TV_PLAY_UPLOAD_PASSWORD: ${{ secrets.F_TV_PLAY_UPLOAD_PASSWORD }}
+          FTV_UPLOAD_CERT_SHA256: 274BF145E8A7F9E4F6C2A9F94B68769449BE9A91BDFB2D7BB34A56BDE7402B8B
+        run: |
+          set -euo pipefail
+          test "$(cat verified/source.txt)" = "$(git rev-parse HEAD)"
+          sha256sum --check verified/aab-sha.txt
+          mkdir -p signed
+          bash play/imzala.sh verified/F-TV-1.0.371-PLAY-unsigned.aab "$PWD/signed/F-TV-1.0.371-PLAY.aab"
+          python3 - <<'PY'
+          import zipfile
+          def payload(p):
+              with zipfile.ZipFile(p) as z: return {n:z.read(n) for n in z.namelist() if not n.upper().startswith('META-INF/')}
+          assert payload('verified/F-TV-1.0.371-PLAY-unsigned.aab') == payload('signed/F-TV-1.0.371-PLAY.aab')
+          PY
+          sha256sum signed/F-TV-1.0.371-PLAY.aab | tee signed/sha256.txt
+          cp verified/source.txt signed/
+      - uses: actions/upload-artifact@v4
+        with: { name: ftv-play371-signed-aab, path: signed/, if-no-files-found: error, retention-days: 7 }

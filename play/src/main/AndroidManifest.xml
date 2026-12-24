@@ -2,7 +2,7 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
-    <!-- HTTP yalnız kullanıcının kendi IPTV sunucusu, listesi ve yayınları için (giriş ekranında uyarı gösterilir) -->
+    <!-- HTTP transport only for public unauthenticated user-selected M3U/media. PlayTransport rejects account/credential HTTP. HTTPS-only authentication. -->
     <application android:label="F TV" android:banner="@drawable/tv_launcher_banner" android:icon="@mipmap/ic_launcher"
         android:allowBackup="false" android:usesCleartextTraffic="true"
         android:theme="@style/AppTheme" android:supportsRtl="true">

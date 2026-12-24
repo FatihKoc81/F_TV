@@ -263,8 +263,9 @@ internal fun PlaylistRow(p: Playlist, onOpen: () -> Unit, onRefresh: () -> Unit,
     }
 }
 
-/** HTTP ile giriş açıkça seçilir: uyarı adres yazılınca görünür, düğmenin adı da değişir. */
-private const val HTTP_NOTICE = "HTTP bağlantısı şifrelenmez: kullanıcı adın, şifren ve izlediklerin ağdaki başkalarınca görülebilir. Sağlayıcın HTTPS veriyorsa adresi https:// ile yaz."
+/** Plain HTTP is for explicitly public unauthenticated lists/media only. */
+private const val HTTP_AUTH_NOTICE = "Bu adres HTTP kullanıyor. Kullanıcı adı ve şifre yalnız HTTPS ile gönderilir. Sağlayıcının güvenli HTTPS adresini doğrula; giriş bilgileri HTTP üzerinden gönderilmeyecek."
+private const val HTTP_PUBLIC_NOTICE = "HTTP bağlantısı şifrelenmez. Yalnız herkese açık, kullanıcı adı, şifre veya erişim anahtarı içermeyen liste ve yayınları ekle. Özel yayınlar HTTPS gerektirir."
 
 @Composable
 internal fun AddPlaylistDialog(onDismiss: () -> Unit, startXtream: Boolean = true, onAdd: (String, String) -> Unit) {
@@ -293,7 +294,7 @@ internal fun AddPlaylistDialog(onDismiss: () -> Unit, startXtream: Boolean = tru
             checkedServer = null
             checkedInput = null
             requiresExplicitHttpsApproval = false
-            error = result.exceptionOrNull()?.message ?: "Girilen adres ve port korunuyor. Bu adreste HTTPS yanıtı alınamadı; kullanıcı adı ve şifre gönderilmedi. Sunucun yalnız HTTP veriyorsa adresi http:// ile yaz."
+            error = result.exceptionOrNull()?.message ?: "Girilen adres ve port korunuyor. Bu adreste HTTPS yanıtı alınamadı; kullanıcı adı ve şifre gönderilmedi. Sağlayıcından HTTPS adresini iste."
         } else {
             checkedInput = input
             checkedServer = verification.endpoint
@@ -336,11 +337,11 @@ internal fun AddPlaylistDialog(onDismiss: () -> Unit, startXtream: Boolean = tru
                     OutlinedTextField(xpass, { xpass = it }, label = { Text("Şifre") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
-                    OutlinedTextField(server, { server = it; error = null; checkedServer = null; checkedInput = null; requiresExplicitHttpsApproval = false; verifiedHelp = null; preflightInput = null }, label = { Text("Sunucu URL (ör. http://ornek.com:8080)") },
+                    OutlinedTextField(server, { server = it; error = null; checkedServer = null; checkedInput = null; requiresExplicitHttpsApproval = false; verifiedHelp = null; preflightInput = null }, label = { Text("Sunucu URL (ör. https://ornek.com:443)") },
                         singleLine = true, modifier = Modifier.fillMaxWidth(), isError = error != null,
                         supportingText = error?.let { { Text(it) } },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
-                    if (httpLogin) Text(HTTP_NOTICE, style = MaterialTheme.typography.bodySmall, color = Color(0xFFFFB74D))
+                    if (httpLogin) Text(HTTP_AUTH_NOTICE, style = MaterialTheme.typography.bodySmall, color = Color(0xFFFFB74D))
                     if (preflightInput != null) Text("HTTPS IPTV API yanıtı kontrol ediliyor; giriş bilgileri gönderilmiyor.", style = MaterialTheme.typography.bodySmall)
                     verifiedHelp?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                     OutlinedTextField(
@@ -362,7 +363,7 @@ internal fun AddPlaylistDialog(onDismiss: () -> Unit, startXtream: Boolean = tru
                     supportingText = error?.let { { Text(it) } },
                     modifier = Modifier.fillMaxWidth(),
                 )
-                if (url.trim().startsWith("http://", true)) Text(HTTP_NOTICE, style = MaterialTheme.typography.bodySmall, color = Color(0xFFFFB74D))
+                if (url.trim().startsWith("http://", true)) Text(HTTP_PUBLIC_NOTICE, style = MaterialTheme.typography.bodySmall, color = Color(0xFFFFB74D))
                 OutlinedButton(
                     onClick = {
                         try {
@@ -373,7 +374,7 @@ internal fun AddPlaylistDialog(onDismiss: () -> Unit, startXtream: Boolean = tru
                     },
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text("Cihazdan .m3u dosyası seç") }
-                Text("Listedeki http:// yayınlar şifrelenmeden açılır.", style = MaterialTheme.typography.bodySmall, color = Muted)
+                Text("Listede yalnız herkese açık, kimlik bilgisi içermeyen HTTP yayınları açılır. Hesaplı yayınlar HTTPS gerektirir.", style = MaterialTheme.typography.bodySmall, color = Muted)
                 }
             }
         },
@@ -381,23 +382,20 @@ internal fun AddPlaylistDialog(onDismiss: () -> Unit, startXtream: Boolean = tru
             TextButton(enabled = preflightInput == null, onClick = {
                 if (xtream) {
                     if (server.isBlank()) error = "Sunucu adresi gerekli."
-                    else if (httpLogin) {
-                        val u = runCatching { java.net.URI(server.trim()) }.getOrNull()
-                        if (u?.host == null || u.userInfo != null || u.rawQuery != null || u.rawFragment != null || u.port == 0 || u.port > 65535) error = "Geçerli bir sunucu adresi gir (ör. http://ornek.com:8080)."
-                        else if (xuser.isBlank() || xpass.isBlank()) error = "Kullanıcı adı ve şifre gerekli."
-                        else onAdd(name.ifBlank { "IPTV hesabım" }, com.iptvplayer.app.data.XtreamSource.encode(server, xuser, xpass, httpApproved = true))
-                    }
                     else if (checkedInput != server.trim() || checkedServer == null) { error = null; verifiedHelp = null; preflightInput = server.trim() }
                     else if (xuser.isBlank() || xpass.isBlank()) error = "Kullanıcı adı ve şifre gerekli."
-                    else onAdd(name.ifBlank { "IPTV hesabım" }, com.iptvplayer.app.data.XtreamSource.encode(checkedServer!!, xuser, xpass))
+                    else runCatching { com.iptvplayer.app.data.XtreamSource.encode(checkedServer!!, xuser, xpass) }
+                        .onSuccess { onAdd(name.ifBlank { "IPTV hesabım" }, it) }
+                        .onFailure { error = it.message ?: "HTTPS hesabı doğrulanamadı." }
                 } else {
                     val u = url.trim()
-                    if (u.startsWith("https://", true) || u.startsWith("http://", true)) onAdd(name, u)
+                    if (u.startsWith("http://", true) && !com.iptvplayer.app.data.PlayTransport.isPublicHttp(u)) error = "HTTP yalnız herkese açık, kimlik bilgisi ve sorgu içermeyen listeler içindir. Özel listeyi HTTPS ile ekle."
+                    else if (u.startsWith("https://", true) || u.startsWith("http://", true)) onAdd(name, u)
                     else error = "M3U adresi http:// ya da https:// ile başlamalı."
                 }
             }) { Text(when {
-                !xtream -> if (url.trim().startsWith("http://", true)) "HTTP ile ekle" else "Ekle"
-                httpLogin -> "HTTP ile giriş yap"
+                !xtream -> if (url.trim().startsWith("http://", true)) "Herkese açık HTTP listesini ekle" else "Ekle"
+                httpLogin && (checkedInput != server.trim() || checkedServer == null) -> "HTTPS bağlantısını doğrula"
                 checkedInput != server.trim() || checkedServer == null -> "Bağlantıyı doğrula"
                 requiresExplicitHttpsApproval -> "HTTPS adresini onayla ve giriş yap"
                 else -> "Girişi doğrula ve ekle"

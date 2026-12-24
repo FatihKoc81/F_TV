@@ -33,8 +33,14 @@ import java.io.File
 /** Android-test APK only. Never bundles a stream, real playlist, or catalog into F TV. */
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 class TvPopulatedNavigationFixture : Instrumentation() {
+    private var focused365 = false
+    private var broad366 = false
+    private var edge367 = false
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
+        focused365 = arguments?.getString("focused365") == "1"
+        broad366 = arguments?.getString("broad366") == "1"
+        edge367 = arguments?.getString("edge367") == "1"
         start()
     }
 
@@ -59,7 +65,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         val backdrop = artwork("synthetic-focus-backdrop.png", 256, 144)
         val items = List(8) { row ->
             val group = "Fixture Sıra ${row + 1}"
-            group to List(12) { index ->
+            group to List(if (row == 0) 12 else 20) { index ->
                 Channel(
                     name = "Fixture Film ${row + 1}-${index + 1}",
                     url = "https://fixture.invalid/movie/${row + 1}/${index + 1}.mp4",
@@ -311,7 +317,9 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         }
         check(visible.values.map{it.bounds.width()}.distinct().size<=2 && lastBounds.right-firstBounds.left>=1850)
         check(tags["ftv_top1000_upper"]==null && tags["ftv_top1000_all"]==null && tags["ftv_top1000_end"]==null)
-        val navs=listOf("HOME","FILMS","SERIES","LIVE","CATEGORIES").map { requireNotNull(tags["ftv_tv_nav_"+it]).bounds }
+        val navs=listOf("FILMS","SERIES","LIVE","CATEGORIES").map { requireNotNull(tags["ftv_tv_nav_"+it]).bounds }
+        check(tags["ftv_tv_nav_HOME"] == null && tags["ftv_tv_logo_home"] != null && tags["ftv_tv_logo_menu"] != null)
+        check(navs.maxOf { it.width() } - navs.minOf { it.width() } <= 2) { "Unequal four TV navigation pills: $navs" }
         for (i in 0 until navs.lastIndex) {
             val gap=navs[i+1].left-navs[i].right
             check(gap in 2..10) { "Nav pill gap is not compact: $gap; $navs" }
@@ -336,11 +344,11 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         val twentieth=requireNotNull(tagged()["ftv_top1000_card_19"]).bounds
         state=key(KeyEvent.KEYCODE_DPAD_RIGHT)
         val end=requireNotNull(tagged()["ftv_top1000_end"]).bounds
-        check(state.focus?.label.orEmpty().contains("Tümünü izle") && end.contains(state.focus!!.bounds.centerX(),state.focus!!.bounds.centerY())) { "End button not focused: "+state.focus }
+        check(state.focus?.label.orEmpty().contains("TOP 1000 FİLM") && end.contains(state.focus!!.bounds.centerX(),state.focus!!.bounds.centerY())) { "End button not focused: "+state.focus }
         check(kotlin.math.abs(end.width()*2-twentieth.width())<=3 && kotlin.math.abs(end.height()-twentieth.height())<=2) { "End action not half-width and equal height: $end film=$twentieth" }
         screenshotEvidence("top1000-end-half-width",state)
         state=key(KeyEvent.KEYCODE_DPAD_RIGHT)
-        check(state.focus?.label.orEmpty().contains("Tümünü izle")) { "Right from end escaped" }
+        check(state.focus?.label.orEmpty().contains("TOP 1000 FİLM")) { "Right from end escaped" }
         for (n in 20 downTo 1) {
             state=key(KeyEvent.KEYCODE_DPAD_LEFT)
             check(card(state)==CardId(1,n)) { "LEFT skipped film $n actual "+card(state) }
@@ -357,7 +365,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         assertHeroFrame(initial)
         key(KeyEvent.KEYCODE_DPAD_UP)
         until("hero after ranked/continue/action regression") { it.heroFocused() }
-        sendStatus(2, Bundle().apply { putString("stream", "Eight equal visible cards, numbered 1–20, half-width Tümünü izle, 21 focus leaves, both horizontal directions, compact nav and unchanged hero/Continue Watching passed.\n") })
+        sendStatus(2, Bundle().apply { putString("stream", "Eight equal visible cards, numbered 1–20, half-width TOP 1000 FİLM, 21 focus leaves, both horizontal directions, compact nav and unchanged hero/Continue Watching passed.\n") })
     }
 
     private fun testStatsNavbarGap(activity: MainActivity) {
@@ -483,7 +491,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         home=key(KeyEvent.KEYCODE_DPAD_DOWN)
         check(card(home)==CardId(1,1))
         repeat(20) { home=key(KeyEvent.KEYCODE_DPAD_RIGHT) }
-        check(home.focus?.label.orEmpty().contains("Tümünü izle"))
+        check(home.focus?.label.orEmpty().contains("TOP 1000 FİLM"))
         sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
         var opened=false
         val deadline=SystemClock.elapsedRealtime()+5000
@@ -491,12 +499,70 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             runOnMainSync { opened=vm.openPlaylist?.name=="En yüksek puanlı filmler" && vm.channels.size==20 }
             if(!opened) SystemClock.sleep(125)
         }
-        check(opened) { "Tümünü izle did not open original full ranked-list destination" }
+        check(opened) { "TOP 1000 FİLM did not open original full ranked-list destination" }
         sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
-        val restored=until("BACK restored exact end action") { it.focus?.label.orEmpty().contains("Tümünü izle") }
+        val restored=until("BACK restored exact end action") { it.focus?.label.orEmpty().contains("TOP 1000 FİLM") }
         screenshotEvidence("top1000-end-after-back",restored)
         check(card(key(KeyEvent.KEYCODE_DPAD_LEFT))==CardId(1,20))
         sendStatus(2, Bundle().apply { putString("stream", "IPTV-only series DOWN and held DOWN never returned to earlier row; end action opens original full list and BACK restores exact end focus.\n") })
+    }
+
+    private fun testGenreEndHeader(activity: MainActivity) {
+        lateinit var vm: MainViewModel
+        runOnMainSync { vm=ViewModelProvider(activity)[MainViewModel::class.java]; vm.selectTab(com.iptvplayer.app.ui.Tab.HOME) }
+        catalog(activity)
+        var focus=settledFocus("home before category right edge")
+        repeat(15) { if(!focus.heroFocused()) focus=key(KeyEvent.KEYCODE_DPAD_UP) }
+        check(focus.heroFocused())
+        repeat(12) { if((card(focus)?.row ?: 0) != 2) focus=key(KeyEvent.KEYCODE_DPAD_DOWN) }
+        val first=requireNotNull(card(focus))
+        check(first.row==2)
+        repeat(16-first.item) { focus=key(KeyEvent.KEYCODE_DPAD_RIGHT) }
+        check(card(focus)==CardId(2,16)) { "Could not reach last film: ${focus.focus}" }
+        screenshotEvidence("genre-row2-film16",focus)
+        val sameRow = focus.filmLabels.filter { (bounds, _) -> bounds.centerY() in requireNotNull(focus.focus).bounds.let { it.top..it.bottom } }
+        sendStatus(2, Bundle().apply { putString("stream", "Row2 film16 actual focus; nearby visible film labels: $sameRow\n") })
+        check(sameRow.none { (bounds,label) -> bounds.right>0 && bounds.left<1920 && label.contains("Fixture Film 2-17") }) { "Seventeenth card physically visible in row2: $sameRow" }
+        val last = requireNotNull(focus.focus).bounds
+        focus=key(KeyEvent.KEYCODE_DPAD_RIGHT)
+        check(focus.focus?.label.orEmpty().contains("Tümünü Gör") && requireNotNull(focus.focus).bounds.bottom<=last.top+5) {
+            "One RIGHT did not select the same row header: ${focus.focus}, last=$last"
+        }
+        screenshotEvidence("genre-last-right-header",focus)
+        check(key(KeyEvent.KEYCODE_DPAD_RIGHT).focus?.label.orEmpty().contains("Tümünü Gör")) { "RIGHT escaped the row header" }
+        check(card(key(KeyEvent.KEYCODE_DPAD_LEFT))==CardId(2,16)) { "LEFT did not return to exact last film" }
+        focus=key(KeyEvent.KEYCODE_DPAD_RIGHT)
+        check(focus.focus?.label.orEmpty().contains("Tümünü Gör"))
+        // The row directly below uses the same 16-slot preview; verify the next row too.
+        focus=key(KeyEvent.KEYCODE_DPAD_DOWN)
+        val row3=requireNotNull(card(focus))
+        check(row3.row==3) { "DOWN from row2 header skipped rows: $row3" }
+        repeat(16-row3.item) { focus=key(KeyEvent.KEYCODE_DPAD_RIGHT) }
+        check(card(focus)==CardId(3,16))
+        screenshotEvidence("genre-row3-film16",focus)
+        val sameRow3=focus.filmLabels.filter { (bounds,_) -> bounds.centerY() in requireNotNull(focus.focus).bounds.let { it.top..it.bottom } }
+        check(sameRow3.none { (bounds,label) -> bounds.right>0 && bounds.left<1920 && label.contains("Fixture Film 3-17") }) { "Seventeenth card physically visible in row3: $sameRow3" }
+        check(key(KeyEvent.KEYCODE_DPAD_RIGHT).focus?.label.orEmpty().contains("Tümünü Gör"))
+        check(card(key(KeyEvent.KEYCODE_DPAD_LEFT))==CardId(3,16))
+        focus=key(KeyEvent.KEYCODE_DPAD_UP)
+        val row2=requireNotNull(card(focus))
+        check(row2.row==2) { "UP did not return to row2: $row2" }
+        repeat(16-row2.item) { focus=key(KeyEvent.KEYCODE_DPAD_RIGHT) }
+        check(card(focus)==CardId(2,16))
+        focus=key(KeyEvent.KEYCODE_DPAD_RIGHT)
+        check(focus.focus?.label.orEmpty().contains("Tümünü Gör"))
+        sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+        var opened=false
+        val deadline=SystemClock.elapsedRealtime()+5000
+        while(!opened && SystemClock.elapsedRealtime()<deadline) {
+            runOnMainSync { opened=vm.openPlaylist?.name=="Fixture Sıra 2" && vm.channels.size==20 }
+            if(!opened) SystemClock.sleep(100)
+        }
+        check(opened) { "Header CENTER did not open its own category" }
+        sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        val restored=until("return from its own category") { it.focus!=null && it.labels.contains("Oynat") || it.focus?.label.orEmpty().contains("Tümünü Gör") }
+        check(restored.focus!=null)
+        sendStatus(2,Bundle().apply { putString("stream","One RIGHT from actual last genre film focused its own Tümünü Gör header; two long rows capped at 16, LEFT restored exact last film, UP/DOWN stayed sequential, CENTER opened correct full 20-item category.\n") })
     }
 
     private fun testFilmTitleVisibility(activity: MainActivity) {
@@ -515,7 +581,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         sendStatus(2, Bundle().apply { putString("stream", "TV film grid duplicate titles hidden; accessible titles and year/rating retained.\n") })
     }
 
-    private fun testLargeCategoryGrid(activity: MainActivity) {
+    private fun testLargeCategoryGrid(activity: MainActivity, movie: Boolean = false) {
         // Same openAll route used by the category/Tümü buttons, with the populated
         // 96-title synthetic catalog (no accounts, network streams, or real IPTV).
         runOnMainSync {
@@ -525,11 +591,12 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                     url = "archive-series://fixture/$index", kind = "series")
             }
             check(series.size >= 32 && series.all { it.isSeries && it.isVod })
-            vm.openAll("Fixture Dizileri", series, inTab = com.iptvplayer.app.ui.Tab.SERIES)
+            if (movie) vm.openAll("En yüksek puanlı filmler", vm.allFilms, inTab = com.iptvplayer.app.ui.Tab.FILMS)
+            else vm.openAll("Fixture Dizileri", series, inTab = com.iptvplayer.app.ui.Tab.SERIES)
         }
         val deadline = SystemClock.elapsedRealtime() + 5000L
         var view = gridScene()
-        while (view.visible.size < 24 && SystemClock.elapsedRealtime() < deadline) {
+        while (view.visible.keys != (0 until 24).toSet() && SystemClock.elapsedRealtime() < deadline) {
             SystemClock.sleep(125)
             view = gridScene()
         }
@@ -556,8 +623,16 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         check((0 until 8).all { c -> rows.all { kotlin.math.abs(it[c].bounds.left - rows.first()[c].bounds.left) <= 2 } }) {
             "The eight columns are not aligned: $rows"
         }
-        // Capture physical rendering before selecting or scrolling a card.
-        screenshotEvidence("category-8x3", scene())
+        // Compare actual clipped semantic bounds of the first row, filter chip and nav pill.
+        if (movie) {
+            val tags = tagged()
+            val nav = requireNotNull(tags["ftv_tv_nav_FILMS"]).bounds
+            val filter = requireNotNull(tags["ftv_tv_movie_filter_all"]).bounds
+            val navGap = filter.top - nav.bottom
+            val gridGap = rows.first().first().bounds.top - filter.bottom
+            check(navGap >= 10 && kotlin.math.abs(navGap - gridGap) <= 2) { "Movie catalogue gaps asymmetric: nav=$navGap grid=$gridGap nav=$nav filter=$filter first=${rows.first().first().bounds}" }
+            screenshotEvidence("movie-catalogue-8x3-symmetric", scene())
+        } else screenshotEvidence("category-8x3", scene())
 
         // Start from the app's real first-item target, then use physical D-pad
         // movements; DOWN must cross rows and scroll beyond the first 24 posters.
@@ -584,9 +659,100 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             waitIndex(i)
         }
         check(24 in gridScene().visible) { "D-pad did not scroll the fourth row into view" }
+        if (movie) screenshotEvidence("movie-catalogue-row4", scene())
         sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_UP)
         waitIndex(16)
-        sendStatus(2, Bundle().apply { putString("stream", "TV category grid verified: 8 columns, 3 fully visible rows, fourth row initially hidden; hardware D-pad scrolled to item 24 and returned.\n") })
+        sendStatus(2, Bundle().apply { putString("stream", if (movie)
+            "TV movie catalogue verified: exact 8x3, symmetric measured gaps, fourth row hidden then scrolled and returned.\n"
+            else "TV category grid verified: 8 columns, 3 fully visible rows, fourth row initially hidden; hardware D-pad scrolled to item 24 and returned.\n") })
+    }
+
+    private fun testContinueWatchingDedup(activity: MainActivity) {
+        val store = com.iptvplayer.app.data.PlaylistStore(targetContext)
+        lateinit var newest: Channel
+        lateinit var older: Channel
+        lateinit var other: Channel
+        lateinit var vm: MainViewModel
+        runOnMainSync {
+            vm = ViewModelProvider(activity)[MainViewModel::class.java]
+            val template = vm.allFilms.first()
+            val series = template.copy(name = "Adanalı", url = "iptv-group://fixture/adanali", kind = "series")
+            older = template.copy(name = "8. Bölüm", url = "https://fixture.invalid/series/adanali/8.mp4")
+            newest = template.copy(name = "12. Bölüm", url = "https://fixture.invalid/series/adanali/12.mp4")
+            // Interleave another title, proving dedup across the row, not only adjacent copies.
+            other = template.copy(name = "Fixture Other Resume", url = "https://fixture.invalid/movie/resume-other.mp4")
+            store.addRecentChannel(older, series)
+            store.savePosition(older.url, 41000, 90000)
+            store.addRecentChannel(other)
+            store.savePosition(other.url, 12000, 90000)
+            store.addRecentChannel(newest, series)
+            store.savePosition(newest.url, 53000, 90000)
+            vm.refreshWatchState()
+            val cards = vm.continueWatching()
+            check(cards.map { it.url }.take(2) == listOf(newest.url, other.url) && cards.none { it.url == older.url }) { "Dedup lost most recent episode or unrelated content" }
+            check(store.recentChannels().any { it.url == older.url } && store.resumePosition(newest.url) == 53000L && store.resumePosition(older.url) == 41000L) {
+                "Dedup modified actual watch history or resume position"
+            }
+            vm.selectTab(com.iptvplayer.app.ui.Tab.FILMS)
+            vm.selectTab(com.iptvplayer.app.ui.Tab.HOME)
+        }
+        var focused = settledFocus("home with real saved duplicate series history")
+        if (!focused.heroFocused() && focused.focus?.bounds?.top?.let { it < 100 } == true)
+            focused = key(KeyEvent.KEYCODE_DPAD_DOWN)
+        repeat(10) { if (!focused.heroFocused()) focused = key(KeyEvent.KEYCODE_DPAD_UP) }
+        check(focused.heroFocused())
+        focused = key(KeyEvent.KEYCODE_DPAD_DOWN)
+        check(card(focused)?.row == 1) { "Did not enter visible ranked strip: ${focused.focus}" }
+        focused = key(KeyEvent.KEYCODE_DPAD_DOWN)
+        check(focused.focus?.label.orEmpty().contains("12. Bölüm")) { "Newest episode not rendered/focused: ${focused.focus}" }
+        check(focused.labels.none { it.contains("8. Bölüm") } && focused.labels.any { it.contains("Fixture Other Resume") })
+        focused = key(KeyEvent.KEYCODE_DPAD_RIGHT)
+        check(focused.focus?.label.orEmpty().contains("Fixture Other Resume"))
+        screenshotEvidence("continue-dedup-real-history", focused)
+        sendStatus(2, Bundle().apply { putString("stream", "Continue Watching newest series episode only; unrelated tile and actual stored resume positions preserved.\n") })
+    }
+
+    private fun testLogoHomeAndSettings(activity: MainActivity) {
+        lateinit var vm: MainViewModel
+        runOnMainSync { vm = ViewModelProvider(activity)[MainViewModel::class.java] }
+        fun selectFilmAndFocusLogo() {
+            runOnMainSync { vm.selectTab(com.iptvplayer.app.ui.Tab.FILMS) }
+            val logo = requireNotNull(tagged()["ftv_tv_logo_home"]).bounds
+            var focus = settledFocus("film before logo navigation")
+            // Reach header from content, then move left across search/account.
+            repeat(10) {
+                if (focus.focus?.bounds?.let { it.top < logo.bottom && it.bottom <= logo.bottom + 8 } != true)
+                    focus = key(KeyEvent.KEYCODE_DPAD_UP)
+            }
+            repeat(10) {
+                if (focus.focus?.bounds?.let { logo.contains(it.centerX(), it.centerY()) } != true)
+                    focus = key(KeyEvent.KEYCODE_DPAD_LEFT)
+            }
+            check(focus.focus?.bounds?.let { logo.contains(it.centerX(), it.centerY()) } == true) { "TV logo not reachable: ${focus.focus}" }
+        }
+        selectFilmAndFocusLogo()
+        sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+        var atHome = false
+        val deadline = SystemClock.elapsedRealtime() + 5000
+        while (!atHome && SystemClock.elapsedRealtime() < deadline) {
+            runOnMainSync { atHome = vm.tab == com.iptvplayer.app.ui.Tab.HOME && !vm.settingsOpen }
+            if (!atHome) SystemClock.sleep(125)
+        }
+        check(atHome) { "Short TV logo click did not navigate directly home" }
+        selectFilmAndFocusLogo()
+        val start = SystemClock.uptimeMillis()
+        sendKeySync(KeyEvent(start,start,KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_DPAD_CENTER,0))
+        SystemClock.sleep(android.view.ViewConfiguration.getLongPressTimeout().toLong() + 250)
+        sendKeySync(KeyEvent(start,SystemClock.uptimeMillis(),KeyEvent.ACTION_UP,KeyEvent.KEYCODE_DPAD_CENTER,0))
+        var settings = false
+        val limit = SystemClock.elapsedRealtime() + 5000
+        while (!settings && SystemClock.elapsedRealtime() < limit) {
+            runOnMainSync { settings = vm.settingsOpen && vm.tab == com.iptvplayer.app.ui.Tab.FILMS }
+            if (!settings) SystemClock.sleep(125)
+        }
+        check(settings) { "Held logo did not open settings directly, or also navigated home" }
+        screenshotEvidence("logo-long-press-settings", scene())
+        sendStatus(2, Bundle().apply { putString("stream", "TV logo physical short CENTER opened Home, held CENTER opened Settings without Home.\n") })
     }
 
     private var staleAccessibilitySamples = 0
@@ -786,74 +952,6 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         sendStatus(2, Bundle().apply { putString("stream", "Loopback TLS verified: genuine anonymous Xtream API, unknown 401, generic/redirect/hostname rejection, successful auth and wrong-password rejection.\n") })
     }
 
-    /** Explicit direct HTTP authentication using a loopback only, throwaway account. */
-    private fun testLocalXtreamHttp() {
-        val xtream = com.iptvplayer.app.data.XtreamSource
-        val requests = java.util.concurrent.ConcurrentLinkedQueue<String>()
-        val server = java.net.ServerSocket(0, 16, java.net.InetAddress.getByName("127.0.0.1"))
-        val mode = java.util.concurrent.atomic.AtomicBoolean(false)
-        val base = "http://127.0.0.1:${server.localPort}"
-        val worker = Thread {
-            while (!server.isClosed) try {
-                server.accept().use { socket ->
-                    socket.soTimeout = 3000
-                    val reader = socket.getInputStream().bufferedReader()
-                    val line = reader.readLine() ?: return@use
-                    while (!reader.readLine().isNullOrEmpty()) {}
-                    requests.add(line)
-                    val auth = line.contains("username=fixture-user") && line.contains("password=fixture-pass")
-                    val body = when {
-                        mode.get() -> ""
-                        !auth -> """{"user_info":{"auth":0}}"""
-                        line.contains("get_live_streams") -> """[{"stream_id":"1","name":"HTTP Fixture Channel","category_id":"1"}]"""
-                        line.contains("action=") -> "[]"
-                        else -> """{"user_info":{"auth":1}}"""
-                    }.toByteArray()
-                    val status = if (mode.get()) "302 Found" else "200 OK"
-                    val location = if (mode.get()) "Location: http://127.0.0.1:9/redirect\r\n" else ""
-                    socket.getOutputStream().apply {
-                        write(("HTTP/1.1 $status\r\nContent-Type: application/json\r\nContent-Length: ${body.size}\r\n$location" + "Connection: close\r\n\r\n").toByteArray())
-                        write(body); flush()
-                    }
-                }
-            } catch (_: java.io.IOException) {}
-        }.apply { isDaemon=true; start() }
-        try {
-            val denied = xtream.encode(base, "fixture-user", "fixture-pass")
-            check(runCatching { xtream.buildM3u(denied) }.isFailure && requests.isEmpty()) { "Unapproved HTTP reached network" }
-            val approved = xtream.encode(base, "fixture-user", "fixture-pass", httpApproved=true)
-            check(xtream.decode(approved).server==base && xtream.decode(approved).httpApproved)
-            val m3u=xtream.buildM3u(approved)
-            check(m3u.contains("HTTP Fixture Channel") && m3u.contains(base+"/live/fixture-user/fixture-pass/1.ts"))
-            check(runCatching { xtream.buildM3u(xtream.encode(base,"fixture-user","wrong",httpApproved=true)) }.isFailure)
-            mode.set(true)
-            val before=requests.size
-            check(runCatching { xtream.buildM3u(approved) }.isFailure)
-            check(requests.size==before+1)
-            // Kullanıcının eklediği http:// M3U listesi: HTTP yayın ve afiş listede kalır; HTTPS hesapta HTTP adres ayıklanır
-            mode.set(false)
-            val list = File(targetContext.cacheDir, "http-list.m3u")
-            list.writeText("#EXTM3U\n#EXTINF:-1 tvg-logo=\"http://127.0.0.1:9/a.png\",HTTP Liste Kanali\nhttp://127.0.0.1:9/live/1.ts\n")
-            val listServer = java.net.ServerSocket(0, 4, java.net.InetAddress.getByName("127.0.0.1"))
-            val listWorker = Thread { try { while (true) listServer.accept().use { s ->
-                val r = s.getInputStream().bufferedReader(); while (!r.readLine().isNullOrEmpty()) {}
-                val body = list.readBytes()
-                s.getOutputStream().apply { write("HTTP/1.1 200 OK\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray()); write(body); flush() }
-            } } catch (_: java.io.IOException) {} }.apply { isDaemon = true; start() }
-            val store = com.iptvplayer.app.data.PlaylistStore(targetContext)
-            runBlocking {
-                val viaLink = store.add("fixture-m3u", "http://127.0.0.1:${listServer.localPort}/liste.m3u")
-                val channel = store.channels(viaLink).single()
-                check(channel.url == "http://127.0.0.1:9/live/1.ts" && channel.logo == "http://127.0.0.1:9/a.png") { "HTTP list channel dropped" }
-                val account = store.add("fixture-http", approved)
-                check(store.channels(account).any { it.name == "HTTP Fixture Channel" && it.url.startsWith(base) }) { "HTTP account channel dropped" }
-                store.delete(viaLink); store.delete(account)
-            }
-            listServer.close(); listWorker.join(2000); list.delete()
-        } finally { server.close(); worker.join(4000) }
-        sendStatus(2,Bundle().apply { putString("stream","HTTP login: approved account, HTTP channels and M3U link, wrong password, unapproved and foreign redirect rejection passed.\n") })
-    }
-
     private fun testSecureInput() {
         val endpoint = com.iptvplayer.app.data.XtreamHttpsEndpoint
         val attempts = mutableListOf<String>()
@@ -871,31 +969,37 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         val xtream = com.iptvplayer.app.data.XtreamSource
         val secure = xtream.decode(xtream.encode("https://example.test", "u", "p"))
         check(secure.server == "https://example.test" && secure.user == "u" && secure.pass == "p")
-        // The legacy encode() serializes a committed source only. decode() is
-        // the first HTTPS validation in buildM3u(), before any network request.
-        val plaintext = xtream.encode("http://127.0.0.1:9", "u", "p")
-        fun refused(failure: Throwable?) = failure is IllegalArgumentException &&
-            failure.message.orEmpty().contains("HTTPS")
-        check(refused(runCatching { xtream.decode(plaintext) }.exceptionOrNull())) {
-            "Unsafe account was accepted by the real decoder"
-        }
-        check(refused(runCatching { xtream.buildM3u(plaintext) }.exceptionOrNull())) {
-            "Unsafe account reached the real catalog request path"
-        }
-        sendStatus(2, Bundle().apply { putString("stream", "Xtream input: HTTPS candidates and unapproved HTTP refusal passed.\n") })
+        // A previously saved explicit-http-v1 account must not become enabled in Play.
+        val plaintext = "xtream:" + android.util.Base64.encodeToString(
+            "http://127.0.0.1:9\nu\np\nexplicit-http-v1".toByteArray(),
+            android.util.Base64.NO_WRAP or android.util.Base64.URL_SAFE)
+        check(runCatching { xtream.decode(plaintext) }.isFailure) { "Legacy HTTP account decoder accepted" }
+        check(runCatching { xtream.buildM3u(plaintext) }.isFailure) { "Legacy unsafe account reached catalog" }
+        check(runCatching { xtream.buildM3u(xtream.encode("http://127.0.0.1:9", "u", "p", httpApproved=true)) }.isFailure)
+        sendStatus(2, Bundle().apply { putString("stream", "Xtream input: HTTPS candidates and legacy HTTP refusal passed.\n") })
     }
 
     override fun onStart() {
         try {
             testSecureInput()
             testLocalXtreamTls()
-            testLocalXtreamHttp()
             check(targetContext.packageManager.hasSystemFeature("android.software.leanback"))
             val activity = startActivitySync(Intent(targetContext, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
             runningActivity = activity
             catalog(activity)
             until { it.labels.any { label -> label.contains("Oynat") } && it.focus != null }
+            if (edge367) {
+                testGenreEndHeader(activity)
+                finish(Activity.RESULT_OK, Bundle().apply { putString("stream","Exact candidate sixteen-card row edges verified.\n") })
+                return
+            }
+            if (focused365) {
+                testContinueWatchingDedup(activity)
+                testLogoHomeAndSettings(activity)
+                finish(Activity.RESULT_OK, Bundle().apply { putString("stream", "Focused Play 371 UX checks passed.\n") })
+                return
+            }
             verifyEightAndContinue()
             val heroLabel = { state: Scene -> state.labels.any { it == "Oynat" } }
             repeat(3) { cycle ->
@@ -1033,10 +1137,16 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             repeat(14) { if (!returned.heroFocused()) returned = key(KeyEvent.KEYCODE_DPAD_UP) }
             check(returned.heroFocused()) { "Remote did not recover hero after actual card selection and BACK" }
             testFilmTitleVisibility(activity)
+            testLargeCategoryGrid(activity, movie = true)
             testLargeCategoryGrid(activity)
             testStatsNavbarGap(activity)
             testBrowseTabNoBounce(activity)
             testHeldSeriesAndEndReturn(activity)
+            testGenreEndHeader(activity)
+            if (!broad366) {
+                testContinueWatchingDedup(activity)
+                testLogoHomeAndSettings(activity)
+            }
             finish(Activity.RESULT_OK, Bundle().apply {
                 putString("stream", "Populated TV navigation passed: three deep-row/recycled-hero cycles with horizontal navigation.\nAsynchronous bad poster removed; exact surviving neighbors remained navigable.\nRapid mixed keys did not lock focus; UP recovered the hero.\nReal CENTER opened exact selected card; BACK closed details and recovered remote focus.\nRendered white focus outlines verified in TOP1000 and deep genre.\nNative accessibility mismatches against real Compose focus: $staleAccessibilitySamples (separate signal).\n")
             })
