@@ -1,4 +1,4 @@
-name: F TV Play 371 secure transport and exact UI verification
+name: F TV Play 371 secure transport and exact UI verification (fixture thread handle)
 on:
   push:
     branches: [verify/ftv-play371-safe]

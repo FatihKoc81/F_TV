@@ -75,7 +75,7 @@ class HttpLoginProbe : Instrumentation() {
                 }
             } } }.apply { isDaemon = true }.start()
         }
-    }.apply { isDaemon = true }.start()
+    }.apply { isDaemon = true; start() }
 
     private fun <T: Any> wait(what: String, ms: Long = 30_000, probe: () -> T?): T {
         val end = SystemClock.uptimeMillis() + ms
