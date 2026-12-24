@@ -80,9 +80,10 @@ class PlaylistStore(private val context: Context) {
     private fun allowsHttp(source: String): Boolean =
         if (XtreamSource.isXtream(source)) runCatching { XtreamSource.decode(source).httpApproved }.getOrDefault(false) else true
 
-    private fun permittedChannel(c: Channel, http: Boolean): Channel? {
+    private fun permittedChannel(c: Channel, http: Boolean): Channel? = if (Adult.isAdult(c)) null else permitted(c, http)
+
+    private fun permitted(c: Channel, http: Boolean): Channel? {
         fun ok(url: String) = url.startsWith("https://", true) || (http && url.startsWith("http://", true))
-        if (Adult.isAdult(c)) return null
         val series = c.url.startsWith(XtreamSource.SERIES_SCHEME)
         if (!series && !ok(c.url)) return null
         return c.copy(logo = c.logo?.takeIf(::ok),
@@ -97,7 +98,9 @@ class PlaylistStore(private val context: Context) {
     /** Yalnızca Özel Kanallar ekranı için: tüm listelerdeki yetişkin içerik. */
     suspend fun adultChannels(): List<Channel> = withContext(Dispatchers.IO) {
         playlists().filterNot { it.source.startsWith("archive:") }.flatMap { p ->
-            runCatching { M3uParser.parse(rawText(p)).filter { Adult.isAdult(it) } }.getOrDefault(emptyList())
+            val http = allowsHttp(p.source)
+            // Diziler burada açılamaz (oynatıcı bölüm ister); yayın kuralı öteki kanallarla aynı
+            runCatching { M3uParser.parse(rawText(p)).filter { Adult.isAdult(it) && !it.isSeries }.mapNotNull { permitted(it, http) } }.getOrDefault(emptyList())
         }.distinctBy { it.url }.let(::rotateOrder)
     }
 

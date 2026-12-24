@@ -57,7 +57,7 @@ jobs:
           # Öteki denemelerin test APK'ları: aynı kod, başka çalıştırıcı
           mkdir -p play/build/outputs/apk/probe
           cp play/build/outputs/apk/androidTest/debug/*.apk gezinme.apk
-          for p in DownJumpProbe HttpLoginProbe; do
+          for p in DownJumpProbe HttpLoginProbe PinProbe; do
             bash ./gradlew --max-workers=2 -p play assembleDebugAndroidTest -PftvTestRunner=$p
             cp play/build/outputs/apk/androidTest/debug/*.apk play/build/outputs/apk/probe/$p.apk
           done
@@ -84,6 +84,8 @@ jobs:
           - { ad: zipla, api: 31, target: android-tv, arch: x86, profile: tv_1080p, ram: 2048M, script: 'bash play/smoke-zipla.sh zipla' }
           - { ad: http, api: 31, target: android-tv, arch: x86, profile: tv_1080p, ram: 2048M, script: 'bash play/smoke-zipla.sh http' }
           - { ad: yayin, api: 31, target: android-tv, arch: x86, profile: tv_1080p, ram: 2048M, script: 'bash play/smoke-yayin.sh' }
+          - { ad: sifre-telefon, api: 34, target: google_apis, arch: x86_64, profile: pixel_6, ram: 3072M, script: "bash play/smoke-zipla.sh sifre 'telefon 1080x2400 420 0'" }
+          - { ad: sifre-tv, api: 31, target: android-tv, arch: x86, profile: tv_1080p, ram: 2048M, script: "bash play/smoke-zipla.sh sifre 'tv 1920x1080 320 1'" }
           - { ad: goruntu, api: 31, target: android-tv, arch: x86, profile: tv_1080p, ram: 2048M, script: 'bash play/smoke-zipla.sh goruntu' }
     steps:
       - uses: actions/checkout@v4

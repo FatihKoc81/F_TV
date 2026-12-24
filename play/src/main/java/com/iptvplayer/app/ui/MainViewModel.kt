@@ -1083,18 +1083,31 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var settingsPage by mutableStateOf<String?>(null)
     var adultOpen by mutableStateOf(false); private set
     var adultList by mutableStateOf<List<Channel>?>(null); private set
-    val hasAdultPin get() = store.adultPinHash() != null
+    var hasAdultPin by mutableStateOf(store.adultPinHash() != null); private set
 
-    /** PIN doğruysa (ya da ilk kez belirleniyorsa) Özel Kanallar'ı açar. */
-    @Suppress("UNUSED_PARAMETER")
-    fun unlockAdult(pin: String, newPin: Boolean): Boolean = false
+    /**
+     * PIN doğruysa (ya da ilk kez belirleniyorsa) Özel Kanallar'ı açar: yalnız kullanıcının kendi listelerinden ayıklananlar.
+     * 1.0.359-1.0.372'de Play için hep false dönüyordu, ekran her şifreye "yanlış" diyordu (sahip 2026-12-24).
+     * 1.0.367'den farkı: açılan içerik ana sayfa sıralarına eklenmez, kilit dışında hiçbir yerde görünmez.
+     */
+    fun unlockAdult(pin: String, newPin: Boolean): Boolean {
+        if (newPin) { store.setAdultPin(pin); hasAdultPin = true }
+        else if (store.adultPinHash() != com.iptvplayer.app.data.Adult.hash(pin)) return false
+        adultOpen = true
+        adultList = null
+        viewModelScope.launch {
+            val all = store.adultChannels()
+            if (adultOpen) adultList = all
+        }
+        return true
+    }
 
     /** Çıkınca kilitlenir ve liste bellekten silinir. */
     fun lockAdult() { adultOpen = false; adultList = null }
 
     fun changeAdultPin(old: String, new: String): Boolean {
         if (hasAdultPin && store.adultPinHash() != com.iptvplayer.app.data.Adult.hash(old)) return false
-        store.setAdultPin(new); return true
+        store.setAdultPin(new); hasAdultPin = true; return true
     }
 
     fun selectTab(t: Tab) {

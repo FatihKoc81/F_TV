@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Play sürümünde kumandayla aşağı inerken sayfa geri zıplıyor mu, ana sayfa görüntüsü nasıl (DownJumpProbe). HTTP ile giriş ve yayın çalışıyor mu
-# (HttpLoginProbe). Kullanım: smoke-zipla.sh zipla|goruntu|http
+# (HttpLoginProbe). Ebeveyn denetimi şifresi (PinProbe). Kullanım: smoke-zipla.sh zipla|goruntu|http|sifre
 set -u
-PROBE=DownJumpProbe; [ "$1" = http ] && PROBE=HttpLoginProbe
+PROBE=DownJumpProbe; [ "$1" = http ] && PROBE=HttpLoginProbe; [ "$1" = sifre ] && PROBE=PinProbe
 PKG=com.fatihkoc.ftvplayer; T="$PKG.test/com.iptvplayer.app.$PROBE"; OUT=play-tv-screens; RC=0
 mkdir -p "$OUT"
 adb shell wm dismiss-keyguard
@@ -14,6 +14,16 @@ if [ "$1" = zipla ]; then
   adb shell am instrument -w -e strict 1 $T | tee "$OUT/zipla.txt"
   pull
   grep -q 'ZIPLAMA YOK' "$OUT/zipla.txt" || { echo "ZIPLAMA TESTİ GEÇMEDİ"; RC=1; }
+elif [ "$1" = sifre ]; then
+  # Telefon: gerçek klavyenin İleri/Bitti tuşu ve dokunma; TV: kumanda okları
+  while read -r ad boyut yogunluk kumanda; do
+    adb shell wm size "$boyut" </dev/null; adb shell wm density "$yogunluk" </dev/null; sleep 4; fresh </dev/null
+    adb shell am instrument -w -e suffix "-$ad" -e kumanda "$kumanda" $T </dev/null | tee "$OUT/sifre-$ad.txt"
+    pull </dev/null
+    grep -q 'SIFRE DENEMESI TAMAM' "$OUT/sifre-$ad.txt" || { echo "ŞİFRE TESTİ GEÇMEDİ ($ad)"; RC=1; }
+  done <<L
+$2
+L
 elif [ "$1" = http ]; then
   while read -r ad boyut yogunluk; do
     adb shell wm size "$boyut" </dev/null; adb shell wm density "$yogunluk" </dev/null; sleep 4; fresh </dev/null

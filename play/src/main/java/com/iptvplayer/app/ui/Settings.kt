@@ -21,7 +21,10 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -56,8 +59,14 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -104,6 +113,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.parentalItems(vm: Mai
         if (ask) PinDialog(
             title = if (vm.hasAdultPin) "Özel Kanal şifresi" else "Yeni şifre belirle (4-8 rakam)",
             confirmNew = !vm.hasAdultPin,
+            action = if (vm.hasAdultPin) "Aç" else "Kaydet ve aç",
             onDismiss = { ask = false },
         ) { pin -> val ok = vm.unlockAdult(pin, newPin = !vm.hasAdultPin); if (ok) ask = false; ok }
     }
@@ -111,11 +121,11 @@ private fun androidx.compose.foundation.lazy.LazyListScope.parentalItems(vm: Mai
         var change by remember { mutableStateOf(false) }
         var old by remember { mutableStateOf<String?>(null) }
         SettingRow(Icons.Rounded.Password, "Şifreyi değiştir", null) { change = true; old = null }
-        if (change && old == null) PinDialog("Mevcut şifre", false, { change = false }) { p ->
+        if (change && old == null) PinDialog("Mevcut şifre", false, "Devam", { change = false }) { p ->
             if (vm.changeAdultPin(p, p)) { old = p; true } else false
         }
-        if (change && old != null) PinDialog("Yeni şifre (4-8 rakam)", true, { change = false }) { p ->
-            vm.changeAdultPin(old!!, p); change = false; true
+        if (change && old != null) PinDialog("Yeni şifre (4-8 rakam)", true, "Kaydet", { change = false }) { p ->
+            vm.changeAdultPin(old!!, p).also { if (it) { change = false; vm.message = "Şifre değişti." } }
         }
     }
 }
@@ -139,41 +149,57 @@ private fun SettingRow(icon: ImageVector, title: String, sub: String?, onClick: 
     }
 }
 
-/** Şifre girişi; yeni şifrede iki kez sorar. onPin true dönerse kapanır. */
+/**
+ * Şifre girişi; yeni şifrede iki kez sorar. onPin true dönerse kapanır, false ise şifre yanlıştır.
+ * Hatada iki kutu birden boşalır ve yazma üst kutudan başlar: yalnız üstteki silinince sonraki rakamlar alta gidiyordu (sahip 2026-12-24).
+ */
 @Composable
-private fun PinDialog(title: String, confirmNew: Boolean, onDismiss: () -> Unit, onPin: (String) -> Boolean) {
+private fun PinDialog(title: String, confirmNew: Boolean, action: String, onDismiss: () -> Unit, onPin: (String) -> Boolean) {
     var pin by remember { mutableStateOf("") }
     var pin2 by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     val fr = remember { FocusRequester() }
+    val fr2 = remember { FocusRequester() }
+    val okFocus = remember { FocusRequester() }
+    fun submit() {
+        val problem = when {
+            pin.length < 4 -> "En az 4 rakam gir."
+            confirmNew && pin2.isEmpty() -> { error = "Aynı şifreyi alttaki kutuya da yaz."; runCatching { fr2.requestFocus() }; return }
+            confirmNew && pin != pin2 -> "İki şifre aynı değil. Baştan yaz."
+            !onPin(pin) -> if (confirmNew) "Şifre kaydedilemedi. Yeniden dene." else "Şifre yanlış."
+            else -> null
+        }
+        error = problem
+        if (problem != null) { pin = ""; pin2 = ""; runCatching { fr.requestFocus() } }
+    }
+    // Kumanda: tek satırlık kutuda yukarı/aşağı ok imleci değil kutuyu değiştirir
+    fun Modifier.arrows(up: FocusRequester?, down: FocusRequester) = onPreviewKeyEvent { e ->
+        val target = when (e.key) { Key.DirectionDown -> down; Key.DirectionUp -> up; else -> return@onPreviewKeyEvent false }
+        if (e.type == KeyEventType.KeyDown) target?.let { runCatching { it.requestFocus() } }
+        true
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Rounded.Lock, null) },
         title = { Text(title) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(pin, { if (it.length <= 8 && it.all(Char::isDigit)) { pin = it; error = null } },
-                    label = { Text("Şifre") }, singleLine = true, modifier = Modifier.fillMaxWidth().focusRequester(fr),
+                    label = { Text("Şifre") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth().focusRequester(fr).arrows(null, if (confirmNew) fr2 else okFocus),
                     visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword))
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = if (confirmNew) ImeAction.Next else ImeAction.Done),
+                    keyboardActions = KeyboardActions(onNext = { runCatching { fr2.requestFocus() } }, onDone = { submit() }))
                 if (confirmNew) OutlinedTextField(pin2, { if (it.length <= 8 && it.all(Char::isDigit)) { pin2 = it; error = null } },
-                    label = { Text("Şifre (tekrar)") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Şifre (tekrar)") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth().focusRequester(fr2).arrows(fr, okFocus),
                     visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword))
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { submit() }))
                 error?.let { Text(it, color = Color(0xFFEF4444)) }
             }
         },
-        confirmButton = {
-            TextButton(onClick = {
-                error = when {
-                    pin.length < 4 -> "En az 4 rakam girin."
-                    confirmNew && pin != pin2 -> "Şifreler aynı değil."
-                    !onPin(pin) -> "Şifre yanlış."
-                    else -> null
-                }
-                if (error != null) pin = ""
-            }) { Text("Aç") }
-        },
+        confirmButton = { TextButton(onClick = { submit() }, modifier = Modifier.focusRequester(okFocus)) { Text(action) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Vazgeç") } },
     )
     LaunchedEffect(Unit) { runCatching { fr.requestFocus() } }
