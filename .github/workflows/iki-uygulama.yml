@@ -1,0 +1,185 @@
+name: F TV ve İBRAHİM tam deneme
+
+# main'e alınmadan önce iki uygulama aynı koddan derlenir, yayındaki sürümün üstüne kurulur, TV kumandası ve telefonda denenir.
+# Yayın yapmaz; yayın yalnız main'den, build.yml ile. Tetik: claude/ftv-* dalında bu dosyayı değiştiren gönderim ya da elle.
+on:
+  push:
+    branches: ['claude/ftv-*']
+    paths: ['.github/workflows/iki-uygulama.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: iki-uygulama-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CERT: 67f222c237763bc8fcbd29d5ed3c8714b7ac5b8f67b695258b938d725748b604
+  # Deneme sayısı: 1
+jobs:
+  derle:
+    name: derle ${{ matrix.flavor }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { flavor: ftv, task: Ftv, apk: F-TV.apk, prefix: '', pkg: com.iptvplayer.app, label: 'F TV' }
+          - { flavor: ibrahim, task: Ibrahim, apk: IBRAHIM.apk, prefix: 'ibrahim-', pkg: com.iptvplayer.ibrahim, label: 'İBRAHİM' }
+    env:
+      FLAVOR: ${{ matrix.flavor }}
+      TASK: ${{ matrix.task }}
+      APK: ${{ matrix.apk }}
+      PREFIX: ${{ matrix.prefix }}
+      PKG: ${{ matrix.pkg }}
+      LABEL: ${{ matrix.label }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Yayındaki sürüm
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p cikti
+          TAG=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=50" --jq "[.[]|select(.draft|not)|.tag_name|select(test(\"^${PREFIX}v1[.]0[.][0-9]+$\"))]|sort_by(split(\".\")|last|tonumber)|last")
+          OLDV="${TAG##*.}"
+          echo "V=$((OLDV+1))" >> "$GITHUB_ENV"; echo "$((OLDV+1))" > cikti/surum.txt; echo "önceki $TAG"
+          gh release download "$TAG" -p "$APK" -O cikti/onceki.apk -R "$GITHUB_REPOSITORY"
+      - name: Sessiz deneme videosu
+        run: |
+          command -v ffmpeg >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg; }
+          mkdir -p app/src/androidTest/assets
+          ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=160x90:rate=8 -t 125 -an -c:v libx264 -pix_fmt yuv420p -movflags +faststart app/src/androidTest/assets/fixture-silent.mp4
+      - name: Test et, derle, imzala, imza ve kimliği yayındakiyle karşılaştır
+        env:
+          KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          keyfile="$(mktemp "$RUNNER_TEMP/anahtar.XXXXXX")"
+          trap 'rm -f "$keyfile"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$keyfile"
+          unset KEYSTORE_BASE64
+          export RELEASE_STORE_FILE="$keyfile"
+          chmod +x gradlew
+          G() { ./gradlew --no-daemon --max-workers=2 "$@" -PversionCode="$V" -PupdateRepo=FatihKoc81/F_TV; }
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          imzala() {
+            mapfile -t t < <(find "app/build/outputs/apk/androidTest/$FLAVOR/debug" -maxdepth 1 -name '*.apk'); test "${#t[@]}" -eq 1
+            "$BT/apksigner" sign --ks "$keyfile" --ks-key-alias "$RELEASE_KEY_ALIAS" --ks-pass env:RELEASE_STORE_PASSWORD --key-pass env:RELEASE_KEY_PASSWORD --out "cikti/$1.apk" "${t[0]}"
+          }
+          G ":app:test${TASK}DebugUnitTest" ":app:assemble${TASK}Release" ":app:assemble${TASK}DebugAndroidTest" -PtestRunner=com.iptvplayer.app.TvPopulatedNavigationFixture
+          mapfile -t b < <(find "app/build/outputs/apk/$FLAVOR/release" -maxdepth 1 -name '*.apk'); test "${#b[@]}" -eq 1
+          cp "${b[0]}" cikti/yeni.apk
+          imzala gezinme
+          G ":app:assemble${TASK}DebugAndroidTest" -PtestRunner=com.iptvplayer.app.DownJumpProbe
+          imzala zipla
+          for f in cikti/*.apk; do
+            "$BT/apksigner" verify --print-certs "$f" > "$RUNNER_TEMP/cert.txt"
+            grep -Fiqx "Signer #1 certificate SHA-256 digest: $CERT" "$RUNNER_TEMP/cert.txt"
+            ! grep -Fq 'Signer #2' "$RUNNER_TEMP/cert.txt"
+          done
+          for f in onceki:$((V-1)) yeni:$V; do
+            "$BT/aapt" dump badging "cikti/${f%%:*}.apk" > "$RUNNER_TEMP/kimlik.txt"
+            grep -Fq "package: name='$PKG' versionCode='${f##*:}' versionName='1.0.${f##*:}'" "$RUNNER_TEMP/kimlik.txt"
+            grep -Fq "application-label:'$LABEL'" "$RUNNER_TEMP/kimlik.txt"
+          done
+          sha256sum cikti/*.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.flavor }}-imzali
+          path: cikti/
+          if-no-files-found: error
+          retention-days: 7
+  tv:
+    name: tv ${{ matrix.flavor }} ${{ matrix.mode }}
+    needs: derle
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        flavor: [ftv, ibrahim]
+        mode: [details, navigation, jump, focused, edge]
+        include:
+          - { flavor: ibrahim, mode: pin }
+    env:
+      MODE: ${{ matrix.mode }}
+      PKG: ${{ matrix.flavor == 'ibrahim' && 'com.iptvplayer.ibrahim' || 'com.iptvplayer.app' }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        with: { name: '${{ matrix.flavor }}-imzali', path: cikti }
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+      - name: Android TV 12
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 31
+          target: android-tv
+          arch: x86
+          profile: tv_1080p
+          ram-size: 2048M
+          emulator-boot-timeout: 600
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save
+          script: bash tools/iki-uygulama.sh tv
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tv-${{ matrix.flavor }}-${{ matrix.mode }}
+          path: kanit
+          retention-days: 7
+  telefon:
+    name: telefon ${{ matrix.flavor }}
+    needs: derle
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        flavor: [ftv, ibrahim]
+    env:
+      PKG: ${{ matrix.flavor == 'ibrahim' && 'com.iptvplayer.ibrahim' || 'com.iptvplayer.app' }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        with: { name: '${{ matrix.flavor }}-imzali', path: cikti }
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+      - name: Android telefon
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 2048M
+          emulator-boot-timeout: 600
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save
+          script: bash tools/iki-uygulama.sh telefon
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: telefon-${{ matrix.flavor }}
+          path: kanit
+          retention-days: 7

@@ -45,10 +45,10 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      # 2026-12-23: 1.0.351-357 (ve test 359) main dışında elle yayınlandı; numara onların üstünden devam etsin diye +30 → +40
+      # 2026-12-23: 1.0.351-357 (ve test 359) main dışında elle yayınlandı; numara onların üstünden devam etsin diye +30 → +40; 366-367 de öyle: +45
       - name: Sürüm numarası (yayındaki son numaranın üstünden devam)
         run: |
-          echo "N=$(( ${{ github.run_number }} + 40 ))" >> "$GITHUB_ENV"
+          echo "N=$(( ${{ github.run_number }} + 45 ))" >> "$GITHUB_ENV"
           [ "$FLAVOR" = ibrahim ] && echo "PKG=com.iptvplayer.ibrahim" >> "$GITHUB_ENV" || echo "PKG=com.iptvplayer.app" >> "$GITHUB_ENV"
 
       - name: Gizli imzalama anahtarını hazırla
