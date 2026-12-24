@@ -1020,7 +1020,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             runOnMainSync {
                 val p = playerField.get(ok) as? androidx.media3.exoplayer.ExoPlayer
                 playerState = "state=${p?.playbackState} duration=${p?.duration} position=${p?.currentPosition} error=${p?.playerError?.errorCodeName}"
-                playerInfo = (infoField.get(ok) as android.widget.TextView).text.toString().take(280)
+                playerInfo = (stateField.get(ok) as com.iptvplayer.app.player.ControlsState).error.toString().take(280)
             }
             check(playing && provider.acceptedMedia.get() > 0) { "Correct authorized synthetic MP4 did not play: accepted=${provider.acceptedMedia.get()} denied=${provider.deniedMedia.get()} agent=${provider.badAgent.get()} $playerState $playerInfo" }
             runOnMainSync { ok.finish() }; waitForIdleSync(); SystemClock.sleep(400)
@@ -1034,6 +1034,13 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             check(text.contains("HTTP 401")) { "Provider 401 not displayed" }
             SystemClock.sleep(22000) // old retry/watchdog delays were 15 and 20 seconds.
             check(provider.deniedMedia.get()==1 && provider.fallbackMedia.get()==0 && provider.badAgent.get()==0) { "An explicitly denied stream was retried, changed or used another identity" }
+            // Hata ekranında "Tekrar dene" seçili gelir (sahip 2026-12-24): OK tuşu tam bir kez daha dener, hata ekranı geri gelir
+            sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+            val again = SystemClock.elapsedRealtime()+12000
+            while (provider.deniedMedia.get() < 2 && SystemClock.elapsedRealtime()<again) SystemClock.sleep(150)
+            SystemClock.sleep(2500)
+            runOnMainSync { text = (stateField.get(denied) as com.iptvplayer.app.player.ControlsState).error?.title.orEmpty() }
+            check(provider.deniedMedia.get()==2 && text == "Sunucu bu yayını açmıyor") { "Retry button: ${provider.deniedMedia.get()} requests, screen=$text" }
             runOnMainSync { denied.finish() }; waitForIdleSync(); SystemClock.sleep(400)
             sendStatus(2, Bundle().apply { putString("stream", "Authorized synthetic MP4 actually played; explicit 401 displayed and never retried or switched to fallback/identity, including watchdog period.\n") })
             // Persist two actual M3U lists and activate the second through the TV UI.

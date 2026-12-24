@@ -137,7 +137,7 @@ object XtreamSource {
             info == null -> "Sunucu bu yayını açmıyor" to "Nedenini de söylemedi. Başka bir film açılıyorsa sorun yalnız bu yayındadır. Hiçbiri açılmıyorsa hesabı sağlayıcına sor."
             !info.accepted && listName == null -> "Bu kart eski bir hesaptan kalma" to "Sunucu o hesabı artık tanımıyor. Filmi aramadan açarsan güncel hesabınla oynar."
             !info.accepted -> "Sunucu bu cihazdaki girişi tanımıyor" to
-                "$which için kayıtlı kullanıcı adı ya da şifre artık geçerli değil. Ayarlar > Listeler ve hesaplar'dan hesabı sil, güncel bilgilerle yeniden ekle."
+                "$which kabul edilmedi. Kullanıcı adı ya da şifre değişmiş olabilir. Ayarlar > Listeler ve hesaplar'dan hesabı sil, güncel bilgilerle yeniden ekle."
             info.expired(now) -> "IPTV hesabının süresi dolmuş" to "$which ${info.expiryText?.let { "$it tarihinde" } ?: ""} bitmiş. Sağlayıcından uzat ya da güncel hesabını ekle.".replace("  ", " ")
             info.status.isNotBlank() && !info.status.equals("Active", true) -> "IPTV hesabı kapalı" to "Sunucu $which için “${info.status}” diyor. Sağlayıcına sor."
             info.full -> "Hesap şu an başka yerde açık" to

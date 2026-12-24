@@ -54,7 +54,7 @@ jobs:
         run: |
           if ! command -v ffmpeg >/dev/null; then sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg; fi
           mkdir -p app/src/androidTest/assets
-          ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=320x180:rate=15 -t 8 -an -c:v libx264 -pix_fmt yuv420p -movflags +faststart app/src/androidTest/assets/fixture-silent.mp4
+          ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=160x90:rate=8 -t 125 -an -c:v libx264 -pix_fmt yuv420p -movflags +faststart app/src/androidTest/assets/fixture-silent.mp4
       - name: Build normal F TV only and verify the original signer
         env:
           KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
