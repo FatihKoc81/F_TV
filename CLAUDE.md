@@ -42,6 +42,8 @@
   Kod: `MainViewModel.animationOnly` — `genreRows` sonunda ve `homeGenres` her atamada (kayıtlı ana sayfa dahil) çalışır.
 - İBRAHİM'de Aksiyon sırasının ilk kartı her zaman Eşref'tir (`app/src/ibrahim/.../Brand.kt` `pinRows`); `homeGenres`
   her atamada ve Kategoriler sayfasında uygulanır. Bu iki kural hiçbir değişiklikle kaldırılmaz/atlanmaz.
+  1.0.367'den beri kart yalnız katalogda gerçekten bulunan Eşref Tek'tir (uydurma yedek kart yok); ana sayfada çizilirken,
+  Kategoriler'de ve kayıtlı ana sayfaya yazılırken uygulanır (kilit katalog gelmeden de ilk karttadır).
 
 ## TV ana sayfa şeridi ve kumandayla gezinme (sahip 2026-12-23)
 - Büyük film kartının altında 8 eşit, geniş (yatay) film; sağda tek dar kutu, alt alta TOP / 1000 / TÜMÜ (`TopWideRow`, `topEightGeometry`).
@@ -55,6 +57,16 @@
   mağaza dışı F TV ve İBRAHİM yeniden yayınlanmaz. Ana sayfa ve gezinme düzeltmeleri iki tarafa da yapılır.
 - 1.0.370'in ana sayfası F TV Test 1.0.364 tasarımıdır (8 görünür, 20 film, sonda Tümünü izle, kompakt menü); `app/` hâlâ 1.0.362 tasarımında.
 - HTTP ile giriş Play sürümünde açıktır (sahip 2026-12-23); uyarı ve "HTTP ile giriş yap" seçimi kaldırılmaz.
+
+- Detay sayfası (sahip videosu 2026-12-24: "aşağı kayma sorununu düzelt"): üst bölümde bir düğme seçiliyken sayfa hep en üstte durur,
+  bölümler sonradan gelse de kaymaz (`DetailsOverlay`: `headerSpec`, `wholeInView`). Denemesi: `TvPopulatedNavigationFixture` `details368`.
+- Main'e almadan önce tam deneme: `.github/workflows/iki-uygulama.yml` (iki uygulama, yayındakinin üstüne, TV kumandası ve telefon; yayın yapmaz).
+
+## Açılış hızı (sahip 2026-12-24: "açılış 20 saniye sürdü")
+- Açılışta önce kayıtlı ana sayfa (`home2.bin`, `ChannelCodec`) gösterilir; liste okuma, katalog hesabı, güncelleme denetimi 1,5 sn sonra
+  arka planda başlar. Büyük listeler Java serileştirmesiyle okunmaz, ad süzgeçleri regex'ten önce `Hints` ile elenir. Ana iş parçacığında
+  tüm katalogu tarayan kod eklenmez. Ölçüm: `.github/workflows/acilis-olcum.yml`.
+- Yayın açılamayınca neden sade Türkçe yazılır (`XtreamSource.explainDenial`), "Tekrar dene" düğmesi çıkar (`ErrorScreen`).
 
 ## F TV Test (sahibin telefonu, 2026-12-23)
 - Sahibin telefonunda iki F TV var: **F TV Test** (`com.fatihkoc.ftvtest`) ve Play'den inen. `com.iptvplayer.app` APK'sı ikisinin de üstüne kurulmaz; telefon için F TV Test APK'sı verilir.
