@@ -81,6 +81,7 @@ class PinProbe : Instrumentation() {
             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_RIGHT)) {
             if (k != 0) sendKeyDownUpSync(k)
             SystemClock.sleep(450)
+            if (keyboard()) hideKeyboard() // öteki kutuya geçince klavye yeniden açılır
             if (on()) { sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER); return }
         }
         error("Kumandayla \"$text\" seçilemedi. Seçili: " + nodes().filter { it.isFocused }.map(::texts))
