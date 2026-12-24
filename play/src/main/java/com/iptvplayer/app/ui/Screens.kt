@@ -54,6 +54,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -79,6 +80,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
@@ -444,6 +446,21 @@ internal fun HelpDialog(vm: MainViewModel, onDismiss: () -> Unit) {
 
 // ---------------------------------------------------------------- Kanallar
 
+internal val TV_MOVIE_CATALOGUE_GAP = 12.dp
+private val TV_MOVIE_FILTER_HEIGHT = 40.dp
+
+/** Dedicated TV film catalogue, not phone, series, home hero or live TV. */
+@Composable
+internal fun isTvMovieCatalogue(vm: MainViewModel, wide: Boolean): Boolean {
+    val context = LocalContext.current
+    val mode = LocalConfiguration.current.uiMode
+    val television = (mode and android.content.res.Configuration.UI_MODE_TYPE_MASK) ==
+        android.content.res.Configuration.UI_MODE_TYPE_TELEVISION ||
+        context.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK)
+    return wide && television && vm.isArchive && vm.channels.isNotEmpty() &&
+        remember(vm.channels) { vm.channels.all { it.isVod && !it.isSeries } }
+}
+
 @Composable
 internal fun ChannelsScreen(vm: MainViewModel, playlist: Playlist) {
     val context = LocalContext.current
@@ -486,9 +503,12 @@ internal fun ChannelsScreen(vm: MainViewModel, playlist: Playlist) {
 
     BoxWithConstraints(Modifier.fillMaxSize().background(BackgroundGradient)) {
         val wide = maxWidth >= 720.dp
+        val tvMovie = isTvMovieCatalogue(vm, wide)
         Column(Modifier.fillMaxSize()) {
-            // Başlık çubuğu
-            Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            // Equal measured gap: nav pill bottom → filter top → first poster.
+            val header = if (tvMovie && !searching) Modifier.height(TV_MOVIE_FILTER_HEIGHT).testTag("ftv_tv_movie_filter_row").padding(horizontal = 12.dp)
+                else Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+            Row(header, verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { vm.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Geri") }
                 if (searching) {
                     val fr = remember { FocusRequester() }
@@ -520,12 +540,14 @@ internal fun ChannelsScreen(vm: MainViewModel, playlist: Playlist) {
                             playlist.source.startsWith("youtube:") -> if (vm.tab == Tab.SERIES) "dizi" else "film"; else -> "kanal" }) + " · ${vm.selectedGroup}", style = MaterialTheme.typography.bodySmall, color = Muted, maxLines = 1)
                     }
                     // TV (sahip 2026-12-14): türler ve sıralama başlığın yanında tek satırda, altta 3 sıra film sığar
-                    if (inline) LazyRow(Modifier.weight(1f).padding(start = 12.dp), contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                    if (inline) LazyRow(Modifier.weight(1f).padding(start = 12.dp), contentPadding = PaddingValues(horizontal = 4.dp, vertical = if (tvMovie) 0.dp else 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        items(groups) { g -> GroupItem(g, g == vm.selectedGroup) { vm.selectedGroup = g } }
+                        items(groups) { g -> GroupItem(g, g == vm.selectedGroup,
+                            if (tvMovie) Modifier.height(TV_MOVIE_FILTER_HEIGHT).then(if (g == MainViewModel.ALL) Modifier.testTag("ftv_tv_movie_filter_all") else Modifier) else Modifier,
+                            compact = tvMovie) { vm.selectedGroup = g } }
                         if (vm.isArchive) {
                             item { Text("Sırala:", color = Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 8.dp)) }
-                            items(SortMode.entries) { m -> SortChip(m, vm) }
+                            items(SortMode.entries) { m -> SortChip(m, vm, tvMovie) }
                         }
                     }
                     IconButton(onClick = { searching = true }) { Icon(Icons.Default.Search, "Ara") }
@@ -555,7 +577,9 @@ internal fun ChannelsScreen(vm: MainViewModel, playlist: Playlist) {
                     ) {
                         items(groups) { g -> GroupItem(g, g == vm.selectedGroup, Modifier.fillMaxWidth()) { vm.selectedGroup = g } }
                     }
-                    ChannelGrid(visible, vm, play, { menuFor = it }, Modifier.weight(1f))
+                    androidx.compose.runtime.key(playlist.id) {
+                        ChannelGrid(visible, vm, play, { menuFor = it }, Modifier.weight(1f))
+                    }
                 }
             } else {
                 if (!inline) LazyRow(
@@ -564,29 +588,32 @@ internal fun ChannelsScreen(vm: MainViewModel, playlist: Playlist) {
                 ) {
                     items(groups) { g -> GroupItem(g, g == vm.selectedGroup) { vm.selectedGroup = g } }
                 }
-                ChannelGrid(visible, vm, play, { menuFor = it }, Modifier.weight(1f))
+                androidx.compose.runtime.key(playlist.id) {
+                        ChannelGrid(visible, vm, play, { menuFor = it }, Modifier.weight(1f))
+                    }
             }
         }
     }
 }
 
 @Composable
-private fun SortChip(m: SortMode, vm: MainViewModel) {
+private fun SortChip(m: SortMode, vm: MainViewModel, compact: Boolean = false) {
     val sel = m == vm.sortMode
     Box(
-        Modifier.tvCard(selected = sel, outline = false, shape = CircleShape) { vm.sortMode = m }
+        (if (compact) Modifier.height(TV_MOVIE_FILTER_HEIGHT) else Modifier)
+            .tvCard(selected = sel, outline = false, shape = CircleShape, focusScale = if (compact) 1f else 1.08f, focusShadow = if (compact) 0.dp else 20.dp) { vm.sortMode = m }
             .background(if (sel) Accent1.copy(alpha = 0.25f) else SurfaceColor)
-            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .padding(horizontal = 12.dp, vertical = 6.dp), contentAlignment = Alignment.CenterStart
     ) { Text(m.label, style = MaterialTheme.typography.labelLarge, color = if (sel) Accent1 else MaterialTheme.colorScheme.onSurface) }
 }
 
 @Composable
-private fun GroupItem(name: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun GroupItem(name: String, selected: Boolean, modifier: Modifier = Modifier, compact: Boolean = false, onClick: () -> Unit) {
     Box(
         modifier
-            .tvCard(selected = selected, onClick = onClick)
+            .tvCard(selected = selected, focusScale = if (compact) 1f else 1.08f, focusShadow = if (compact) 0.dp else 20.dp, onClick = onClick)
             .background(if (selected) AccentGradient else Brush.linearGradient(listOf(SurfaceColor, SurfaceColor)))
-            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .padding(horizontal = 16.dp, vertical = if (compact) 0.dp else 10.dp), contentAlignment = if (compact) Alignment.CenterStart else Alignment.TopStart
     ) {
         Text(
             name, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -623,13 +650,17 @@ private fun ChannelGrid(list: List<Channel>, vm: MainViewModel, play: (Int) -> U
         android.content.res.Configuration.UI_MODE_TYPE_TELEVISION ||
         context.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK)
     val tvPosterGrid = television && vod && remember(list) { list.all { it.isVod } }
-    val tvTop = 12.dp
+    val tvMovie = isTvMovieCatalogue(vm, maxWidth >= 720.dp)
+    val tvTop = if (tvMovie) TV_MOVIE_CATALOGUE_GAP else 12.dp
     val tvBottom = 8.dp
     val tvRowGap = 14.dp
-    // 2 dp rounding reserve (the next row starts outside the viewport).
-    val tvPosterHeight = if (tvPosterGrid)
-        ((maxHeight - tvTop - tvBottom - tvRowGap * 2 - 2.dp) / 3).coerceAtLeast(1.dp)
-        else null
+    // Exact physical pixels for film catalogue; the fourth row starts below
+    // the viewport even with display-density rounding.
+    val tvPosterHeight = if (tvMovie && tvPosterGrid) with(LocalDensity.current) {
+        ((constraints.maxHeight - tvTop.roundToPx() - tvBottom.roundToPx() -
+            tvRowGap.roundToPx() * 2 - 2) / 3).coerceAtLeast(1).toDp()
+    } else if (tvPosterGrid) ((maxHeight - tvTop - tvBottom - tvRowGap * 2 - 2.dp) / 3).coerceAtLeast(1.dp)
+    else null
     val cols = if (tvPosterGrid) GridCells.Fixed(8)
     else if (vod && maxWidth >= 720.dp) {
         val cardH = (maxHeight - 24.dp - 20.dp) / 3
@@ -638,7 +669,7 @@ private fun ChannelGrid(list: List<Channel>, vm: MainViewModel, play: (Int) -> U
     } else GridCells.Adaptive(if (vod) 104.dp else 112.dp)
     LazyVerticalGrid(
         columns = cols,
-        modifier = Modifier.fillMaxSize().then(if (tvPosterGrid) Modifier.testTag("ftv_tv_vod_grid") else Modifier),
+        modifier = Modifier.fillMaxSize().then(if (tvMovie) Modifier.clipToBounds() else Modifier).then(if (tvPosterGrid) Modifier.testTag("ftv_tv_vod_grid") else Modifier),
         contentPadding = if (tvPosterGrid) PaddingValues(start = 12.dp, top = tvTop, end = 12.dp, bottom = tvBottom)
             else PaddingValues(12.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -654,9 +685,9 @@ private fun ChannelGrid(list: List<Channel>, vm: MainViewModel, play: (Int) -> U
                 val first = LocalFirstItemFocus.current
                 androidx.compose.runtime.DisposableEffect(Unit) { first.second.value = true; onDispose { first.second.value = false } }
                 ChannelCard(c, c.url in vm.favorites, onClick = { play(i) }, onLongClick = { menu(i) },
-                    modifier = cardModifier.focusRequester(first.first), tvPosterHeight = tvPosterHeight, hideFilmTitle = hideFilmTitle)
+                    modifier = cardModifier.focusRequester(first.first), tvPosterHeight = tvPosterHeight, hideFilmTitle = hideFilmTitle, fixedMovieFocus = tvMovie)
             } else ChannelCard(c, c.url in vm.favorites, onClick = { play(i) }, onLongClick = { menu(i) },
-                modifier = cardModifier, tvPosterHeight = tvPosterHeight, hideFilmTitle = hideFilmTitle)
+                modifier = cardModifier, tvPosterHeight = tvPosterHeight, hideFilmTitle = hideFilmTitle, fixedMovieFocus = tvMovie)
         }
     }
     }
@@ -664,8 +695,8 @@ private fun ChannelGrid(list: List<Channel>, vm: MainViewModel, play: (Int) -> U
 
 @Composable
 internal fun ChannelCard(c: Channel, favorite: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, modifier: Modifier = Modifier,
-    tvPosterHeight: Dp? = null, hideFilmTitle: Boolean = false) {
-    if (c.isVod) { PosterCard(c, favorite, onClick, onLongClick, modifier = modifier, tvPosterHeight = tvPosterHeight, hideFilmTitle = hideFilmTitle); return }
+    tvPosterHeight: Dp? = null, hideFilmTitle: Boolean = false, fixedMovieFocus: Boolean = false) {
+    if (c.isVod) { PosterCard(c, favorite, onClick, onLongClick, modifier = modifier, tvPosterHeight = tvPosterHeight, hideFilmTitle = hideFilmTitle, fixedMovieFocus = fixedMovieFocus); return }
     Column(
         modifier
             .tvCard(onLongClick = onLongClick, onClick = onClick)
@@ -891,11 +922,12 @@ private fun CountryPicker(countries: List<com.iptvplayer.app.data.Country>, onDi
 /** Film/dizi afişi: dil rozeti (Türkçe değilse), yıl, puan, izlenme. */
 @Composable
 internal fun PosterCard(c: Channel, favorite: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, showTitle: Boolean = true,
-    modifier: Modifier = Modifier, tvPosterHeight: Dp? = null, hideFilmTitle: Boolean = false) {
+    modifier: Modifier = Modifier, tvPosterHeight: Dp? = null, hideFilmTitle: Boolean = false, fixedMovieFocus: Boolean = false) {
     Box(
         modifier.fillMaxWidth().then(if (tvPosterHeight != null) Modifier.height(tvPosterHeight) else Modifier.aspectRatio(2f / 3f))
             .then(if (hideFilmTitle) Modifier.semantics { contentDescription = c.name } else Modifier)
-            .tvCard(outline = false, shape = RoundedCornerShape(6.dp), onLongClick = onLongClick, onClick = onClick)
+            .tvCard(outline = false, shape = RoundedCornerShape(6.dp), focusScale = if (fixedMovieFocus) 1f else 1.08f,
+                focusShadow = if (fixedMovieFocus) 0.dp else 20.dp, onLongClick = onLongClick, onClick = onClick)
             .background(Brush.verticalGradient(listOf(Color(0xFF2A2A2A), Color(0xFF141414))))
     ) {
         val title = M3uParser.cleanName(c.name).replace(Regex("\\s*\\(\\d{4}\\)$"), "")
