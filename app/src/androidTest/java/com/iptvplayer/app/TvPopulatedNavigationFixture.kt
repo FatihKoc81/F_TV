@@ -35,10 +35,12 @@ import java.io.File
 class TvPopulatedNavigationFixture : Instrumentation() {
     private var focused365 = false
     private var broad366 = false
+    private var edge367 = false
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         focused365 = arguments?.getString("focused365") == "1"
         broad366 = arguments?.getString("broad366") == "1"
+        edge367 = arguments?.getString("edge367") == "1"
         start()
     }
 
@@ -516,7 +518,11 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         val first=requireNotNull(card(focus))
         check(first.row==2)
         repeat(16-first.item) { focus=key(KeyEvent.KEYCODE_DPAD_RIGHT) }
-        check(card(focus)==CardId(2,16) && focus.labels.none { it == "Fixture Film 2-17" }) { "Could not reach last film: ${focus.focus}" }
+        check(card(focus)==CardId(2,16)) { "Could not reach last film: ${focus.focus}" }
+        screenshotEvidence("genre-row2-film16",focus)
+        val sameRow = focus.filmLabels.filter { (bounds, _) -> bounds.centerY() in requireNotNull(focus.focus).bounds.let { it.top..it.bottom } }
+        sendStatus(2, Bundle().apply { putString("stream", "Row2 film16 actual focus; nearby visible film labels: $sameRow\n") })
+        check(sameRow.none { (bounds,label) -> bounds.right>0 && bounds.left<1920 && label.contains("Fixture Film 2-17") }) { "Seventeenth card physically visible in row2: $sameRow" }
         val last = requireNotNull(focus.focus).bounds
         focus=key(KeyEvent.KEYCODE_DPAD_RIGHT)
         check(focus.focus?.label.orEmpty().contains("Tümünü Gör") && requireNotNull(focus.focus).bounds.bottom<=last.top+5) {
@@ -532,7 +538,10 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         val row3=requireNotNull(card(focus))
         check(row3.row==3) { "DOWN from row2 header skipped rows: $row3" }
         repeat(16-row3.item) { focus=key(KeyEvent.KEYCODE_DPAD_RIGHT) }
-        check(card(focus)==CardId(3,16) && focus.labels.none { it == "Fixture Film 3-17" })
+        check(card(focus)==CardId(3,16))
+        screenshotEvidence("genre-row3-film16",focus)
+        val sameRow3=focus.filmLabels.filter { (bounds,_) -> bounds.centerY() in requireNotNull(focus.focus).bounds.let { it.top..it.bottom } }
+        check(sameRow3.none { (bounds,label) -> bounds.right>0 && bounds.left<1920 && label.contains("Fixture Film 3-17") }) { "Seventeenth card physically visible in row3: $sameRow3" }
         check(key(KeyEvent.KEYCODE_DPAD_RIGHT).focus?.label.orEmpty().contains("Tümünü Gör"))
         check(card(key(KeyEvent.KEYCODE_DPAD_LEFT))==CardId(3,16))
         focus=key(KeyEvent.KEYCODE_DPAD_UP)
@@ -1065,6 +1074,11 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             runningActivity = activity
             catalog(activity)
             until { it.labels.any { label -> label.contains("Oynat") } && it.focus != null }
+            if (edge367) {
+                testGenreEndHeader(activity)
+                finish(Activity.RESULT_OK, Bundle().apply { putString("stream","Exact candidate sixteen-card row edges verified.\n") })
+                return
+            }
             if (focused365) {
                 testContinueWatchingDedup(activity)
                 testLogoHomeAndSettings(activity)
