@@ -1,0 +1,6 @@
+OLCUM | 367 kayitsiz ilk acilis | ana sayfa None sn | ilk gorunen 10.8 sn | kayitli sayfa once: yok
+OLCUM | 367 normal acilis | ana sayfa 15.3 sn | ilk gorunen 7.4 sn | kayitli sayfa once: 1692 home_snapshot.bin
+OLCUM | 367 normal acilis 2 | ana sayfa 11.7 sn | ilk gorunen 5.5 sn | kayitli sayfa once: 1692 home_snapshot.bin
+OLCUM | 368 guncellemeden hemen sonra | ana sayfa 8.5 sn | ilk gorunen 4.4 sn | kayitli sayfa once: 1692 home_snapshot.bin
+OLCUM | 368 normal acilis | ana sayfa 7.6 sn | ilk gorunen 3.9 sn | kayitli sayfa once: 1676 home2.bin
+OLCUM | 368 kayitsiz acilis | ana sayfa 27.3 sn | ilk gorunen 4.8 sn | kayitli sayfa once: yok
