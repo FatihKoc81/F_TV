@@ -599,7 +599,18 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         }
         var focus=homeHero()
         repeat(3) { focus=key(KeyEvent.KEYCODE_DPAD_DOWN) }
-        check(focus.focus?.label.orEmpty().contains("Eşref Tek",ignoreCase=true)) { "Existing exact catalog title is not first Aksiyon card: ${focus.focus}" }
+        if (!focus.focus?.label.orEmpty().contains("Eşref Tek",ignoreCase=true)) {
+            check(card(focus)==CardId(1,1)) { "Async insert unexpectedly changed current row focus: ${focus.focus}" }
+            focus=key(KeyEvent.KEYCODE_DPAD_LEFT)
+            check(focus.focus?.label.orEmpty().contains("Eşref Tek",ignoreCase=true)) { "New first catalog title not reachable LEFT after safe focus retention: ${focus.focus}" }
+            screenshotEvidence("ibrahim-pin-after-async-left",focus)
+        }
+        // Re-enter Home after the catalog is loaded, so the row starts at its true beginning.
+        runOnMainSync { vm.selectTab(com.iptvplayer.app.ui.Tab.FILMS) }; waitForIdleSync(); SystemClock.sleep(350)
+        runOnMainSync { vm.selectTab(com.iptvplayer.app.ui.Tab.HOME) }; waitForIdleSync(); SystemClock.sleep(350)
+        focus=homeHero()
+        repeat(3) { focus=key(KeyEvent.KEYCODE_DPAD_DOWN) }
+        check(focus.focus?.label.orEmpty().contains("Eşref Tek",ignoreCase=true)) { "Fresh Home: existing exact catalog title is not first Aksiyon card: ${focus.focus}" }
         screenshotEvidence("ibrahim-esref-first",focus)
         focus=key(KeyEvent.KEYCODE_DPAD_RIGHT)
         check(card(focus)==CardId(1,1)) { "Promoting Eşref Tek dropped the original first film" }
