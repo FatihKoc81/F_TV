@@ -1,0 +1,5 @@
+java.lang.IllegalStateException: Kumandayla "Kaydet ve aç" seçilemedi. Seçili: [ Şifre (tekrar) ]
+	at com.iptvplayer.app.PinProbe.press(PinProbe.kt:86)
+	at com.iptvplayer.app.PinProbe.onStart(PinProbe.kt:135)
+	at android.app.Instrumentation$InstrumentationThread.run(Instrumentation.java:2248)
+
