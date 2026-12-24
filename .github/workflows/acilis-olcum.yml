@@ -1,0 +1,54 @@
+name: Açılış süresi ölçümü
+# Sahip 2026-12-24: "367'ye güncelledim, açılış 20 saniye sürdü." TV öykünücüsünde, sahibininki kadar büyük listeyle,
+# yayındaki sürümler ve bu dalın sürümü aynı koşullarda (işlemci bir çekirdeğe kısılı) ölçülür.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/ftv-368']
+permissions:
+  contents: write
+concurrency: { group: acilis-olcum-${{ github.ref }}, cancel-in-progress: true }
+jobs:
+  olc:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env: { GH_TOKEN: '${{ github.token }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+      - name: Yayındaki APK'lar ve liste
+        run: |
+          mkdir -p apk
+          for v in 366 367; do gh release download v1.0.$v -p F-TV.apk -O apk/$v.apk -R "$GITHUB_REPOSITORY"; done
+          python3 -m pip install -q --break-system-packages pillow
+          python3 tools/olcum-liste.py paketler/stream.json.gz liste.m3u
+          ls -la apk liste.m3u
+          cat > olc.sh <<'S'
+          set -u
+          # TV işlemcisi masaüstünden çok yavaş: öykünücü toplam tek çekirdek hakkıyla çalışır
+          P=$(pgrep -f 'qemu-system' | head -1)
+          sudo mkdir -p /sys/fs/cgroup/yavas && echo "+cpu" | sudo tee /sys/fs/cgroup/cgroup.subtree_control >/dev/null
+          echo "100000 100000" | sudo tee /sys/fs/cgroup/yavas/cpu.max; echo $P | sudo tee /sys/fs/cgroup/yavas/cgroup.procs
+          python3 tools/acilis-olcum.py liste.m3u apk/*.apk
+          S
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 31
+          target: android-tv
+          arch: x86
+          profile: tv_1080p
+          ram-size: 2048M
+          cores: 4
+          emulator-boot-timeout: 600
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save
+          script: bash olc.sh
+      - name: Görüntüler <dal>-kanit dalına
+        if: always()
+        run: |
+          cd olcum; git init -q -b kanit; git add -A
+          git -c user.name=olcum -c user.email=olcum@users.noreply.github.com commit -qm "Ölçüm görüntüleri [skip ci]"
+          git push -qf "https://x-access-token:$GH_TOKEN@github.com/${{ github.repository }}" "HEAD:refs/heads/${{ github.ref_name }}-kanit"
