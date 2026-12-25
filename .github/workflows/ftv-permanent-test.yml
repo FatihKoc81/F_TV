@@ -135,10 +135,15 @@ jobs:
 
   publish:
     needs: candidate
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
+      actions: read
     steps:
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: android-actions/setup-android@v3
+        with: { packages: 'platform-tools platforms;android-35 build-tools;35.0.0' }
       - uses: actions/download-artifact@v4
         with: { name: dot-signed-ftv-test-candidate, path: candidate }
       - name: Publish only a verified immutable Test prerelease
@@ -156,9 +161,9 @@ jobs:
           grep -Fx "$CERT" candidate/verification.txt
           grep -Fx "Package: $PKG" candidate/verification.txt
           echo "$SHA" | sha256sum -c -
-          BT=$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -1)
+          BT="$ANDROID_HOME/build-tools/35.0.0"
           "$BT/apksigner" verify --print-certs "candidate/$APK" > cert.txt
-          sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' cert.txt | tr '[:upper:]' '[:lower:]' | sort -u | grep -Fx "$CERT"
+          [ "$(sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' cert.txt | tr '[:upper:]' '[:lower:]' | sort -u)" = "$CERT" ]
           "$BT/aapt" dump badging "candidate/$APK" > badging.txt
           grep -F "package: name='$PKG' versionCode='$N' versionName='1.0.$N'" badging.txt
           grep -Fx "application-label:'F TV Test'" badging.txt
