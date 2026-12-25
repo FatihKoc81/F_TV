@@ -249,17 +249,18 @@ internal fun openPlayUpdateListing(context: android.content.Context) {
     val id = context.packageName
     val market = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("market://details?id=$id"))
         .setPackage("com.android.vending")
+        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
     try {
         context.startActivity(market)
     } catch (_: android.content.ActivityNotFoundException) {
         val website = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://play.google.com/store/apps/details?id=$id"))
             .addCategory(android.content.Intent.CATEGORY_BROWSABLE)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
         try {
             context.startActivity(website)
         } catch (_: android.content.ActivityNotFoundException) {
-            android.app.AlertDialog.Builder(context).setTitle("Güncelleme")
-                .setMessage("Google Play'i açıp F TV sayfasından güncellemeleri denetleyin.")
-                .setPositiveButton("Tamam", null).show()
+            android.widget.Toast.makeText(context, "Google Play'i açıp F TV sayfasından güncellemeleri denetleyin.",
+                android.widget.Toast.LENGTH_LONG).show()
         }
     }
 }
