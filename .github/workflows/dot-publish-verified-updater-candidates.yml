@@ -1,0 +1,92 @@
+name: Publish verified one-tap candidate APKs
+on:
+  push:
+    branches:
+      - 'candidate/dot-one-tap-updater-ftv-ibrahim-1225'
+    paths:
+      - '.github/workflows/dot-publish-verified-updater-candidates.yml'
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - artifact: 'dot-signed-ftv-candidate'
+            tag: 'dot-candidate-ftv-v1.0.369'
+            apk: 'F-TV.apk'
+            sha: 'cff71a00c72f1a39881c10acc82ee6e021114eb06178287a771fd0a15219acdd'
+            pkg: 'com.iptvplayer.app'
+            label: 'F-TV 1.0.369'
+            commit: '39bc7562aa3d248d27528c89cad339ca3c5bdf6e'
+            cert: '67f222c237763bc8fcbd29d5ed3c8714b7ac5b8f67b695258b938d725748b604'
+            code: '369'
+          - artifact: 'dot-signed-ibrahim-candidate'
+            tag: 'dot-candidate-ibrahim-v1.0.369'
+            apk: 'IBRAHIM.apk'
+            sha: '9824ae27a521292f817f8d148a53204f80d4497269d132076813cd30a87e1f41'
+            pkg: 'com.iptvplayer.ibrahim'
+            label: 'IBRAHIM 1.0.369'
+            commit: '39bc7562aa3d248d27528c89cad339ca3c5bdf6e'
+            cert: '67f222c237763bc8fcbd29d5ed3c8714b7ac5b8f67b695258b938d725748b604'
+            code: '369'
+          - artifact: 'dot-signed-ftv-test-candidate'
+            tag: 'ftv-test-v1.0.366'
+            apk: 'F-TV-Test.apk'
+            sha: 'e7f389fe608f8a21bc199241a6f9d404db7351b11e945ccedc4751537d2f8f34'
+            pkg: 'com.fatihkoc.ftvtest'
+            label: 'F-TV Test 1.0.366'
+            commit: '39bc7562aa3d248d27528c89cad339ca3c5bdf6e'
+            cert: '6120e0e237eb3da1b5c872ea2beddff3389e7a2fb7cddd3ae433618034935283'
+            code: '366'
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          run-id: '51798535617'
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Verify exact signed CI artifact and reserve unused release tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ matrix.tag }}
+          APK: ${{ matrix.apk }}
+          EXPECTED_SHA: ${{ matrix.sha }}
+          EXPECTED_CERT: ${{ matrix.cert }}
+          EXPECTED_PACKAGE: ${{ matrix.pkg }}
+          EXPECTED_CODE: ${{ matrix.code }}
+          SOURCE_COMMIT: ${{ matrix.commit }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "$EXPECTED_SHA  candidate/$APK" | sha256sum -c -
+          grep -F "Candidate version code: $EXPECTED_CODE" candidate/verification.txt
+          grep -F "Package: $EXPECTED_PACKAGE" candidate/verification.txt
+          grep -Fx "$EXPECTED_CERT" candidate/verification.txt
+          BT=$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -1)
+          "$BT/apksigner" verify --print-certs "candidate/$APK" > cert.txt
+          grep -F "certificate SHA-256 digest: $EXPECTED_CERT" cert.txt
+          "$BT/aapt" dump badging "candidate/$APK" > badging.txt
+          grep -F "package: name='$EXPECTED_PACKAGE' versionCode='$EXPECTED_CODE'" badging.txt
+          for endpoint in "git/ref/tags/$TAG" "releases/tags/$TAG"; do
+            if gh api "repos/$GITHUB_REPOSITORY/$endpoint" > /tmp/existing-release.json 2>/tmp/tag-error; then
+              echo "Refusing to overwrite $endpoint"; exit 1
+            fi
+            grep -F 'HTTP 404' /tmp/tag-error
+          done
+          gh api "repos/$GITHUB_REPOSITORY/commits/$SOURCE_COMMIT" --jq '.sha' | grep -Fx "$SOURCE_COMMIT"
+      - name: Create new non-latest candidate prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ matrix.tag }}
+          APK: ${{ matrix.apk }}
+          SOURCE_COMMIT: ${{ matrix.commit }}
+          LABEL: ${{ matrix.label }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" "candidate/$APK" --repo "$GITHUB_REPOSITORY" --target "$SOURCE_COMMIT" --title "$LABEL - Güncelleme adayı" --notes "Tek dokunuşla güncelleme; eski resmi imza ve paket korunmuştur. Aday sürüm, Play Store veya kararlı sürüm yayını değildir. İmzalı APK önceki CI yükseltme testinden aynen alınmıştır." --prerelease --latest=false
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isPrerelease,isDraft,assets --jq '.isPrerelease and (.isDraft|not) and (.assets|length==1)' | grep -Fx true
