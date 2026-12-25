@@ -54,6 +54,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var updateSource by mutableStateOf(store.updateSource()); private set
 
     private var installAfterPermission = false
+    private var manualUpdateRequested = false
 
     /** Uygulama öne geldiğinde: izin ekranından dönüldüyse kuruluma devam et. */
     private var pausedAt = 0L
@@ -64,9 +65,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (adultOpen && pausedAt > 0 && System.currentTimeMillis() - pausedAt > 5 * 60_000) lockAdult()
         refreshWatchState()
         if (tab == Tab.HOME) loadHome()
-        if (installAfterPermission && Updater.canInstall(getApplication())) {
+        if (installAfterPermission) {
             installAfterPermission = false
-            downloadAndInstall()
+            if (Updater.canInstall(getApplication())) downloadAndInstall()
+            else updateMessage = "Kurulum izni verilmedi. İzin verip tekrar Güncelle’ye dokunabilirsiniz."
         }
     }
 
@@ -112,48 +114,70 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         checkUpdate(silent = true)
     }
 
+    // Old custom-source settings must not select a foreign APK. The canonical channel is fixed at build time.
     fun saveUpdateSource(v: String) {
-        updateSource = v.trim()
+        updateSource = ""
         store.setUpdateSource(updateSource)
-        Updater.customRepo = updateSource
-        update = null
-        if (updateSource.isNotBlank()) checkUpdate()
+        Updater.customRepo = ""
+        checkUpdate()
     }
 
+    /** Manual tap triggers the download as soon as a newer compatible release is found.
+     * Automatic launch checks only show the passive card; they never download or install. */
     fun checkUpdate(silent: Boolean = false) {
-        if (!silent) updateDialog = true
+        val ctx = getApplication<Application>()
+        if (Updater.isPlayInstall(ctx)) {
+            if (!silent) runCatching { Updater.openPlayListing(ctx) }.onFailure { updateMessage = "Google Play açılamadı." }
+            return
+        }
+        if (!silent) {
+            updateDialog = true
+            if (updateProgress != null || installAfterPermission) return
+            manualUpdateRequested = true
+        }
         if (updateChecking) return
         updateChecking = true
         viewModelScope.launch {
             try {
                 update = withContext(Dispatchers.IO) { Updater.check() }
+                // A tap while the initial silent check was running is also respected.
+                if (manualUpdateRequested && updateDialog && update != null) downloadAndInstall()
             } catch (e: Exception) {
-                if (!silent) { updateDialog = false; updateMessage = e.message }
+                if (manualUpdateRequested || !silent) { updateDialog = false; updateMessage = e.message ?: "Güncelleme denetlenemedi." }
             } finally {
+                manualUpdateRequested = false
                 updateChecking = false
             }
         }
     }
 
-    /** İndirir ve sistemin kurulum ekranını açar. */
+    /** Download once, show progress, then open explicit Android permission/installation confirmation. */
     fun downloadAndInstall() {
         val info = update ?: return
         val ctx = getApplication<Application>()
-        if (!Updater.canInstall(ctx)) {
-            installAfterPermission = true
-            Updater.openInstallPermission(ctx)
+        if (Updater.isPlayInstall(ctx)) {
+            runCatching { Updater.openPlayListing(ctx) }.onFailure { updateMessage = "Google Play açılamadı." }
             return
         }
-        if (updateProgress != null) return
+        if (updateProgress != null || installAfterPermission) return
+        updateProgress = 0f
         viewModelScope.launch {
             try {
-                val file = downloaded?.takeIf { it.exists() && it.name.contains("${info.versionCode}") }
+                val exactName = "${com.iptvplayer.app.BuildConfig.APK_NAME.removeSuffix(".apk")}-${info.versionCode}.apk"
+                val file = downloaded?.takeIf { it.exists() && it.name == exactName }
                     ?: withContext(Dispatchers.IO) {
                         Updater.download(ctx, info) { p -> updateProgress = p }
                     }.also { downloaded = it }
                 updateProgress = 1f
-                withContext(Dispatchers.IO) { Updater.install(ctx, file) }
+                if (!Updater.canInstall(ctx)) {
+                    installAfterPermission = true
+                    try { Updater.openInstallPermission(ctx) }
+                    catch (e: Exception) { installAfterPermission = false; throw e }
+                } else {
+                    withContext(Dispatchers.IO) { Updater.install(ctx, file, info.versionCode) }
+                }
             } catch (e: Exception) {
+                downloaded = null
                 updateMessage = "Güncelleme başarısız: ${e.message}"
             } finally {
                 updateProgress = null
