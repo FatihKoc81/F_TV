@@ -347,7 +347,6 @@ internal fun AddPlaylistDialog(onDismiss: () -> Unit, startXtream: Boolean = tru
 
 @Composable
 internal fun HelpDialog(vm: MainViewModel, onDismiss: () -> Unit) {
-    var source by remember { mutableStateOf(vm.updateSource) }
     AlertDialog(
         onDismissRequest = onDismiss,
         confirmButton = { TextButton(onClick = onDismiss) { Text("Kapat") } },
@@ -366,16 +365,10 @@ internal fun HelpDialog(vm: MainViewModel, onDismiss: () -> Unit) {
                 item { Text("Sürüm: v${Updater.currentName}", fontWeight = FontWeight.SemiBold) }
                 item { Text("Film afişleri ve bilgileri TMDB'den alınır. Bu ürün TMDB API'sini kullanır ancak TMDB tarafından onaylanmamış ya da sertifikalandırılmamıştır.",
                     style = MaterialTheme.typography.bodySmall, color = Muted) }
+                item { Text("Resmî güncelleme kanalı: ${Updater.repo}", color = Muted) }
                 item {
-                    OutlinedTextField(source, { source = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                        label = { Text("Güncelleme kaynağı") },
-                        placeholder = { Text("FatihKoc81/F_TV") })
-                }
-                item {
-                    Button(onClick = {
-                        if (source.trim() != vm.updateSource) vm.saveUpdateSource(source) else vm.checkUpdate()
-                        onDismiss()
-                    }, modifier = Modifier.fillMaxWidth(), enabled = !vm.updateChecking) { Text("Güncellemeleri denetle") }
+                    Button(onClick = { vm.checkUpdate(); onDismiss() },
+                        modifier = Modifier.fillMaxWidth(), enabled = !vm.updateChecking && vm.updateProgress == null) { Text("Güncelle") }
                 }
             }
         },
