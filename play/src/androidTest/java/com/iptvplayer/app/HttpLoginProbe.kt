@@ -123,7 +123,7 @@ class HttpLoginProbe : Instrumentation() {
         s.recycle()
     }
 
-    private val snapshot by lazy { File(targetContext.filesDir, "home_snapshot.bin") }
+    private val snapshot by lazy { File(targetContext.filesDir, "home2.bin") }
 
     /** İkinci açılış: hesap durur, kayıtlı ana sayfa gelir (1.0.367 ile aynı), sunucu kapalıyken de filmler görünür. */
     private fun reopen() {
