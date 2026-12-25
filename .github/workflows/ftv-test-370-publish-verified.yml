@@ -1,0 +1,61 @@
+name: Publish exact F-TV Test370 verified APK
+on:
+  push:
+    branches: ['test/ftv-permanent']
+    paths: ['.github/workflows/ftv-test-370-publish-verified.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: android-actions/setup-android@v3
+        with: { packages: 'platform-tools platforms;android-35 build-tools;35.0.0' }
+      - uses: actions/download-artifact@v4
+        with:
+          name: dot-signed-ftv-test-candidate
+          run-id: 51816591045
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Publish only a verified immutable Test prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APK: F-TV-Test.apk
+          PKG: com.fatihkoc.ftvtest
+          CERT: 6120e0e237eb3da1b5c872ea2beddff3389e7a2fb7cddd3ae433618034935283
+        run: |
+          set -euo pipefail
+          OLD_TAG=$(sed -n 's/^Prior tag: //p' candidate/verification.txt)
+          N=$(sed -n 's/^Candidate version code: //p' candidate/verification.txt)
+          SHA=$(grep -E '^[a-f0-9]{64}  candidate/F-TV-Test.apk$' candidate/verification.txt)
+          [ "$N" = 370 ]
+          [ "$OLD_TAG" = ftv-test-v1.0.366 ]
+          [ "$SHA" = "60b2fe889ef9a309d68b5dfc9425db1e85120444e6bc57cad84be2032c082fc3  candidate/F-TV-Test.apk" ]
+          grep -Fx "$CERT" candidate/verification.txt
+          grep -Fx "Package: $PKG" candidate/verification.txt
+          echo "$SHA" | sha256sum -c -
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          "$BT/apksigner" verify --print-certs "candidate/$APK" > cert.txt
+          [ "$(sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' cert.txt | tr '[:upper:]' '[:lower:]' | sort -u)" = "$CERT" ]
+          "$BT/aapt" dump badging "candidate/$APK" > badging.txt
+          grep -F "package: name='$PKG' versionCode='$N' versionName='1.0.$N'" badging.txt
+          grep -Fx "application-label:'F TV Test'" badging.txt
+          LAST=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -ser --arg a "$APK" '[.[][] | select(.draft|not) | select(.prerelease) | select(.tag_name|test("^ftv-test-v1[.]0[.][0-9]+$")) | select(.assets|map(.name)|index($a))] | max_by(.tag_name|split(".")|last|tonumber) | .tag_name')
+          [ "$LAST" = "$OLD_TAG" ] || { echo "::error::A newer Test exists. Rebuild rather than overwrite."; exit 1; }
+          TAG="ftv-test-v1.0.$N"
+          for endpoint in "git/ref/tags/$TAG" "releases/tags/$TAG"; do
+            if gh api "repos/$GITHUB_REPOSITORY/$endpoint" > /tmp/existing-release.json 2>/tmp/tag-error; then
+              echo "::error::Refusing to overwrite $endpoint"; exit 1
+            fi
+            grep -F 'HTTP 404' /tmp/tag-error
+          done
+          gh release create "$TAG" "candidate/$APK" --repo "$GITHUB_REPOSITORY" --target "c58aa51ae8558ce3ad0350c423c75eb7148b9722" --title "F-TV Test 1.0.$N" --notes "Kalıcı Test APK: aynı paket ve imza. Önceki Test üzerine telefon ve TV emülatörlerinde güncelleme doğrulandı. Asıl ve Play sürümleri değiştirilmedi." --prerelease --latest=false
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isPrerelease,isDraft,assets --jq '.isPrerelease and (.isDraft|not) and (.assets|length==1)' | grep -Fx true
+          gh release download "$TAG" -p "$APK" -O /tmp/downloaded-test.apk -R "$GITHUB_REPOSITORY"
+          echo "${SHA%% *}  /tmp/downloaded-test.apk" | sha256sum -c -
