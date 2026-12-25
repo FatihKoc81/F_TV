@@ -1,0 +1,7 @@
+HTTP GİRİŞ TAMAM: hesap ve 12 film geldi
+ANA SAYFA TAMAM: 11 film, 9 bilgi eşleşmesi
+HTTP YAYIN TAMAM: yönlendirilen yayın oynuyor
+HTTP DENEMESI TAMAM
+
+IKINCI ACILIS TAMAM (2926 ms)
+
