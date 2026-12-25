@@ -29,7 +29,7 @@ import kotlinx.coroutines.withContext
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
 
-    private val store = PlaylistStore(app)
+    private val store = PlaylistStore(app).also { s -> runCatching { s.adoptRenewedAccounts() } }
 
     var playlists by mutableStateOf(store.playlists()); private set
     var openPlaylist by mutableStateOf<Playlist?>(null); private set
@@ -473,34 +473,62 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val steamy: List<Channel>, val series: List<Channel>, val freeSeries: List<Channel>,
     ) : java.io.Serializable { companion object { private const val serialVersionUID = 1L } }
 
+    private fun fastHomeFile() = java.io.File(getApplication<android.app.Application>().filesDir, "home2.bin")
+
     private suspend fun saveHomeSnapshot() {
         val h = freshHome ?: return
-        if (h.top.isEmpty()) { withContext(Dispatchers.IO) { homeSnapshotFile().delete() }; return }
-        val snap = HomeSnapshot(homeSnapshotKey(), ArrayList(h.top.take(1000)), ArrayList(h.home.take(30)),
-            ArrayList(h.genres.map { (g, l) -> g to ArrayList(l.take(40)) }), ArrayList(h.steamy.take(40)),
-            ArrayList(h.series.take(30)), ArrayList(h.freeSeries.take(200)))
+        if (h.top.isEmpty()) { withContext(Dispatchers.IO) { homeSnapshotFile().delete(); fastHomeFile().delete() }; return }
+        val key = homeSnapshotKey()
         withContext(Dispatchers.IO) {
+            val f = fastHomeFile(); val tmp = java.io.File(f.path + ".tmp")
             runCatching {
-                val f = homeSnapshotFile(); val tmp = java.io.File(f.path + ".tmp")
-                java.io.ObjectOutputStream(java.io.BufferedOutputStream(java.io.FileOutputStream(tmp))).use { it.writeObject(snap) }
-                if (!tmp.renameTo(f)) tmp.delete()
-            }.onFailure { homeSnapshotFile().delete() }
+                java.io.DataOutputStream(java.io.BufferedOutputStream(java.io.FileOutputStream(tmp), 1 shl 16)).use { o ->
+                    val w = com.iptvplayer.app.data.ChannelCodec.Writer(o)
+                    o.writeInt(com.iptvplayer.app.data.ChannelCodec.VERSION); w.text(key)
+                    w.list(h.top.take(1000)); w.list(h.home.take(30)); w.list(h.steamy.take(40)); w.list(h.series.take(30)); w.list(h.freeSeries.take(200))
+                    o.writeInt(h.genres.size)
+                    h.genres.forEach { (g, l) -> w.text(g); w.list(l.take(40)) }
+                }
+                if (tmp.renameTo(f)) homeSnapshotFile().delete() else tmp.delete()
+            }.onFailure { tmp.delete(); f.delete() }
         }
+    }
+
+    /** Hızlı biçim; yoksa 1.0.367 ve öncesinin kaydı (güncellemeden sonraki ilk açılış da hızlı olsun). */
+    private fun readHomeSnapshot(key: String): HomeSnapshot? {
+        val f = fastHomeFile()
+        if (f.exists() && f.length() > 12L * 1024 * 1024) f.delete()
+        if (f.exists()) runCatching {
+            java.io.DataInputStream(java.io.BufferedInputStream(java.io.FileInputStream(f), 1 shl 16)).use { i ->
+                if (i.readInt() != com.iptvplayer.app.data.ChannelCodec.VERSION) return@runCatching null
+                val r = com.iptvplayer.app.data.ChannelCodec.Reader(i)
+                if (r.text() != key) return@runCatching null
+                val top = r.list(); val home = r.list(); val steamy = r.list(); val series = r.list(); val free = r.list()
+                val genres = List(r.count()) { r.text() to r.list() }
+                HomeSnapshot(key, top, home, genres, steamy, series, free)
+            }
+        }.getOrElse { f.delete(); null }?.takeIf { it.top.isNotEmpty() }?.let { return it }
+        return runCatching {
+            val old = homeSnapshotFile()
+            if (!old.exists() || old.length() > 12L * 1024 * 1024) { old.delete(); return@runCatching null }
+            (java.io.ObjectInputStream(java.io.BufferedInputStream(java.io.FileInputStream(old), 1 shl 16)).use { it.readObject() } as HomeSnapshot)
+                .takeIf { it.key == key && it.top.isNotEmpty() }
+        }.getOrElse { homeSnapshotFile().delete(); null }
     }
 
     private suspend fun loadHomeSnapshot(): Boolean {
         if (topFilms.isNotEmpty()) return false
         val key = homeSnapshotKey()
-        val snap = withContext(Dispatchers.IO) {
-            runCatching {
-                val f = homeSnapshotFile()
-                if (!f.exists() || f.length() > 12L * 1024 * 1024) { f.delete(); return@runCatching null }
-                (java.io.ObjectInputStream(java.io.BufferedInputStream(java.io.FileInputStream(f))).use { it.readObject() } as HomeSnapshot)
-                    .takeIf { it.key == key && it.top.isNotEmpty() }
-            }.getOrElse { homeSnapshotFile().delete(); null }
+        // Süzme ve sıra kuralları da arka iş parçacığında: ana iş parçacığı yalnız hazır listeyi gösterir
+        val snap = withContext(Dispatchers.Default) {
+            readHomeSnapshot(key)?.let { s ->
+                val rows = s.genres
+                HomeSnapshot(key, s.top.filter { filmRecentEnough(it) && !blocked(it) }, s.home.filter { filmRecentEnough(it) && !blocked(it) }, rows,
+                    s.steamy.filter(::filmRecentEnough), s.series.filterNot(::blocked), s.freeSeries.filterNot(::blocked))
+            }
         } ?: return false
-        topFilms = snap.top.filter { filmRecentEnough(it) && !blocked(it) }; homeFilms = snap.home.filter { filmRecentEnough(it) && !blocked(it) }; homeGenres = snap.genres
-        steamyFilms = snap.steamy.filter(::filmRecentEnough); homeSeries = snap.series.filterNot(::blocked); freeSeries = snap.freeSeries.filterNot(::blocked)
+        topFilms = snap.top; homeFilms = snap.home; homeGenres = snap.genres
+        steamyFilms = snap.steamy; homeSeries = snap.series; freeSeries = snap.freeSeries
         homeSnapshotShown = true; keepHomeRows = true
         return true
     }

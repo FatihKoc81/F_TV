@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.relocation.bringIntoViewResponder
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.border
@@ -106,6 +107,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material.icons.outlined.Info
@@ -2084,7 +2086,22 @@ private fun metaLine(c: Channel) = listOfNotNull(
 
 // ---------------------------------------------------------------- Detay
 
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+/** İçindeki bir düğme seçilince düğmenin değil, bu bölümün tamamının görünmesi istenir. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun Modifier.wholeInView(): Modifier {
+    val size = remember { mutableStateOf(androidx.compose.ui.geometry.Size.Zero) }
+    val responder = remember {
+        object : androidx.compose.foundation.relocation.BringIntoViewResponder {
+            override fun calculateRectForParent(localRect: androidx.compose.ui.geometry.Rect) =
+                androidx.compose.ui.geometry.Rect(androidx.compose.ui.geometry.Offset.Zero, size.value)
+            override suspend fun bringChildIntoView(localRect: () -> androidx.compose.ui.geometry.Rect?) = Unit
+        }
+    }
+    return onSizeChanged { size.value = androidx.compose.ui.geometry.Size(it.width.toFloat(), it.height.toFloat()) }.bringIntoViewResponder(responder)
+}
+
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun DetailsOverlay(vm: MainViewModel, c: Channel, wide: Boolean) {
     if (!wide) { PhoneDetails(vm, c); return }
@@ -2194,6 +2211,15 @@ private fun DetailsOverlay(vm: MainViewModel, c: Channel, wide: Boolean) {
             }
         }
     }
+    // TV'nin varsayılanı seçili öğeyi ekranın üst üçte birine çeker: bölümler gelince sayfa kendiliğinden aşağı kayıyor, başlık
+    // kesiliyordu (sahip videosu 2026-12-24). Üst bölümde bir düğme seçiliyken sayfa hep en üstte durur; bölümlerde kaydırma aynı.
+    val parentSpec = androidx.compose.foundation.gestures.LocalBringIntoViewSpec.current
+    val headerSpec = remember(parentSpec) {
+        object : androidx.compose.foundation.gestures.BringIntoViewSpec {
+            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float =
+                if (size >= containerSize * 0.9f) offset else parentSpec.calculateScrollDistance(offset, size, containerSize)
+        }
+    }
     BoxWithConstraints(Modifier.fillMaxSize().background(Background).onPreviewKeyEvent { if (it.type == androidx.compose.ui.input.key.KeyEventType.KeyDown) touched = true; false }) {
         val screenH = maxHeight
         if (!wide && !c.isSeries) {
@@ -2205,11 +2231,12 @@ private fun DetailsOverlay(vm: MainViewModel, c: Channel, wide: Boolean) {
                 }
                 info(Modifier.weight(1f).padding(start = 16.dp, end = 16.dp, bottom = 12.dp), fixed = true)
             }
-        } else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
+        } else androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides headerSpec) {
+          LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
             item {
                 if (wide) {
                     // TV: resim tüm ekranı kaplar; yazılar ve seçenekler solda, karartılmış alanda
-                    Box(Modifier.fillMaxWidth().height(screenH)) {
+                    Box(Modifier.fillMaxWidth().height(screenH).wholeInView()) {
                         SubcomposeAsyncImage(model = c.backdrop ?: c.logo, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                         Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Background, 0.38f to Background.copy(alpha = 0.75f), 0.65f to Color.Transparent)))
                         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.65f to Color.Transparent, 1f to Background)))
@@ -2279,6 +2306,7 @@ private fun DetailsOverlay(vm: MainViewModel, c: Channel, wide: Boolean) {
                     }
                 }
             }
+          }
         }
     }
     LaunchedEffect(c) { delay(250); runCatching { playFocus.requestFocus() } }

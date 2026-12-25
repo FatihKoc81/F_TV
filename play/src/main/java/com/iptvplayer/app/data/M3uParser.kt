@@ -13,17 +13,19 @@ package com.iptvplayer.app.data
 object M3uParser {
     const val NO_GROUP = "Kategorisiz"
 
-    private val attrRegex = Regex("""([A-Za-z0-9_-]+)\s*=\s*"([^"]*)"""")
+    fun parse(text: String): List<Channel> = parse(text.lineSequence())
 
-    fun parse(text: String): List<Channel> {
+    /** Büyük listeler dosyadan satır satır okunur (15 MB'lık metin bir de bellekte bütün durmasın). */
+    fun parse(lines: Sequence<String>): List<Channel> {
         val result = ArrayList<Channel>()
         var info: ExtInf? = null
         var extGroup: String? = null
         var userAgent: String? = null
         var referrer: String? = null
 
-        text.removePrefix("﻿").lineSequence().forEach { raw ->
-            val line = raw.trim()
+        val groups = HashMap<String, String>()
+        lines.forEach { raw ->
+            val line = raw.removePrefix("﻿").trim()
             when {
                 line.isEmpty() -> Unit
                 line.startsWith("#EXTINF", ignoreCase = true) -> info = parseExtInf(line)
@@ -66,7 +68,7 @@ object M3uParser {
                         name = name,
                         url = url,
                         logo = current?.attrs?.get("tvg-logo")?.ifBlank { null },
-                        group = group,
+                        group = groups.getOrPut(group) { group },
                         tvgId = current?.attrs?.get("tvg-id")?.ifBlank { null },
                         userAgent = ua,
                         referrer = ref,
@@ -91,7 +93,7 @@ object M3uParser {
     private val qualityRegex = Regex("""\s*(\((\d{3,4}[pi]|SD|HD|FHD|UHD|4K)\)|\[(Geo-blocked|Not 24/7)\])""", RegexOption.IGNORE_CASE)
 
     /** "TRT 1 (1080p) [Not 24/7]" -> "TRT 1" */
-    fun cleanName(name: String): String = name.replace(qualityRegex, "").trim().ifEmpty { name }
+    fun cleanName(name: String): String = if ('(' !in name && '[' !in name) name.trim().ifEmpty { name } else name.replace(qualityRegex, "").trim().ifEmpty { name }
 
     /**
      * Aynı kanalın farklı kalite/kaynak yayınlarını tek kanalda birleştirir; diğerleri yedek olur.
@@ -122,7 +124,30 @@ object M3uParser {
         }
         val attrPart = if (commaAt >= 0) body.substring(0, commaAt) else body
         val title = if (commaAt >= 0) body.substring(commaAt + 1).trim() else ""
-        val attrs = attrRegex.findAll(attrPart).associate { it.groupValues[1].lowercase() to it.groupValues[2].trim() }
-        return ExtInf(attrs, title)
+        return ExtInf(attributes(attrPart), title)
+    }
+
+    /** ad="değer" çiftleri (regex'siz: TV'de on binlerce satırda saniyeler kazandırır). */
+    internal fun attributes(s: String): Map<String, String> {
+        val out = HashMap<String, String>()
+        var i = 0
+        while (true) {
+            val open = s.indexOf('"', i)
+            if (open < 0) break
+            // Tırnağın solunda: ad, boşluk*, =, boşluk*
+            var k = open - 1
+            while (k >= i && s[k].isWhitespace()) k--
+            if (k < i || s[k] != '=') { i = open + 1; continue }
+            k--
+            while (k >= i && s[k].isWhitespace()) k--
+            val end = k + 1
+            while (k >= i && (s[k] in 'a'..'z' || s[k] in 'A'..'Z' || s[k] in '0'..'9' || s[k] == '-' || s[k] == '_')) k--
+            val close = s.indexOf('"', open + 1)
+            if (close < 0) break
+            if (k + 1 == end) { i = open + 1; continue }
+            out[s.substring(k + 1, end).lowercase()] = s.substring(open + 1, close).trim()
+            i = close + 1
+        }
+        return out
     }
 }
