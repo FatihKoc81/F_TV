@@ -1,0 +1,114 @@
+name: Dot verified signed updater candidates (artifact only)
+on:
+  push:
+    branches: ['candidate/dot-one-tap-updater-ftv-ibrahim-1225']
+    paths: ['.github/workflows/dot-updater-signed-candidate.yml']
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { channel: ftv, flavor: ftv, task: Ftv, pkg: com.iptvplayer.app, apk: F-TV.apk, prefix: '', args: '', test: 'false', key_secret: RELEASE_KEYSTORE_BASE64, store_secret: RELEASE_STORE_PASSWORD, alias_secret: RELEASE_KEY_ALIAS, pass_secret: RELEASE_KEY_PASSWORD }
+          - { channel: ibrahim, flavor: ibrahim, task: Ibrahim, pkg: com.iptvplayer.ibrahim, apk: IBRAHIM.apk, prefix: ibrahim-, args: '', test: 'false', key_secret: RELEASE_KEYSTORE_BASE64, store_secret: RELEASE_STORE_PASSWORD, alias_secret: RELEASE_KEY_ALIAS, pass_secret: RELEASE_KEY_PASSWORD }
+          - { channel: ftv-test, flavor: ftv, task: Ftv, pkg: com.fatihkoc.ftvtest, apk: F-TV-Test.apk, prefix: ftv-test-, args: '-PtestApp=true', test: 'true', key_secret: F_TV_TEST_KEYSTORE_BASE64, store_secret: F_TV_TEST_STORE_PASSWORD, alias_secret: F_TV_TEST_KEY_ALIAS, pass_secret: F_TV_TEST_KEY_PASSWORD }
+    env:
+      APK: ${{ matrix.apk }}
+      PKG: ${{ matrix.pkg }}
+      PREFIX: ${{ matrix.prefix }}
+      TEST: ${{ matrix.test }}
+      FLAVOR: ${{ matrix.flavor }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: android-actions/setup-android@v3
+        with: { packages: 'platform-tools platforms;android-35 build-tools;35.0.0' }
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Verify last published APK before choosing next version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p prior candidate apk
+          TAG=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -er --arg p "$PREFIX" --arg a "$APK" --arg t "$TEST" '[.[] | select(.draft|not) | select(.prerelease == ($t=="true")) | select(.tag_name|test("^"+$p+"v1[.]0[.][0-9]+$")) | select(.assets|map(.name)|index($a))] | max_by(.tag_name|split(".")|last|tonumber) | .tag_name')
+          gh release download "$TAG" -p "$APK" -O prior/previous.apk -R "$GITHUB_REPOSITORY"
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          "$BT/apksigner" verify --print-certs prior/previous.apk > prior/cert.txt
+          sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' prior/cert.txt | tr '[:upper:]' '[:lower:]' | sort -u > prior/signers.txt
+          test -s prior/signers.txt
+          if [ "$TEST" = true ]; then
+            grep -Fxq '6120e0e237eb3da1b5c872ea2beddff3389e7a2fb7cddd3ae433618034935283' prior/signers.txt
+          fi
+          "$BT/aapt" dump badging prior/previous.apk > prior/badging.txt
+          OLD=$(sed -n "s/^package: name='$PKG' versionCode='\([0-9]*\)'.*/\1/p" prior/badging.txt)
+          [[ "$OLD" =~ ^[0-9]+$ && "$OLD" == "${TAG##*.}" ]] || { echo "::error::prior package or version mismatch"; exit 1; }
+          N=$((OLD + 1))
+          echo "N=$N" >> "$GITHUB_ENV"
+          printf 'Prior tag: %s\nPrior version code: %s\nCandidate version code: %s\nPackage: %s\n' "$TAG" "$OLD" "$N" "$PKG" > candidate/verification.txt
+          echo "prior=$TAG code=$OLD candidate=$N"
+      - name: Sign only with exact existing channel keystore
+        env:
+          KEYSTORE_B64: ${{ secrets[matrix.key_secret] }}
+          RELEASE_STORE_PASSWORD: ${{ secrets[matrix.store_secret] }}
+          RELEASE_KEY_ALIAS: ${{ secrets[matrix.alias_secret] }}
+          RELEASE_KEY_PASSWORD: ${{ secrets[matrix.pass_secret] }}
+        run: |
+          set -euo pipefail
+          for n in KEYSTORE_B64 RELEASE_STORE_PASSWORD RELEASE_KEY_ALIAS RELEASE_KEY_PASSWORD; do
+            [ -n "${!n:-}" ] || { echo "::error::$n missing for this exact channel"; exit 1; }
+          done
+          umask 077
+          export RELEASE_STORE_FILE="$RUNNER_TEMP/dot-${FLAVOR}-update.jks"
+          trap 'rm -f "$RELEASE_STORE_FILE"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$RELEASE_STORE_FILE"
+          unset KEYSTORE_B64
+          chmod +x gradlew
+          ./gradlew --no-daemon --max-workers=2 test${{ matrix.task }}DebugUnitTest ${{ matrix.args }} --tests 'com.iptvplayer.app.update.UpdaterTest'
+          ./gradlew --no-daemon --max-workers=2 assemble${{ matrix.task }}Release assemble${{ matrix.task }}Debug ${{ matrix.args }} -PversionCode="$N" -PupdateRepo="$GITHUB_REPOSITORY"
+          cp app/build/outputs/apk/$FLAVOR/release/*.apk "candidate/$APK"
+          cp app/build/outputs/apk/$FLAVOR/debug/*.apk apk/debug.apk
+      - name: Validate candidate package, exact signer, monotonic version
+        run: |
+          set -euo pipefail
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          "$BT/apksigner" verify --print-certs "candidate/$APK" > apk/cert.txt
+          sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' apk/cert.txt | tr '[:upper:]' '[:lower:]' | sort -u > apk/signers.txt
+          diff -u prior/signers.txt apk/signers.txt
+          "$BT/aapt" dump badging "candidate/$APK" > apk/badging.txt
+          grep -F "package: name='$PKG' versionCode='$N' versionName='1.0.$N'" apk/badging.txt
+          { cat apk/signers.txt; sha256sum "candidate/$APK"; } >> candidate/verification.txt
+          cat candidate/verification.txt
+      - name: Prepare local-only smoke fixture
+        run: |
+          mkdir -p www && python3 -I tools/smoke-catalog.py paketler/stream.json.gz www/liste.m3u
+          (python3 -m http.server 8099 -d www >/dev/null 2>&1 &)
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          target: android-tv
+          arch: x86
+          profile: tv_1080p
+          ram-size: 2048M
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash tools/smoke-all.sh "candidate/$APK" "$PKG" prior/previous.apk apk/debug.apk www/liste.m3u
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'dot-upgrade-evidence-${{ matrix.channel }}', path: smoke-out, if-no-files-found: ignore, retention-days: 7 }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dot-signed-${{ matrix.channel }}-candidate
+          path: candidate/
+          if-no-files-found: error
+          retention-days: 7
