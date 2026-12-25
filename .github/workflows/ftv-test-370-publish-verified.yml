@@ -55,7 +55,7 @@ jobs:
             fi
             grep -F 'HTTP 404' /tmp/tag-error
           done
-          gh release create "$TAG" "candidate/$APK" --repo "$GITHUB_REPOSITORY" --target "c58aa51ae8558ce3ad0350c423c75eb7148b9722" --title "F-TV Test 1.0.$N" --notes "Kalıcı Test APK: aynı paket ve imza. Önceki Test üzerine telefon ve TV emülatörlerinde güncelleme doğrulandı. Asıl ve Play sürümleri değiştirilmedi." --prerelease --latest=false
+          gh release create "$TAG" "candidate/$APK" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "F-TV Test 1.0.$N" --notes "Kalıcı Test APK: aynı paket ve imza. Önceki Test üzerine telefon ve TV emülatörlerinde güncelleme doğrulandı. Asıl ve Play sürümleri değiştirilmedi. APK kaynak derleme commit: c58aa51ae8558ce3ad0350c423c75eb7148b9722; etiketin sonraki commitleri yalnız CI yayım kontrolünü içerir." --prerelease --latest=false
           gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isPrerelease,isDraft,assets --jq '.isPrerelease and (.isDraft|not) and (.assets|length==1)' | grep -Fx true
           gh release download "$TAG" -p "$APK" -O /tmp/downloaded-test.apk -R "$GITHUB_REPOSITORY"
           echo "${SHA%% *}  /tmp/downloaded-test.apk" | sha256sum -c -
