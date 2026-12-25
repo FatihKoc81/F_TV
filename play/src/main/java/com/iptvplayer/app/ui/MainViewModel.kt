@@ -110,54 +110,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun saveUpdateSource(v: String) {
-        updateSource = v.trim()
-        store.setUpdateSource(updateSource)
-        Updater.customRepo = updateSource
-        update = null
-        if (updateSource.isNotBlank()) checkUpdate()
-    }
+    // Play distribution never downloads APKs; all manual update entries open the official listing.
+    fun saveUpdateSource(v: String) { checkUpdate() }
 
     fun checkUpdate(silent: Boolean = false) {
-        if (!silent) updateDialog = true
-        if (updateChecking) return
-        updateChecking = true
-        viewModelScope.launch {
-            try {
-                update = withContext(Dispatchers.IO) { Updater.check() }
-            } catch (e: Exception) {
-                if (!silent) { updateDialog = false; updateMessage = e.message }
-            } finally {
-                updateChecking = false
-            }
+        if (!silent) {
+            updateDialog = false
+            openPlayUpdateListing(getApplication<Application>())
         }
     }
 
-    /** İndirir ve sistemin kurulum ekranını açar. */
-    fun downloadAndInstall() {
-        val info = update ?: return
-        val ctx = getApplication<Application>()
-        if (!Updater.canInstall(ctx)) {
-            installAfterPermission = true
-            Updater.openInstallPermission(ctx)
-            return
-        }
-        if (updateProgress != null) return
-        viewModelScope.launch {
-            try {
-                val file = downloaded?.takeIf { it.exists() && it.name.contains("${info.versionCode}") }
-                    ?: withContext(Dispatchers.IO) {
-                        Updater.download(ctx, info) { p -> updateProgress = p }
-                    }.also { downloaded = it }
-                updateProgress = 1f
-                withContext(Dispatchers.IO) { Updater.install(ctx, file) }
-            } catch (e: Exception) {
-                updateMessage = "Güncelleme başarısız: ${e.message}"
-            } finally {
-                updateProgress = null
-            }
-        }
-    }
+    fun downloadAndInstall() { checkUpdate() }
 
     // ---- Ses stüdyosu
     var showStudio by mutableStateOf(false)
