@@ -1165,7 +1165,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             check(list.single { it.name == "Synthetic Fixture" }.url.contains("/live/fixture%20%2Buser/"))
             val series = list.single { it.name == "Synthetic Series" }
             check(xtream.episodes(series.url, series.name).single().url.contains("/series/fixture%20%2Buser/"))
-            check(xtream.accountStatus(film.url)?.contains("0/2") == true)
+            check(xtream.accountInfo(film.url)?.let { it.accepted && it.active == 0 && it.max == 2 && !it.full } == true)
             val before = provider.requests.get()
             val wrong = runCatching { xtream.buildM3u(xtream.encode(provider.base, provider.user, "wrong", httpApproved = true)) }.exceptionOrNull()
             check(wrong is com.iptvplayer.app.data.XtreamSource.AccessDeniedException)
