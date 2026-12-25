@@ -2,7 +2,7 @@ name: Dot updater candidate (read-only checks)
 on:
   push:
     branches: ['candidate/dot-one-tap-updater-ftv-ibrahim-1225']
-    paths: ['app/**', '.github/workflows/dot-updater-candidate.yml']
+    paths: ['app/**', 'play/**', '.github/workflows/dot-updater-candidate.yml']
 permissions:
   contents: read
 jobs:
@@ -34,3 +34,21 @@ jobs:
           name: updater-test-${{ strategy.job-index }}
           path: app/build/test-results/*UnitTest/
           retention-days: 7
+
+  play-check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: android-actions/setup-android@v3
+        with: { packages: 'platform-tools platforms;android-36' }
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Compile Play debug and confirm updater permissions are absent
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon --max-workers=2 -p play assembleDebug
+          ! grep -q REQUEST_INSTALL_PACKAGES play/src/main/AndroidManifest.xml
+          grep -q 'openPlayUpdateListing(getApplication<Application>())' play/src/main/java/com/iptvplayer/app/ui/MainViewModel.kt
