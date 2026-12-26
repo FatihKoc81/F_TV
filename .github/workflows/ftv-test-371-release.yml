@@ -1,0 +1,60 @@
+name: Publish verified independent F TV Test371 APK
+on:
+  push:
+    branches: ['candidate/ftv-test-371-detail']
+    paths: ['.github/workflows/ftv-test-371-release.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    if: github.repository == 'FatihKoc81/F_TV' && github.ref == 'refs/heads/candidate/ftv-test-371-detail' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Require exact signed source and all original/rechecked Android gates
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          r=FatihKoc81/F_TV
+          actual="$(gh api repos/$r/compare/6bef01bd2d4e1357539a3ec35dc5943af415d2d7...$GITHUB_SHA --jq '.files[].filename' | sort)"
+          expected="$(printf '%s\n' .github/workflows/ftv-test-371-phone-recheck.yml .github/workflows/ftv-test-371-release.yml app/src/androidTest/java/com/iptvplayer/app/FilmDetails371Fixture.kt | sort)"
+          test "$actual" = "$expected"
+          test "$(gh api repos/$r/actions/runs/51923383425 --jq .head_sha)" = 6bef01bd2d4e1357539a3ec35dc5943af415d2d7
+          test "$(gh api repos/$r/actions/runs/51923383425/jobs --jq '.jobs[]|select(.name=="build")|.conclusion')" = success
+          test "$(gh api repos/$r/actions/runs/51923383425/jobs --jq '.jobs[]|select(.name|startswith("ui (tv,"))|.conclusion')" = success
+          test "$(gh api repos/$r/actions/runs/51924698750 --jq .head_sha)" = ca9f50e99b6a773311865e07cb8f92b6ea7ecd77
+          test "$(gh api repos/$r/actions/runs/51924698750 --jq .conclusion)" = success
+          test "$(gh api repos/$r/actions/runs/51923879328 --jq .head_sha)" = 7ff13318b739fe906103f88631c994d43d47940d
+          test "$(gh api repos/$r/actions/runs/51923879328 --jq .conclusion)" = success
+          gh api repos/$r/actions/runs/51923879328/artifacts --jq '.artifacts[]|select(.id==17902243968 and .expired==false and .digest=="sha256:d0b500cb09f2857f86926e3f8ce1a70b3bbfa59631b9360ff15fb8c1cf590d86")|.id' | grep -Fx 17902243968
+          LAST=$(gh api --paginate "repos/$r/releases?per_page=100" | jq -ser '[.[][] | select(.draft|not) | select(.prerelease) | select(.tag_name|test("^ftv-test-v1[.]0[.][0-9]+$")) | select(.assets|map(.name)|index("F-TV-Test.apk"))] | max_by(.tag_name|split(".")|last|tonumber) | .tag_name')
+          test "$LAST" = ftv-test-v1.0.370
+          if gh api repos/$r/git/ref/tags/ftv-test-v1.0.371 >/dev/null 2>tag.err; then echo 'Refusing to overwrite existing tag'; exit 1; else grep -F 'HTTP 404' tag.err; fi
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 51923879328
+          github-token: ${{ github.token }}
+          name: ftv-test-371-signed
+          path: signed
+      - uses: android-actions/setup-android@v3
+        with: {packages: 'platform-tools platforms;android-35 build-tools;35.0.0'}
+      - name: Validate exact same signer and release APK, publish and verify download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha256sum -c signed/sha256.txt
+          echo '287285b5a830a048c8d8a85ab7fd228384fac90c8d5bc4271860363f277becc2  signed/F-TV-Test.apk' | sha256sum -c -
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          cert=$("$BT/apksigner" verify --print-certs signed/F-TV-Test.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')
+          test "$cert" = 6120e0e237eb3da1b5c872ea2beddff3389e7a2fb7cddd3ae433618034935283
+          "$BT/aapt" dump badging signed/F-TV-Test.apk > badging.txt
+          grep -F "package: name='com.fatihkoc.ftvtest' versionCode='371' versionName='1.0.371'" badging.txt
+          grep -Fx "application-label:'F TV Test'" badging.txt
+          gh release create ftv-test-v1.0.371 signed/F-TV-Test.apk --repo FatihKoc81/F_TV --target "$GITHUB_SHA" --title 'F TV Test 1.0.371' --notes 'Film ayrıntısında orijinal afişin tamamı korunur; TV ve telefonda yıl, tür, süre, puan ve mevcut özet/Türkçe katalog adı gösterilir, özgün ad saklanır. Türkçe adı mevcut güvenilir katalogda yoksa özgün katalog adı görünür. Afiş yüklemesi sınırlı deneme/geri çekilme, geçici hata sonrası yeniden şans ve okunabilir yer tutucu kullanır. Kesin içerik hatası (tüm yedekler de eksik/bozuk) film gösteriminden kalıcı olarak kaldırır, arama ve kayıtlı liste korunur; genel bağlantı/hesap/iptal/cihaz hataları film gizlemez. Yerel sentetik 404, gerçek TV/telefon afiş piksel testi, arama ve yeniden açılış, aynı imzayla 370 üzerine 371 kurulum doğrulandı. Asıl ve Play sürümü değiştirilmedi. Derlenen kaynak: 6bef01bd2d4e1357539a3ec35dc5943af415d2d7. SHA256: 287285b5a830a048c8d8a85ab7fd228384fac90c8d5bc4271860363f277becc2.' --prerelease --latest=false
+          gh api repos/FatihKoc81/F_TV/releases/tags/ftv-test-v1.0.371 --jq 'select(.draft==false and .prerelease==true)|.assets[]|select(.name=="F-TV-Test.apk" and .digest=="sha256:287285b5a830a048c8d8a85ab7fd228384fac90c8d5bc4271860363f277becc2")|.browser_download_url' | grep -Fx 'https://github.com/FatihKoc81/F_TV/releases/download/ftv-test-v1.0.371/F-TV-Test.apk'
+          status=$(curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location --retry 4 --retry-all-errors --max-time 120 --output delivered.apk --write-out '%{http_code}' https://github.com/FatihKoc81/F_TV/releases/download/ftv-test-v1.0.371/F-TV-Test.apk)
+          test "$status" = 200
+          echo '287285b5a830a048c8d8a85ab7fd228384fac90c8d5bc4271860363f277becc2  delivered.apk' | sha256sum -c -
