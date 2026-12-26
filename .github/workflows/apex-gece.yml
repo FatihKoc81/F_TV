@@ -52,12 +52,13 @@ jobs:
         if: inputs.sahte
         env:
           ORNEK: ${{ inputs.ornek }}
+          TABAN: ${{ inputs.taban }}
         run: |
           mv .apex "$RUNNER_TEMP/apex"
           cp -r "tools/gece/ornek/$ORNEK" "$RUNNER_TEMP/ornek"
-          # Hazır cevap: hatanın düzeltilmiş hâli (main'deki dosya)
+          # Hazır cevap: deneme dalının bir önceki işlemesi (hata konmadan önceki dosya)
           mkdir -p "$RUNNER_TEMP/ornek/cozum/F_TV/app/src/main/java/com/iptvplayer/app/ui"
-          git show origin/main:app/src/main/java/com/iptvplayer/app/ui/Home.kt > "$RUNNER_TEMP/ornek/cozum/F_TV/app/src/main/java/com/iptvplayer/app/ui/Home.kt"
+          git show "origin/$TABAN~1:app/src/main/java/com/iptvplayer/app/ui/Home.kt" > "$RUNNER_TEMP/ornek/cozum/F_TV/app/src/main/java/com/iptvplayer/app/ui/Home.kt"
           echo "Detay sayfası, türü yazılmamış içerikte boş listenin ilk türünü istiyordu. Boşsa grup adı kullanılıyor." > "$RUNNER_TEMP/ornek/cozum/NEDEN.txt"
           # İlk cevap bilerek derlenmez: derleyici satırının geri gönderilip ikinci cevabın alındığı da denenir
           cp -r "$RUNNER_TEMP/ornek/cozum" "$RUNNER_TEMP/ornek/bozuk"
