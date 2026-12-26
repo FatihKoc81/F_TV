@@ -20,7 +20,24 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Numara bir kez hesaplanır, F TV ve İBRAHİM aynı numarayı alır: sayaç ya da bu iki uygulamanın etiketlerindeki en büyük
+  # numaranın bir fazlası, hangisi büyükse (başka oturumlar da bu depoda aday sürüm çıkarıyor; numara çakışırsa telefon kurmaz)
+  numara:
+    runs-on: ubuntu-latest
+    outputs:
+      n: ${{ steps.n.outputs.n }}
+    steps:
+      - id: n
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          SON=$(gh api --paginate "repos/${{ github.repository }}/git/matching-refs/tags" --jq '.[].ref' | grep -E '^refs/tags/((ibrahim-)?|dot-candidate-(ftv|ibrahim)-)v1\.0\.[0-9]+$' | sed -E 's/.*\.//' | sort -n | tail -1)
+          N=$(( ${{ github.run_number }} + 53 ))
+          if [ "${SON:-0}" -ge "$N" ]; then N=$(( SON + 1 )); fi
+          echo "Son yayın: ${SON:-yok}, bu sürüm: $N"; echo "n=$N" >> "$GITHUB_OUTPUT"
+
   apk:
+    needs: numara
     name: ${{ matrix.title }}
     runs-on: ubuntu-latest
     timeout-minutes: 80
@@ -45,10 +62,9 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      # 2026-12-23: 1.0.351-357 (ve test 359) main dışında elle yayınlandı; numara onların üstünden devam etsin diye +30 → +40; 366-367 de öyle: +45
       - name: Sürüm numarası (yayındaki son numaranın üstünden devam)
         run: |
-          echo "N=$(( ${{ github.run_number }} + 45 ))" >> "$GITHUB_ENV"
+          echo "N=${{ needs.numara.outputs.n }}" >> "$GITHUB_ENV"
           [ "$FLAVOR" = ibrahim ] && echo "PKG=com.iptvplayer.ibrahim" >> "$GITHUB_ENV" || echo "PKG=com.iptvplayer.app" >> "$GITHUB_ENV"
 
       - name: Gizli imzalama anahtarını hazırla
@@ -140,7 +156,7 @@ jobs:
   # "ibrahim" dalı main'in aynası (sahip 2026-12-21): eski oturumlar oraya bakarsa da aynı kodu görür
   ibrahim-aynasi:
     needs: apk
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

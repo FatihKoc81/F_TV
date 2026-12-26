@@ -14,13 +14,25 @@ object Reporter {
 
     internal fun clean(text: String) = text.replace(RX_URL, "[adres]").replace(RX_NUM, "[sayı]").take(7000)
 
+    /** GitHub'daki sanal TV ve telefon denemeleri rapor göndermez: gece bakımı onları gerçek hata sanıyordu (2026-12-26). */
+    internal fun virtual(hardware: String, fingerprint: String) = hardware == "ranchu" || hardware == "goldfish" ||
+        fingerprint.startsWith("generic") || "/emulator" in fingerprint || "sdk_g" in fingerprint
+    private val isVirtual = virtual(android.os.Build.HARDWARE.orEmpty(), android.os.Build.FINGERPRINT.orEmpty())
+
+    /** Yalnız "tv" ya da "telefon" ve Android sürümü; model ve kimlik gönderilmez. */
+    internal fun device(context: Context) = (if (context.packageManager.hasSystemFeature("android.software.leanback")) "tv" else "telefon") +
+        " api" + android.os.Build.VERSION.SDK_INT
+
+    internal fun now(): String = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.ROOT).format(java.util.Date())
+
     fun report(context: Context, kind: String, text: String) {
         val app = context.applicationContext
+        if (isVirtual) return
         val body = org.json.JSONObject()
             .put("app", BuildConfig.FLAVOR)
             .put("v", runCatching { app.packageManager.getPackageInfo(app.packageName, 0).versionName }.getOrNull() ?: "")
             .put("kind", kind)
-            .put("at", java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.ROOT).format(java.util.Date()))
+            .put("at", now()).put("device", device(app))
             .put("trace", clean(text)).toString()
         val q = app.getSharedPreferences("reports", Context.MODE_PRIVATE)
         q.edit().putString("r" + System.nanoTime(), body).commit()
@@ -30,6 +42,7 @@ object Reporter {
     /** Sıradakileri arka planda gönderir. */
     fun flush(context: Context) {
         val app = context.applicationContext
+        if (isVirtual) return
         Thread({
             val q = app.getSharedPreferences("reports", Context.MODE_PRIVATE)
             for ((k, v) in q.all.toSortedMap()) {

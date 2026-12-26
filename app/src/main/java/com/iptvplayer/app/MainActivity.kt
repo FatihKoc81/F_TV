@@ -136,7 +136,7 @@ class MainActivity : ComponentActivity() {
                 // Çökme de alıcıya sıralanır (sonraki açılışta gönderilir)
                 getSharedPreferences("reports", MODE_PRIVATE).edit().putString("r" + System.nanoTime(),
                     org.json.JSONObject().put("app", BuildConfig.FLAVOR).put("v", packageManager.getPackageInfo(packageName, 0).versionName)
-                        .put("kind", "cokme").put("trace", Reporter.clean(android.util.Log.getStackTraceString(e))).toString()).commit()
+                        .put("kind", "cokme").put("at", Reporter.now()).put("device", Reporter.device(this)).put("trace", Reporter.clean(android.util.Log.getStackTraceString(e))).toString()).commit()
             }
             previous?.uncaughtException(t, e)
         }
