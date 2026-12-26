@@ -1,0 +1,56 @@
+name: F TV Play377 sign exact manifest-verified AAB only
+on:
+  push:
+    branches: ['candidate/ftv-play-377-detail']
+    paths: ['.github/workflows/ftv-play-377-sign.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  sign:
+    if: github.repository == 'FatihKoc81/F_TV' && github.ref == 'refs/heads/candidate/ftv-play-377-detail' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Require exact successful unsigned build and previous trusted signing script
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          r=FatihKoc81/F_TV
+          test "$(gh api repos/$r/actions/runs/51933404366 --jq .head_sha)" = d145d65dc781974d46190cc90ca47255faaf9169
+          test "$(gh api repos/$r/actions/runs/51933404366/jobs --jq '.jobs[]|select(.name=="derle")|.conclusion')" = success
+          gh api repos/$r/actions/runs/51933404366/artifacts --jq '.artifacts[]|select(.id==17906860753 and .name=="play-imzasiz-aab" and .expired==false and .digest=="sha256:6d5028e1818542ec4d0819a01a3b6f15670481aae5e4e9ce39e99f3a32758548")|.id' | grep -Fx 17906860753
+          curl --fail --silent --show-error --location --max-time 60 https://raw.githubusercontent.com/FatihKoc81/F_TV/a4db67df4934df9f335a47945067349292d4e3b1/play/imzala.sh -o trusted-sign.sh
+          echo 'dd42e0ea340694fd181f993a265f30b051405ef277f65c8a2a532587dbaaa545  trusted-sign.sh' | sha256sum -c -
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 51933404366
+          github-token: ${{ github.token }}
+          name: play-imzasiz-aab
+          path: unsigned
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: 17}
+      - name: Sign only exact manifest-verified AAB with existing Play upload signer (no publication)
+        env:
+          F_TV_PLAY_UPLOAD_P12_B64: ${{ secrets.F_TV_PLAY_UPLOAD_P12_B64 }}
+          F_TV_PLAY_UPLOAD_PASSWORD: ${{ secrets.F_TV_PLAY_UPLOAD_PASSWORD }}
+          FTV_UPLOAD_CERT_SHA256: '274BF145E8A7F9E4F6C2A9F94B68769449BE9A91BDFB2D7BB34A56BDE7402B8B'
+        run: |
+          set +x
+          set -euo pipefail
+          mapfile -t aabs < <(find unsigned -type f -name '*.aab')
+          test "${#aabs[@]}" = 1
+          mkdir -p signed
+          bash trusted-sign.sh "${aabs[0]}" signed/F-TV-1.0.377-PLAY.aab
+          unset F_TV_PLAY_UPLOAD_P12_B64 F_TV_PLAY_UPLOAD_PASSWORD
+          python3 - signed/F-TV-1.0.377-PLAY.aab "${aabs[0]}" <<'PY'
+          import sys,zipfile
+          def payload(path):
+              with zipfile.ZipFile(path) as z:
+                  return {n:z.read(n) for n in z.namelist() if not n.upper().startswith("META-INF/")}
+          assert payload(sys.argv[1]) == payload(sys.argv[2])
+          PY
+          sha256sum signed/F-TV-1.0.377-PLAY.aab | tee signed/sha256.txt
+      - uses: actions/upload-artifact@v4
+        with: {name: ftv-play-377-signed, path: signed/, if-no-files-found: error, retention-days: 14}
