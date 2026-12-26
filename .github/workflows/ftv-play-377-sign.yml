@@ -18,14 +18,14 @@ jobs:
         run: |
           set -euo pipefail
           r=FatihKoc81/F_TV
-          test "$(gh api repos/$r/actions/runs/51933404366 --jq .head_sha)" = d145d65dc781974d46190cc90ca47255faaf9169
-          test "$(gh api repos/$r/actions/runs/51933404366/jobs --jq '.jobs[]|select(.name=="derle")|.conclusion')" = success
-          gh api repos/$r/actions/runs/51933404366/artifacts --jq '.artifacts[]|select(.id==17906860753 and .name=="play-imzasiz-aab" and .expired==false and .digest=="sha256:6d5028e1818542ec4d0819a01a3b6f15670481aae5e4e9ce39e99f3a32758548")|.id' | grep -Fx 17906860753
+          test "$(gh api repos/$r/actions/runs/51934858857 --jq .head_sha)" = e00c7770cb41433d707e049026871e64983dad6f
+          test "$(gh api repos/$r/actions/runs/51934858857/jobs --jq '.jobs[]|select(.name=="derle")|.conclusion')" = success
+          gh api repos/$r/actions/runs/51934858857/artifacts --jq '.artifacts[]|select(.id==17907163083 and .name=="play-imzasiz-aab" and .expired==false and .digest=="sha256:762158dbe276a2f581862b43f5b76250c996c7e715a294e5122e3b1902b5d568")|.id' | grep -Fx 17907163083
           curl --fail --silent --show-error --location --max-time 60 https://raw.githubusercontent.com/FatihKoc81/F_TV/a4db67df4934df9f335a47945067349292d4e3b1/play/imzala.sh -o trusted-sign.sh
           echo 'dd42e0ea340694fd181f993a265f30b051405ef277f65c8a2a532587dbaaa545  trusted-sign.sh' | sha256sum -c -
       - uses: actions/download-artifact@v4
         with:
-          run-id: 51933404366
+          run-id: 51934858857
           github-token: ${{ github.token }}
           name: play-imzasiz-aab
           path: unsigned
