@@ -785,6 +785,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         iptvCategories = b.iptvCats
         seriesSections = withContext(lowPrio) { buildSeriesSections(b.allSeries, stream) }
+        PosterNet.scanDisk()
         composedFor = inputs; composedFlags = flags
     }
     private var composedFor: List<Any> = emptyList()
