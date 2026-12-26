@@ -1,0 +1,65 @@
+name: Afiş denemesi
+# Sahip 2026-12-26: TV'de "Fantastik" ve "Suç" kartlarının içi boştu. Katalog afişlerinin sunucusu cevap vermezken yayındaki sürüm,
+# F TV Test ve bu dalın sürümü aynı koşullarda denenir (tools/afis-deneme.py). Yayın yapmaz.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/ftv-afis-*']
+    paths: ['.github/workflows/afis-deneme.yml', 'tools/afis-deneme.py']
+permissions:
+  contents: write
+concurrency:
+  group: afis-deneme-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  dene:
+    name: ${{ matrix.ad }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { ad: 368, tag: v1.0.368, apk: F-TV.apk, pkg: com.iptvplayer.app }
+          - { ad: test371, tag: ftv-test-v1.0.371, apk: F-TV-Test.apk, pkg: com.fatihkoc.ftvtest }
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PKG: ${{ matrix.pkg }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+      - name: APK, liste, takılı afiş sunucusu
+        run: |
+          set -eu
+          gh release download "${{ matrix.tag }}" -p "${{ matrix.apk }}" -O uygulama.apk -R "$GITHUB_REPOSITORY"
+          sudo apt-get update -qq; sudo apt-get install -y -qq dnsmasq fonts-dejavu-core python3-pil >/dev/null
+          sudo systemctl stop dnsmasq || true
+          UP=$(resolvectl dns | grep -oE '[0-9]+(\.[0-9]+){3}' | head -1); echo "üst DNS $UP"
+          export GERCEK_IP="$(getent ahostsv4 images.justwatch.com | awk '{print $1}' | sort -u | tr '\n' ' ')"
+          sudo dnsmasq --no-resolv --server="${UP:-8.8.8.8}" --address=/images.justwatch.com/10.0.2.2 --listen-address=127.0.0.1 --bind-interfaces --port=53
+          mkdir -p www; python3 tools/afis-deneme.py liste paketler/stream.json.gz www/liste.m3u
+          echo asili > /tmp/afis-kapisi; chmod 666 /tmp/afis-kapisi
+          sudo -E nohup python3 tools/afis-deneme.py sunucu www > sunucu.log 2>&1 &
+          sleep 3; cat sunucu.log; curl -sf -o /dev/null http://127.0.0.1:8099/afis/5000.jpg && echo afiş tamam
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 31
+          target: google_apis # android-tv görüntüsü root vermiyor; ekran ölçüsü betikte TV'ninki
+          arch: x86_64
+          ram-size: 3072M
+          cores: 4
+          emulator-boot-timeout: 600
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save -dns-server 127.0.0.1
+          script: python3 tools/afis-deneme.py dene "${{ matrix.ad }}" uygulama.apk www/liste.m3u 2>&1 | tee deneme.txt
+      - name: Görüntüler <dal>-kanit-<ad> dalına
+        if: always()
+        run: |
+          mkdir -p afis-kanit; cp deneme.txt sunucu.log afis-kanit/ || true; cd afis-kanit
+          python3 -c "import glob; from PIL import Image; [Image.open(f).convert('RGB').resize((1280,720)).save(f[:-4]+'.jpg',quality=82) for f in glob.glob('*.png')]"; rm -f *.png
+          git init -q -b kanit; git add -A
+          git -c user.name=deneme -c user.email=deneme@users.noreply.github.com commit -qm "Afiş denemesi [skip ci]" --allow-empty
+          git push -qf "https://x-access-token:$GH_TOKEN@github.com/${{ github.repository }}" "HEAD:refs/heads/${{ github.ref_name }}-kanit-${{ matrix.ad }}"
