@@ -485,6 +485,7 @@ class PlayerActivity : ComponentActivity() {
     // Boş film (sahip 2026-12-19, Köstebek: çizgi 3 sn'de doluyordu): film/bölüm 2 dakikadan kısaysa sağlayıcıdaki dosya boştur;
     // yedek adres varsa o denenir, yoksa içerik her listeden kalıcı olarak kaldırılır ve oynatıcı kapanır
     private var emptyChecked = false
+    private val confirmedFilmFailures=mutableSetOf<String>()
     private fun checkEmpty(): Boolean {
         if (emptyChecked) return false
         val p = player ?: return false
@@ -494,6 +495,9 @@ class PlayerActivity : ComponentActivity() {
         emptyChecked = true
         if (ch.kind == "live" || p.isCurrentMediaItemLive || dur >= EMPTY_MS) return false
         if (!(ch.isVod || ch.kind == "movie" || isEpisode(ch))) return false
+        val film=com.iptvplayer.app.data.FilmDisplayPolicy.isMovie(ch) && !isEpisode(ch)
+        if(film && !com.iptvplayer.app.data.FilmDisplayPolicy.emptyFile(ch.runtime,dur))return false
+        if(film)confirmedFilmFailures.add(ch.allUrls.getOrElse(altIndex){ch.url})
         if (altIndex + 1 < ch.allUrls.size) {
             altIndex++; emptyChecked = false
             showInfo("${ch.name}\nBu adreste film boş, yedek adres deneniyor…")
@@ -501,11 +505,12 @@ class PlayerActivity : ComponentActivity() {
             return true
         }
         val urls = (ch.allUrls + listOfNotNull(originOf[ch.url])).distinct()
-        com.iptvplayer.app.ui.NoPoster.markEmpty(this, urls)
-        store.markFinished(ch.url)
+        val hidden=!film||com.iptvplayer.app.data.FilmDisplayPolicy.terminal(confirmedFilmFailures,ch.allUrls)
+        if(film){if(hidden)com.iptvplayer.app.ui.NoPoster.markFilmFailure(this,ch,originOf[ch.url])}
+        else{com.iptvplayer.app.ui.NoPoster.markEmpty(this, urls);store.markFinished(ch.url)}
         handler.removeCallbacks(watchdog)
         p.stop()
-        showInfo("${ch.name}\nBu film sağlayıcıda boş (yalnız ${dur / 1000} sn). Listelerden kaldırıldı.", sticky = true)
+        showInfo("${ch.name}\nBu film sağlayıcıda boş (yalnız ${dur / 1000} sn). ${if(hidden)"Gösterimden kaldırıldı; aramadan yeniden denenebilir."else "Yeniden denenebilir."}", sticky = true)
         handler.postDelayed({ if (!isFinishing) finish() }, 3500)
         return true
     }
@@ -601,6 +606,7 @@ class PlayerActivity : ComponentActivity() {
         handler.removeCallbacks(watchdog)
         resumeMs = 0
         emptyChecked = false
+        confirmedFilmFailures.clear()
         retried = false
         reached = false
         reconnects = 0
@@ -656,7 +662,9 @@ class PlayerActivity : ComponentActivity() {
                         handler.post(hideInfo)
                     }
                 } catch (e: Exception) {
-                    if (e.message?.contains("video dosyası yok") == true) store.markBroken(ch.url, true)
+                    if(e is kotlinx.coroutines.CancellationException)throw e
+                    if(index!=target)return@launch
+                    if (e.message?.contains("video dosyası yok") == true && com.iptvplayer.app.data.FilmDisplayPolicy.isMovie(ch) && !isEpisode(ch)) com.iptvplayer.app.ui.NoPoster.markFilmFailure(this@PlayerActivity,ch,originOf[ch.url])
                     showError("Film açılamadı", e.message ?: "Adres alınamadı.")
                 }
             }
@@ -845,7 +853,10 @@ class PlayerActivity : ComponentActivity() {
                 return
             }
             // Bu adres bozuk: işaretle, sıradaki yedek yayına geç (sunucu reddi bozukluk sayılmaz)
-            if (!dubMode && !isReject(code)) store.markBroken(cur, true)
+            val film=com.iptvplayer.app.data.FilmDisplayPolicy.isMovie(ch)&&!isEpisode(ch)
+            val definitive=!dubMode && film && com.iptvplayer.app.data.FilmDisplayPolicy.definitive(code,error.errorCode)
+            if(definitive)confirmedFilmFailures.add(cur)
+            if (!film&&!dubMode && !isReject(code)) store.markBroken(cur, true)
             if (altIndex + 1 < ch.allUrls.size) {
                 altIndex++
                 triedAsHls = false
@@ -853,6 +864,8 @@ class PlayerActivity : ComponentActivity() {
                 prepare(ch, forceHls = false)
                 return
             }
+            if(definitive && com.iptvplayer.app.data.FilmDisplayPolicy.terminal(confirmedFilmFailures,ch.allUrls))
+                com.iptvplayer.app.ui.NoPoster.markFilmFailure(this@PlayerActivity,ch,originOf[ch.url])
             showError("Yayın açılamadı", explainError(error), "Hata kodu: " + if (code > 0) "HTTP $code" else error.errorCodeName.removePrefix("ERROR_CODE_"))
         }
 

@@ -236,9 +236,10 @@ private fun navHeight(wide: Boolean) = if (wide) 48.dp else 60.dp
 private fun CategoriesPage(vm: MainViewModel, wide: Boolean) {
     // Kategori adları alt alta; dokununca o kategori açılır (sahip 2026-12-12). Katalogdan doğrudan hesaplanır.
     val pad = if (wide) 36.dp else 16.dp
-    val films = remember(vm.allFilms, vm.allSeries) { com.iptvplayer.app.Brand.pinRows(vm.categoryRows(vm.allFilms.filterNot(com.iptvplayer.app.data.Adult::isSteamy)), vm.pinCatalog()) }
+    val pv=NoPoster.version
+    val films = remember(vm.allFilms, vm.allSeries,pv) { com.iptvplayer.app.Brand.pinRows(vm.categoryRows(vm.allFilms.filterNot { NoPoster.playbackHidden(it)||com.iptvplayer.app.data.Adult.isSteamy(it) }), vm.pinCatalog()).map{(g,l)->g to l.goodPosters()}.filter{it.second.isNotEmpty()} }
     val shows = remember(vm.allSeries, vm.freeSeries) { vm.categoryRows((vm.freeSeries + vm.allSeries).distinctBy { it.url }) }
-    val steamy = vm.steamyFilms
+    val steamy = vm.steamyFilms.goodPosters()
     if (films.isEmpty() && shows.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             if (vm.browseLoading || vm.composing) CircularProgressIndicator(color = Accent1)
@@ -598,6 +599,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
     val heroHasFocus = remember { mutableStateOf(false) }
     // İBRAHİM kilidi (sahip 2026-12-15): ekrana çizilen sıralarda da Aksiyon'un ilk kartı Eşref Tek (F TV'de değişiklik yok)
     val posterVersion = NoPoster.version
+    val topDisplay=remember(vm.topFilms,posterVersion){vm.topFilms.goodPosters()}
     val pinCatalog = remember(vm.allSeries, vm.allFilms) { vm.pinCatalog() }
     val pinnedGenres = remember(kind, vm.homeGenres, vm.allSeries, vm.allFilms, posterVersion) {
         if (kind == Tab.HOME) com.iptvplayer.app.Brand.pinRows(vm.homeGenres, pinCatalog) else vm.homeGenres
@@ -875,7 +877,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
     fun handoffPopulatedHero(): Boolean {
         if (!wide || !heroHasFocus.value) return false
         val firstKey = if (kind == Tab.SERIES) (if (vm.update != null) "update_card" else firstSeriesKey ?: return false)
-            else if (vm.topFilms.size >= 10) "browse_top_films" else return false
+            else if (topDisplay.size >= 10) "browse_top_films" else return false
         userMoved.value = true
         if (verticalJob?.isActive == true && intendedKey == firstKey) return true
         verticalEpoch++
@@ -891,7 +893,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
         }
         return true
     }
-    androidx.compose.runtime.DisposableEffect(listState, wide, kind, firstSeriesKey, vm.topFilms.size >= 10, vm.update != null) {
+    androidx.compose.runtime.DisposableEffect(listState, wide, kind, firstSeriesKey, topDisplay.size >= 10, vm.update != null) {
         val handler = { handoffPopulatedHero() }
         if (wide) TvFocus.populatedHeroDown = handler
         onDispose { if (TvFocus.populatedHeroDown === handler) TvFocus.populatedHeroDown = null }
@@ -1110,7 +1112,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
             }
         }
         // En yüksek puanlı 1000 film (puana göre sıralı); hemen altında "İzlemeye devam et"
-        if (kind != Tab.SERIES && vm.topFilms.size >= 10) item(key = "browse_top_films") {
+        if (kind != Tab.SERIES && topDisplay.size >= 10) item(key = "browse_top_films") {
             Box(Modifier.onFocusChanged {
                 firstRowHasFocus.value = it.hasFocus
                 if (it.hasFocus && !userMoved.value && heroReady.value) scope.launch {
@@ -1123,7 +1125,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
             // TV (sahibin tasarımı 2026-12-12): başlıksız, kartlar doğrudan tanıtım kartının altında; 2026-12-14: sıra 2dp yukarı, büyük film üste ve alta 5dp eşit
             androidx.compose.runtime.CompositionLocalProvider(LocalRowSnap provides (if (wide && kind == Tab.HOME) snapTop else snap)) {
             // Sahip 2026-12-23: TV ana sayfada büyük filmin altında 8 eşit geniş kart; sağda alt alta TOP, 1000, TÜMÜ yazan kutu
-            if (wide && kind == Tab.HOME) TopWideRow(vm.topFilms, pad,
+            if (wide && kind == Tab.HOME) TopWideRow(topDisplay, pad,
                 rowHeight = (screenH - 4.dp - (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp - 24.dp) / HERO_RATIO_TV - 2.dp - 4.dp).coerceAtLeast(48.dp),
                 firstFocus = rowFocus, firstReady = rowReady, verticalEpoch = { verticalEpoch },
                 onRowHandle = { handle ->
@@ -1132,7 +1134,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
                 },
                 restoreEnd = vm.topStripReturnPending, onEndRestored = { vm.topStripReturnPending = false },
                 onAll = { vm.topStripReturnPending = true; vm.openAll("En yüksek puanlı filmler", vm.topFilms) }, onOpen = open)
-            else ExpandRow("En yüksek puanlı 1000 film", vm.topFilms, wide, pad, numbered = !(wide && kind == Tab.HOME), firstFocus = rowFocus, firstReady = rowReady,
+            else ExpandRow("En yüksek puanlı 1000 film", topDisplay, wide, pad, numbered = !(wide && kind == Tab.HOME), firstFocus = rowFocus, firstReady = rowReady,
                 // Sahip 2026-12-15: üstte 1.5 cm, altta yarım cm boşluk vardı; afişler büyür, ekranda en çok 13 film.
                 // Büyük karta dokunulmaz: sıra-kart arası 2dp (8dp aralık - 6dp), sıranın dikey payı 3+3dp, altta 2dp
                 // Sahip 2026-12-15 (2): büyük kart yarım cm yukarı (üst pay 8→4dp), afişler ekranın altına kadar iner ve büyür
@@ -1145,7 +1147,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
                 }, onRowFocus = { hasFocus -> if (wide) firstRowHasFocus.value = hasFocus },
                 onAll = { vm.openAll("En yüksek puanlı filmler", vm.topFilms) }, onOpen = open) } }
         }
-        if (wide && kind == Tab.HOME && vm.topFilms.size < 10) item {
+        if (wide && kind == Tab.HOME && topDisplay.size < 10) item {
             EmptyPersonalTopRow(wide && kind == Tab.HOME, pad,
                 (screenH - 4.dp - (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp - 24.dp) / HERO_RATIO_TV - 2.dp - 4.dp).coerceAtLeast(48.dp),
                 focus = rowFocus, up = firstFocus, onReady = { rowReady.value = it },
@@ -1181,7 +1183,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
             // Sevişme ağırlıklı filmler diğer sıralarda yok; hepsi üstten 20. kategoride bir arada (sahip 2026-12-12)
             // İBRAHİM kilidi (sahip 2026-12-15): ekrana çizilen sıralarda da Aksiyon'un ilk kartı Eşref Tek
             val genreRowsShown = pinnedGenres.filter { it.second.size >= 4 && it.second.anyPoster() }
-            val before = (if (vm.topFilms.size >= 10) 1 else 0) + (if (kind == Tab.HOME && recentFilms.isNotEmpty()) 1 else 0)
+            val before = (if (topDisplay.size >= 10) 1 else 0) + (if (kind == Tab.HOME && recentFilms.isNotEmpty()) 1 else 0)
             val steamyAt = if (vm.steamyFilms.size >= 4 && vm.steamyFilms.anyPoster()) (STEAMY_ROW - 1 - before).coerceIn(0, genreRowsShown.size) else -1
             genreRowsShown.forEachIndexed { gi, (genre, list) ->
                 if (gi == steamyAt) item(key = "steamy") { trackedRow("steamy", STEAMY_TITLE, vm.steamyFilms) { vm.openAll(STEAMY_TITLE, vm.steamyFilms) } }
@@ -1315,11 +1317,8 @@ private fun HeroCard(c: Channel, wide: Boolean, height: Dp, pad: Dp, focus: Focu
         .then(if (wide) Modifier.testTag("ftv_tv_hero_frame") else Modifier)
         .shadow(24.dp, shape, ambientColor = Accent1, spotColor = Accent1)
         .clip(shape).border(if (wide) 2.5.dp else 2.dp, neon, shape)) {
-        androidx.compose.animation.Crossfade(targetState = if (wide) c.backdrop ?: c.logo else c.logo ?: c.backdrop, label = "hero") { img ->
-            SubcomposeAsyncImage(model = img, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
-                alignment = androidx.compose.ui.BiasAlignment(0.3f, -0.4f),
-                error = { Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF3A3A3A), Color(0xFF111111))))) })
-        }
+        ReliableArtwork(c,Modifier.fillMaxSize(),if(wide)listOf(c.backdrop,c.logo)else listOf(c.logo,c.backdrop),
+            title=displayTitle(c),scale=ContentScale.Crop,shelf=true)
         if (wide) {
             Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Background.copy(alpha = 0.92f), 0.3f to Background.copy(alpha = 0.55f), 0.6f to Color.Transparent)))
             // solda kırmızı ışıltı
@@ -1488,7 +1487,7 @@ private fun TopWideRow(list: List<Channel>, pad: Dp, rowHeight: Dp, firstFocus: 
                        onAll: () -> Unit, onOpen: (Channel) -> Unit) {
     val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
     val pv = NoPoster.version
-    val shown = remember(list, pv) { list.withPosters().filter { it.backdrop != null }.distinctBy { it.url }.take(ROW_LIMIT) }
+    val shown = remember(list, pv) { list.goodPosters().distinctBy { it.url }.take(ROW_LIMIT) }
     val geometry = topStripGeometry(screenW)
     val gap = geometry.gap
     val cardW = geometry.cardWidth
@@ -1607,7 +1606,7 @@ private fun TopWideRow(list: List<Channel>, pad: Dp, rowHeight: Dp, firstFocus: 
                     .tvCard(outline = false, shape = shape, focusScale = 1f, focusShadow = 0.dp) { onOpen(c) }
                     .border(1.dp, Color.White.copy(alpha = 0.3f), shape)
                     .background(SurfaceColor)) {
-                    coil.compose.AsyncImage(model = c.backdrop, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    ReliableArtwork(c,Modifier.fillMaxSize(),listOf(c.backdrop,c.logo),title=displayTitle(c),scale=ContentScale.Fit,shelf=true)
                     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.45f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.9f))))
                     Text(displayTitle(c), color = Color.White, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.labelLarge, modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = 8.dp, vertical = 5.dp))
@@ -1709,7 +1708,7 @@ private class TvRowFocusHandle(
 @Composable
 private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp, numbered: Boolean = false,
                       firstFocus: FocusRequester? = null, firstReady: androidx.compose.runtime.MutableState<Boolean>? = null,
-                      onAll: (() -> Unit)? = null, showHeader: Boolean = true, topGap: Dp = 0.dp, rowHeight: Dp? = null, verticalEpoch: (() -> Int)? = null, onRowHandle: ((TvRowFocusHandle?) -> Unit)? = null, onRowFocus: ((Boolean) -> Unit)? = null, onOpen: (Channel) -> Unit) {
+                      onAll: (() -> Unit)? = null, showHeader: Boolean = true, topGap: Dp = 0.dp, rowHeight: Dp? = null, verticalEpoch: (() -> Int)? = null, onRowHandle: ((TvRowFocusHandle?) -> Unit)? = null, onRowFocus: ((Boolean) -> Unit)? = null, keepSaved:Boolean=false, onOpen: (Channel) -> Unit) {
     var focused by remember(list) { mutableIntStateOf(-1) }
     // TV: ekranda tam 8 kart; sağda ve solda eşit boşluk, kartlar arası eşit aralık (sahip isteği 2026-11-30)
     val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
@@ -1730,15 +1729,8 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
     val pv = NoPoster.version
     // Sahip 2026-12-20: afişi düzgün olmayan (yatay/kare resimli) hiçbir sırada görünmez
     val previewLimit = if (wide && showHeader) TV_HEADER_ROW_LIMIT else ROW_LIMIT
-    val shown = remember(list, pv, previewLimit, onAll != null) { list.goodPosters().let { if (onAll != null) it.take(previewLimit) else it } }
+    val shown = remember(list, pv, previewLimit, onAll != null,keepSaved) { (if(keepSaved)list else list.goodPosters()).let { if (onAll != null) it.take(previewLimit) else it } }
     val allFocus = remember { FocusRequester() }
-    // Sağdaki iki kartın geniş resmi önceden indirilir: kart açılınca resim hazır olur
-    val ctx = LocalContext.current
-    LaunchedEffect(focused) {
-        if (wide && focused >= 0) for (k in focused..focused + 2) shown.getOrNull(k)?.backdrop?.let {
-            coil.Coil.imageLoader(ctx).enqueue(coil.request.ImageRequest.Builder(ctx).data(it).build())
-        }
-    }
     // Kumanda (sahip videosu 2026-12-12): aşağı inince sıraya hep ilk filmden girilir; sıradan çıkınca sıra başa döner
     val ownFirst = remember { FocusRequester() }
     val firstReq = firstFocus ?: ownFirst
@@ -1982,21 +1974,9 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
                         Box(Modifier.fillMaxSize()) {
                         // Geçiş (sahip videosu 2026-12-12, gri boş kart): afiş hep altta kalır, geniş resim yüklenince üstüne yumuşakça biner
                         // AsyncImage (alt kompozisyonsuz): yüzlerce kartta SubcomposeAsyncImage TV'yi yavaşlatıyordu (donma, 2026-12-16)
-                        var failed by remember(c.logo) { mutableStateOf(c.logo == null) }
-                        // Sahip 2026-12-20 ("yazının yarısı, kafanın yarısı görünmüyor"): afiş kırpılmaz, tamamı görünür;
-                        // kenarlardaki boşluğu aynı afişin karartılmış hâli doldurur
-                        if (!failed) {
-                            coil.compose.AsyncImage(model = c.logo, contentDescription = null, contentScale = ContentScale.Crop, alpha = 0.35f,
-                                modifier = Modifier.fillMaxSize())
-                            coil.compose.AsyncImage(model = c.logo, contentDescription = null, contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxSize(), onError = { failed = true; NoPoster.mark(c) },
-                                onSuccess = { r -> NoPoster.measured(c, r.result.drawable.intrinsicWidth, r.result.drawable.intrinsicHeight) })
-                        }
-                        else Box(Modifier.fillMaxSize().padding(8.dp), contentAlignment = Alignment.Center) {
-                                Text(displayTitle(c), color = Color.White, fontWeight = FontWeight.Black, textAlign = TextAlign.Center, maxLines = 4) }
-                        if (expanded && c.backdrop != null) coil.compose.AsyncImage(
-                            model = coil.request.ImageRequest.Builder(LocalContext.current).data(c.backdrop).crossfade(false).build(),
-                            contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                        ReliableArtwork(c,Modifier.fillMaxSize(),
+                            if(expanded)listOf(c.backdrop,c.logo)else listOf(c.logo,c.backdrop),
+                            title=displayTitle(c),shelf=!keepSaved)
                         if (expanded || !wide) {
                             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.9f))))
                             Text(displayTitle(c), color = Color.White, fontWeight = FontWeight.Black, maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -2115,11 +2095,11 @@ private fun DetailsOverlay(vm: MainViewModel, c: Channel, wide: Boolean) {
     val playFocus = remember { FocusRequester() }
     // TV: 5 saniye içinde hiçbir tuşa basılmazsa film kendiliğinden açılır (sahip isteği 2026-11-30)
     var touched by remember(c) { mutableStateOf(false) }
-    var countdown by remember(c) { mutableIntStateOf(if (wide && !c.isSeries) 5 else 0) }
+    var countdown by remember(c) { mutableIntStateOf(if (wide && !c.isSeries && !NoPoster.playbackHidden(c)) 5 else 0) }
     fun play() { touched = true; countdown = 0; val (q, qi) = vm.playQueue(c); PlayerActivity.start(context, q, qi, dub = vm.shouldAutoDub(c)) }
     LaunchedEffect(c) {
         while (countdown > 0 && !touched) { delay(1000); if (!touched) countdown-- }
-        if (!touched && wide && !c.isSeries && vm.details == c) play()
+        if (!touched && wide && !c.isSeries && !NoPoster.playbackHidden(c) && vm.details == c) play()
     }
     @Composable
     fun action(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String, onClick: () -> Unit) {
@@ -2133,14 +2113,16 @@ private fun DetailsOverlay(vm: MainViewModel, c: Channel, wide: Boolean) {
     fun info(modifier: Modifier, fixed: Boolean = false) {
         Column(modifier) {
             Text(displayTitle(c), style = (if (wide) MaterialTheme.typography.displayMedium else MaterialTheme.typography.headlineMedium)
-                .copy(fontWeight = FontWeight.Black), color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                .copy(fontWeight = FontWeight.Black), color = Color.White)
+            c.originalName?.takeIf { it.isNotBlank()&&it!=c.name }?.let{ Text("Özgün adı: "+it,color=Muted,style=MaterialTheme.typography.bodyMedium) }
+            if(c.originalName.isNullOrBlank()&&Lang.isForeign(c.language))Text("Türkçe ad doğrulanamadı; katalog adı gösteriliyor.",color=Muted,style=MaterialTheme.typography.bodySmall)
             Spacer(Modifier.height(8.dp))
             // Yıl · tür · süre (dizide sezon), yaş sınırı, puan
             val dur = c.runtime?.let { m -> if (m >= 60) "${m / 60} sa. ${m % 60} dk." else "$m dk." }
-            val line = listOfNotNull(c.year?.toString(), (c.genres.firstOrNull() ?: c.group).takeIf { it.isNotBlank() }?.let(::genreLabel),
-                c.seasons?.let { "$it sezon" + (c.episodes?.let { e -> " · $e bölüm" } ?: "") } ?: dur, c.score?.let { "★ %.1f".format(it) }).joinToString("  •  ")
+            val line = listOfNotNull(c.year?.toString(), c.genres.ifEmpty{listOf(c.group)}.filter{it.isNotBlank()}.joinToString(" · "){genreLabel(it)}.takeIf{it.isNotBlank()},
+                c.seasons?.let { "$it sezon" + (c.episodes?.let { e -> " · $e bölüm" } ?: "") } ?: dur, (c.score?.let { "★ %.1f/10".format(it) }?:c.rating?.let { "★ %.1f/5".format(it) })).joinToString("  •  ")
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(line, color = Color.White, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                Text(line.ifBlank { "Film bilgisi bulunamadı." }, color = Color.White, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium,modifier=Modifier.weight(1f))
                 c.age?.let {
                     Spacer(Modifier.width(10.dp))
                     Text(it, color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium,
@@ -2154,8 +2136,14 @@ private fun DetailsOverlay(vm: MainViewModel, c: Channel, wide: Boolean) {
             if (fixed) Box(Modifier.weight(1f, fill = false).verticalScroll(androidx.compose.foundation.rememberScrollState())) {
                 cleanDescription(c.description)?.let { Text(it, color = Color.White, style = MaterialTheme.typography.bodyLarge) }
             }
-            else cleanDescription(c.description)?.let { Text(it, color = Color.White, style = MaterialTheme.typography.bodyLarge,
-                maxLines = if (wide) 3 else 8, overflow = TextOverflow.Ellipsis) }
+            else {
+                var plotExpanded by remember(c){mutableStateOf(false)}
+                var plotOverflow by remember(c){mutableStateOf(false)}
+                Text(cleanDescription(c.description)?:"Konu özeti bulunamadı.", color=Color.White,style=MaterialTheme.typography.bodyLarge,
+                    maxLines=if(plotExpanded)Int.MAX_VALUE else 4,overflow=TextOverflow.Ellipsis,onTextLayout={if(!plotExpanded)plotOverflow=it.hasVisualOverflow})
+                if(plotOverflow||plotExpanded)Text(if(plotExpanded)"Özeti kısalt"else "Devamını oku",color=Accent1,
+                    modifier=Modifier.tvCard(outline=false,shape=RoundedCornerShape(6.dp)){plotExpanded=!plotExpanded}.padding(6.dp))
+            }
             Spacer(Modifier.height(8.dp))
             if (c.cast.isNotEmpty()) Text("Oyuncu kadrosu: " + c.cast.joinToString(", "), color = Color.White.copy(alpha = 0.85f),
                 style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -2232,27 +2220,36 @@ private fun DetailsOverlay(vm: MainViewModel, c: Channel, wide: Boolean) {
             // Telefon, film: sayfa kaymaz; resim üstte, bilgiler ve düğmeler altta sabit
             Column(Modifier.fillMaxSize()) {
                 Box(Modifier.fillMaxWidth().heightIn(max = screenH * 0.4f).aspectRatio(1.2f)) {
-                    SubcomposeAsyncImage(model = c.backdrop ?: c.logo, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.6f to Color.Transparent, 1f to Background)))
+                    ReliableArtwork(c,Modifier.fillMaxSize(),listOf(c.logo,c.backdrop),title=displayTitle(c))
+
                 }
                 info(Modifier.weight(1f).padding(start = 16.dp, end = 16.dp, bottom = 12.dp), fixed = true)
             }
         } else androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides headerSpec) {
           LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
             item {
-                if (wide) {
-                    // TV: resim tüm ekranı kaplar; yazılar ve seçenekler solda, karartılmış alanda
+                if (wide && !c.isSeries) {
+                    // Film: separate text and full-fit original artwork, no text/image overlap.
+                    Row(Modifier.fillMaxWidth().height(screenH).wholeInView().background(Background).padding(horizontal=36.dp,vertical=24.dp),
+                        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(24.dp)){
+                        info(Modifier.weight(1f).fillMaxHeight().verticalScroll(androidx.compose.foundation.rememberScrollState()))
+                        Box(Modifier.weight(1f).height((screenH-48.dp).coerceAtLeast(160.dp)).clip(RoundedCornerShape(12.dp))) {
+                            ReliableArtwork(c,Modifier.fillMaxSize(),listOf(c.logo,c.backdrop),title=displayTitle(c))
+                        }
+                    }
+                } else if(wide) {
+                    // Preserve the established series header/focus behavior.
                     Box(Modifier.fillMaxWidth().height(screenH).wholeInView()) {
-                        SubcomposeAsyncImage(model = c.backdrop ?: c.logo, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Background, 0.38f to Background.copy(alpha = 0.75f), 0.65f to Color.Transparent)))
-                        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.65f to Color.Transparent, 1f to Background)))
-                        info(Modifier.align(Alignment.CenterStart).fillMaxWidth(0.5f).padding(start = 56.dp, top = 24.dp, bottom = 24.dp))
+                        SubcomposeAsyncImage(model=c.backdrop?:c.logo,contentDescription=null,contentScale=ContentScale.Crop,modifier=Modifier.fillMaxSize())
+                        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Background,0.38f to Background.copy(alpha=.75f),.65f to Color.Transparent)))
+                        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(.65f to Color.Transparent,1f to Background)))
+                        info(Modifier.align(Alignment.CenterStart).fillMaxWidth(.5f).padding(start=56.dp,top=24.dp,bottom=24.dp))
                     }
                 } else {
                     Column {
                         Box(Modifier.fillMaxWidth().aspectRatio(1.2f)) {
-                            SubcomposeAsyncImage(model = c.backdrop ?: c.logo, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.6f to Color.Transparent, 1f to Background)))
+                            ReliableArtwork(c,Modifier.fillMaxSize(),listOf(c.logo,c.backdrop),title=displayTitle(c))
+        
                         }
                         info(Modifier.padding(horizontal = 16.dp))
                     }
@@ -2456,7 +2453,7 @@ private fun SearchOverlay(vm: MainViewModel, wide: Boolean) {
         if (vm.searchQuery.trim().length >= 2 && results.isEmpty()) Text("Sonuç yok", color = Muted)
         LazyVerticalGrid(GridCells.Adaptive(if (wide) 150.dp else 104.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
-            itemsIndexed(results.withPosters().distinctBy { it.url }, key = { _, c -> c.url }) { i, c ->
+            itemsIndexed(results.distinctBy { it.url }, key = { _, c -> c.url }) { i, c ->
                 Box(if (i == 0) Modifier.focusRequester(firstResult) else Modifier) {
                     if (c.isVod) PosterCard(c, false, { vm.searchOpen = false; vm.showDetails(c) }, {})
                     else ChannelCard(c, false, { PlayerActivity.start(context, listOf(c), 0) }, {})
@@ -2517,7 +2514,7 @@ private fun MyListPage(vm: MainViewModel, wide: Boolean) {
         }
         item {
             if (vm.myList.isEmpty()) Text("Listen boş. Bir film ya da dizide \"+ Listem\"e bas.", color = Muted, modifier = Modifier.padding(horizontal = pad, vertical = 8.dp))
-            else ExpandRow("Listem", vm.myList, wide, pad) { vm.showDetails(it) }
+            else ExpandRow("Listem", vm.myList, wide, pad,keepSaved=true) { vm.showDetails(it) }
         }
         item {
             Row(Modifier.padding(horizontal = pad), verticalAlignment = Alignment.CenterVertically) {
@@ -2628,26 +2625,21 @@ private fun PhoneDetails(vm: MainViewModel, c: Channel) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Geri", tint = Color.White, modifier = Modifier.size(28.dp))
                 }
             }
-            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
-                SubcomposeAsyncImage(model = c.backdrop ?: c.logo, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            Box(Modifier.fillMaxWidth().heightIn(max=360.dp).aspectRatio(4f / 3f)) {
+                ReliableArtwork(c,Modifier.fillMaxSize(),listOf(c.logo,c.backdrop),title=displayTitle(c))
             }
         }
         item {
             Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                 c.platforms?.let { Text(it.uppercase(java.util.Locale.forLanguageTag("tr")), color = Accent1, fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleMedium) }
                 Text(displayTitle(c), color = Color.White, fontWeight = FontWeight.Black, style = MaterialTheme.typography.headlineMedium)
+                c.originalName?.takeIf{it.isNotBlank()&&it!=c.name}?.let{Text("Özgün adı: "+it,color=Muted,style=MaterialTheme.typography.bodyMedium)}
+                if(c.originalName.isNullOrBlank()&&Lang.isForeign(c.language))Text("Türkçe ad doğrulanamadı; katalog adı gösteriliyor.",color=Muted,style=MaterialTheme.typography.bodySmall)
+                c.genres.ifEmpty{listOf(c.group)}.filter{it.isNotBlank()}.joinToString(" · "){genreLabel(it)}.takeIf{it.isNotBlank()}?.let{Text(it,color=Muted,style=MaterialTheme.typography.bodyMedium)}
                 Spacer(Modifier.height(6.dp))
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    c.year?.let { Text("$it", color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.titleMedium) }
-                    c.age?.let { Text(it, color = Color.White, style = MaterialTheme.typography.labelLarge,
-                        modifier = Modifier.background(Color.White.copy(alpha = 0.22f), RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 2.dp)) }
-                    val dur = c.seasons?.let { s -> "$s sezon" + (c.episodes?.let { e -> " · $e bölüm" } ?: "") }
-                        ?: c.runtime?.let { m -> if (m >= 60) "${m / 60} sa. ${m % 60} dk." else "$m dk." }
-                    dur?.let { Text(it, color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.titleMedium) }
-                    c.score?.let { Text("★ %.1f".format(it), color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.titleMedium) }
-                    Text("HD", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
-                        modifier = Modifier.border(1.5.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(3.dp)).padding(horizontal = 4.dp))
-                }
+                val duration=c.seasons?.let{seasons->"$seasons sezon"}?:c.runtime?.let{m->if(m>=60)"${m/60} sa. ${m%60} dk."else "$m dk."}
+                val facts=listOfNotNull(c.year?.toString(),duration,c.age,c.score?.let{"★ %.1f/10".format(it)}?:c.rating?.let{"★ %.1f/5".format(it)}).joinToString(" · ")
+                Text(facts.ifBlank{"Film bilgisi bulunamadı."},color=Color.White.copy(alpha=.8f),style=MaterialTheme.typography.titleMedium)
                 if (rank >= 0) Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.background(Accent1, RoundedCornerShape(3.dp)).padding(horizontal = 4.dp, vertical = 1.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text("TOP", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Black, lineHeight = 9.sp)
@@ -2675,7 +2667,7 @@ private fun PhoneDetails(vm: MainViewModel, c: Channel) {
                         Text("Türkçe dublajlı izle", color = Color.White, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
                     }
                 }
-                cleanDescription(c.description)?.let { d ->
+                (cleanDescription(c.description)?:"Konu özeti bulunamadı.").let { d ->
                     Spacer(Modifier.height(14.dp))
                     Text(d, color = Color.White, style = MaterialTheme.typography.bodyLarge, maxLines = if (expanded) Int.MAX_VALUE else 3,
                         overflow = TextOverflow.Ellipsis, onTextLayout = { if (!expanded) overflow = it.hasVisualOverflow })
@@ -2758,13 +2750,11 @@ private fun PhoneDetails(vm: MainViewModel, c: Channel) {
                         modifier = Modifier.padding(start = 20.dp, top = 12.dp, bottom = 10.dp))
                 }
             }
-            items(similar.filter { !it.logo.isNullOrBlank() }.withPosters().chunked(3)) { row ->
+            items(similar.withPosters().chunked(3)) { row ->
                 Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     row.forEach { s ->
                         Box(Modifier.weight(1f).aspectRatio(0.7f).clip(RoundedCornerShape(6.dp)).background(SurfaceColor).clickable { vm.showDetails(s) }) {
-                            SubcomposeAsyncImage(model = s.logo ?: s.backdrop, contentDescription = s.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
-                                onError = { NoPoster.mark(s) },
-                                error = { Box(Modifier.fillMaxSize().padding(6.dp), contentAlignment = Alignment.Center) { Text(displayTitle(s), color = Color.White, textAlign = TextAlign.Center) } })
+                            ReliableArtwork(s,Modifier.fillMaxSize(),title=displayTitle(s),shelf=true)
                         }
                     }
                     repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
