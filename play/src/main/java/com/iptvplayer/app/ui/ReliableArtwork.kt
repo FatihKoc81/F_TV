@@ -58,8 +58,7 @@ internal fun ReliableArtwork(c:Channel, modifier:Modifier=Modifier, urls:List<St
             if(got!=null){
                 value=got
                 if(source==c.logo)NoPoster.measured(c,got.intrinsicWidth,got.intrinsicHeight)
-                if(shelf)NoPoster.markArtworkReady(c)
-                onArtworkReady?.invoke()
+                // A different, already-running card may complete after a failure.\n                // Keep exhausted artwork in its bounded cooldown; the next retry is a new request.\n                onArtworkReady?.invoke()
                 return@produceState
             }
         }
