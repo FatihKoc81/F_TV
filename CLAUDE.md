@@ -36,6 +36,11 @@
 - `Reporter.kt` raporları Cloudflare Worker `ftv-rapor` (https://ftv-rapor.fatihkoc7.workers.dev/r) → KV `FTV_RAPORLAR`'a gönderir
   (60 gün saklanır). Yalnız uygulama, sürüm, saat, yığın; adresler ve uzun sayılar silinir. Ekranda "fotoğrafını gönder" penceresi yok.
   Raporları okumak: Cloudflare API ile KV `FTV_RAPORLAR` anahtarlarını listele.
+- Sanal cihazlar (GitHub denemeleri) rapor göndermez; rapora cihaz türü ("tv"/"telefon" ve Android sürümü) yazılır.
+- GECE BAKIMI (sahip 2026-12-26: "Her gece 3te F TV apk'dan, Play Store'daki F TV'den de hata raporu alıp, düzeltip yayınlayacak şekilde
+  Apexi geliştir"): `apex-gece.yml` 03:00'te raporu alır, APEX'e düzelttirir, denemelerden geçerse yayınlar (`tools/gece/README.md`).
+  Çalıştığı sırada (03:00-08:00) main'e gönderim yapılırsa gece düzeltmesi yayınlanmaz, ertesi geceye kalır. `kapi.py`'deki sınırlar gevşetilmez.
+- Sürüm numarasını `build.yml` "numara" işi etiketlerden hesaplar; elle artırılmaz.
 
 ## KALICI KURALLAR (sahip 2026-12-15: "Ne olursa olsun bunlar değişmesin") — F TV ve İBRAHİM
 - Animasyon filmleri YALNIZ Animasyon sırasında ve Animasyon kategorisinde görünür; Aile, Komedi vb. hiçbir sırada görünmez.
