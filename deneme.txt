@@ -1,0 +1,22 @@
+ekran (1920, 1080)
+Performing Streamed Install
+Success
+=== 368 | kapı asili ===
+KART | 368-asili-0-ana | afiş 0 yazı 0 BOŞ 0 |  | sıralar: ['JAİ BHİM', 'PUAN', '8.6', '2021  •  2 sa 44 dk', "Hırsızlık yaptığı suçlamasıyla tutuklanan ve hakkında dava açılan Rajakannu'yla (K. Manikandan) eşi Senggeni'nin (Lijo Mol Jose) yardım talep etmesi üzerine savunma yapmak için mahkemeye çıkan insan hakları avukatı Chandru'nun (Suriya Sivakumar) hikayesi konu alınıyor.", 'Oynat']
+KART | 368-asili-1-ilk-siralar | afiş 0 yazı 0 BOŞ 0 | 3 sn | sıralar: ['YÜZÜKLERİN EFENDİSİ: YÜZÜK KARDEŞLİĞİ', 'PUAN', '8.9', '2001  •  2 sa 59 dk', "İyiyle kötü arasındaki mücadelenin epik bir anlatımı olan bu filmde, dünyanın kaderini değişterecek olan bir yüzükten kurtulmak için verilen mücadele anlatılıyor. Yıllar önce üretilen ve Orta Dünya topraklarına kandan başka hiçbir şey getirmeyen yüzüklerin sonuncusu, üretiminden yüz yıllar sonra ortaya çıkar. Amcasının kendisine emanet ettiği yüzüğün nelere kadir olduğundan habersiz olan Frodo, büyücü Gandalf'ın anlattıkları sonrasında dehşete kapılır. Bu yüzükten ve savaşlardan kurtulmanın, gücünü toplamaya çalışan Sauron'u engellemenin tek yolu yüzüğü yok etmektir. Yüzüğü yok edilebileceği tek yer olan Mordor'a götürmek için kendini feda eden savaşçılardan oluşan bir ekip oluşturulur. Çok uzun ve çetin geçecek olan yolculuk başlar. Orta Dünya'nın kaderi, bu insanların ellerindedir.", 'Oynat']
+KART | 368-asili-2-ilk-siralar | afiş 0 yazı 0 BOŞ 0 | 25 sn | sıralar: ['KARA ŞÖVALYE YÜKSELİYOR', 'PUAN', '8.4', '2012  •  2 sa 44 dk', "Bölge Başsavcısı Harvey Dent'in ölümünün ardından Batman, savcının itibarının zedelenmemesi için Dent'in işlediği suçlardaki sorumluluğunu üstlenmiştir ve bundan dolayı Gotham Polis Teşkilatı tarafından aranmaktadır. 8 yıl sonra Batman, gizemli kadın Selina Kyle ve Gotham polislerini köşeye sıkıştıran yeni suç örgütü lideri acımasız Bane ile karşılaşmıştır. Kara Şövalye, kendisini düşman olarak gören şehrini korumak için bir kez daha ortaya çıkmıştır.", 'Oynat']
+KART | 368-asili-3-yerli | afiş 8 yazı 0 BOŞ 16 | 16 basış, 12 sn sonra | sıralar: ['Avrupa', 'Fantastik', 'Yerli Filmler']
+KART | 368-asili-4-yerli | afiş 8 yazı 0 BOŞ 16 | 45 sn sonra | sıralar: ['Ben Efsaneyim', 'Amerikan Sapığı', 'Dünya Savaşı Z', 'Avrupa', 'Fantastik', 'Yerli Filmler']
+istek sayısı {"asili": 79, "kapali": 0, "acik": 0}
+
+Performing Streamed Install
+Success
+=== 368 | kapı kapali ===
+KART | 368-kapali-0-ana | afiş 0 yazı 0 BOŞ 0 |  | sıralar: ['BAŞLANGIÇ', 'PUAN', '8.8', '2010  •  2 sa 28 dk', 'Hedeflerinin bilinçaltına sızarak kurumsal casusluk yapan yetenekli bir hırsız olan Cobb\'a, imkansız olduğu düşünülen bir görev karşılığında eski hayatını geri kazanma şansı sunulur: Başka birinin fikrini hedefin bilinçaltına yerleştirme işlemi olan "başlangıç."', 'Oynat']
+KART | 368-kapali-1-ilk-siralar | afiş 0 yazı 16 BOŞ 0 | 3 sn | sıralar: ['Amerikan İç Savaşı’ndan iki yıl önce geçen hikâye, eski bir köle olan Django’nun Alman ödül avcısı Dr. King Schultz ile yollarının kesişmesini konu alıyor. Schultz, Django’nun yardımı karşılığında ona özgürlüğünü kazandırır ve zorlu bir görevde iş birliği yaparlar. Django’nun üstün avcılık yetenekleri, onları son hedeflerine götürür: Django’nun karısı Broomhilda’yı köle tüccarlarının elinden kurtarmak.', 'Oynat', 'Detaylar', 'Listeme Ekle', 'Kara Şövalye', '1']
+KART | 368-kapali-2-ilk-siralar | afiş 0 yazı 16 BOŞ 0 | 25 sn | sıralar: ["Küçük bir kasabada yaşayan azimli bir adam, polis olmak için Delhi'ye gider. Ama zorluğu dillere destan devlet memurluğu sınavları öncesinde her adımda güçlüklerle karşılaşır.", 'Oynat', 'Detaylar', 'Listeme Ekle', 'Kara Şövalye', '1']
+KART | 368-kapali-3-yerli | afiş 8 yazı 16 BOŞ 0 | 24 basış, 12 sn sonra | sıralar: ['Ben Efsaneyim', 'Amerikan Sapığı', 'Dünya Savaşı Z', 'Prometheus', 'Zombieland', 'Sessiz Bir Yer']
+KART | 368-kapali-4-yerli | afiş 8 yazı 16 BOŞ 0 | 45 sn sonra | sıralar: ['Ben Efsaneyim', 'Amerikan Sapığı', 'Dünya Savaşı Z', 'Prometheus', 'Zombieland', 'Sessiz Bir Yer']
+istek sayısı {"asili": 79, "kapali": 793, "acik": 0}
+
+SONUC | 368 | KALDI: asili: Yerli Filmler çevresi {'afis': 8, 'yazi': 0, 'bos': 16} ; asili: bekleyince {'afis': 8, 'yazi': 0, 'bos': 16} ; kapali: ilk sıralar {'afis': 0, 'yazi': 16, 'bos': 0} ; kapali: Yerli Filmler çevresi {'afis': 8, 'yazi': 16, 'bos': 0}
