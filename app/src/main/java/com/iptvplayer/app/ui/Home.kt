@@ -2137,7 +2137,7 @@ private fun DetailsOverlay(vm: MainViewModel, c: Channel, wide: Boolean) {
             Spacer(Modifier.height(8.dp))
             // Yıl · tür · süre (dizide sezon), yaş sınırı, puan
             val dur = c.runtime?.let { m -> if (m >= 60) "${m / 60} sa. ${m % 60} dk." else "$m dk." }
-            val line = listOfNotNull(c.year?.toString(), c.genres.first().ifBlank { c.group }.takeIf { it.isNotBlank() }?.let(::genreLabel),
+            val line = listOfNotNull(c.year?.toString(), (c.genres.firstOrNull() ?: c.group).takeIf { it.isNotBlank() }?.let(::genreLabel),
                 c.seasons?.let { "$it sezon" + (c.episodes?.let { e -> " · $e bölüm" } ?: "") } ?: dur, c.score?.let { "★ %.1f".format(it) }).joinToString("  •  ")
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(line, color = Color.White, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
