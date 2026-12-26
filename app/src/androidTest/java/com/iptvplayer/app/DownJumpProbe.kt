@@ -45,6 +45,7 @@ class DownJumpProbe : Instrumentation() {
     private var strict = false
     private var mode = "jump"
     private var suffix = ""
+    private var traced = false
     private lateinit var activity: MainActivity
     private val problems = mutableListOf<String>()
 
@@ -53,6 +54,7 @@ class DownJumpProbe : Instrumentation() {
         strict = arguments?.getString("strict") == "1"
         mode = arguments?.getString("mode") ?: "jump"
         suffix = arguments?.getString("suffix") ?: ""
+        traced = arguments?.getString("iz") == "1"
         start()
     }
 
@@ -195,8 +197,13 @@ class DownJumpProbe : Instrumentation() {
         var candidate = path.last() as String?; var since = 0L
         var jumps = 0; var worst = 0f; var run = 0f; var lost = 0; var samples = 0
         val notes = mutableListOf<String>()
+        // Zıplama olursa ekranın o anki hâli de yazılsın (hangi sıra vardı, sayfa nereye gidiyordu)
+        val began = SystemClock.uptimeMillis(); val trace = ArrayDeque<String>(); var state = ""
         fun sample(press: Int) {
             val now = look(); samples++
+            var browse = ""; runOnMainSync { browse = TvFocus.debugBrowseState?.invoke().orEmpty().substringBefore(" tracked=") }
+            val current = "${rowOf(now)} ${now.focus?.take(24)} | ${now.rows.entries.joinToString { "${it.key.take(9)}:${it.value.toInt()}" }} | $browse"
+            if (current != state) { state = current; trace.addLast("${SystemClock.uptimeMillis() - began} ms, $press. basış: $current"); if (trace.size > 400) trace.removeFirst() }
             val common = now.rows.keys intersect last.rows.keys
             // içerik yönü: aşağı inerken başlıklar yukarı gitmeli (fark negatif)
             val move = if (common.isEmpty()) {
@@ -234,6 +241,7 @@ class DownJumpProbe : Instrumentation() {
         say("   yol: " + path.joinToString(" > "))
         if (notes.isNotEmpty()) say("   " + notes.take(12).joinToString("; "))
         if (jumps > 0) problems += "$name: $jumps zıplama"
+        if (traced && code == KeyEvent.KEYCODE_DPAD_DOWN && interval > 1000 && (jumps > 0 || steps != presses - 1)) trace.forEach { say("   iz $it") }
         if (last.focus == null) problems += "$name: sonunda seçim kayboldu"
         return steps
     }
@@ -288,6 +296,13 @@ class DownJumpProbe : Instrumentation() {
                 sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT); SystemClock.sleep(700)
                 shot("kutu")
                 finish(Activity.RESULT_OK, Bundle().apply { putString("stream", "GORUNTU TAMAM\n") })
+                return
+            }
+            if (mode == "ilk") { // açılıştan hemen sonraki ilk iniş (yavaş TV): yalnız bu ölçülür
+                enter(Tab.HOME)
+                val slow = walkDown("Ana sayfa yavaş", 12, 1100)
+                if (slow != 11) problems += "Ana sayfa yavaş: 11 yerine $slow sıra"
+                finish(Activity.RESULT_OK, Bundle().apply { putString("stream", if (problems.isEmpty()) "ZIPLAMA YOK\n" else "SORUN: ${problems.joinToString(" | ")}\n") })
                 return
             }
             measure(Tab.HOME, "Ana sayfa", 12, 11)
