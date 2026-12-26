@@ -161,7 +161,7 @@ class Gece(unittest.TestCase):
             if url == m.ALICI:
                 if yontem == "PUT":
                     yazilan.append(json.loads(json.dumps(veri))); return 200, {}
-                return 200, {"acik": acik, "durum": onceki, "raporlar": [r(), r()] if raporlar is None else raporlar}
+                return 200, {"acik": acik(akislar) if callable(acik) else acik, "durum": onceki, "raporlar": [r(), r()] if raporlar is None else raporlar}
             if url.endswith("/emir"): return 201, {"id": "ag_x", "durum": "in_progress"}
             if url.endswith("/dosya"): return 200, (cevap(istekler) if cevap else iyi)
             if url.endswith("/denetim"): return denetim
@@ -210,6 +210,10 @@ class Gece(unittest.TestCase):
     def test_deneme_gecmezse_yayin_yok(self):
         s = self.gece(akis=lambda ad: False); self.assertEqual(s.main, s.bas); self.assertEqual([a for a, _ in s.akislar], ["iki-uygulama.yml"])
         self.assertIn("sanal TV ve telefon denemesinden geçmedi", s.ozet); e = next(iter(s.yazilan[-1]["hatalar"].values())); self.assertEqual((e["durum"], e["deneme"]), ("acik", 1))
+
+    def test_gece_yarisinda_durdurulursa_yayin_yok(self):
+        s = self.gece(acik=lambda akislar: not akislar); self.assertEqual((s.main, [a for a, _ in s.akislar]), (s.bas, ["iki-uygulama.yml"]))
+        self.assertIn("durdurulduğu için yayınlanmadı", s.ozet); e = next(iter(s.yazilan[-1]["hatalar"].values())); self.assertEqual((e["durum"], e["deneme"]), ("acik", 0))
 
     def test_yayin_kapisi_gecmezse_kod_geri_alinir(self):
         s = self.gece(akis=lambda ad: ad != "build.yml"); self.assertNotIn("satir yirmi", s.dosya); self.assertTrue(s.log.startswith("Revert")); self.assertIn("geri alındı", s.ozet)
