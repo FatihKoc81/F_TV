@@ -1,4 +1,4 @@
-name: F TV Play377 exact isolated build, title identity and prior smoke gates
+name: F TV Play377 exact artwork cooldown and full prior smoke gates
 on:
   push:
     branches: ['candidate/ftv-play-377-detail']
