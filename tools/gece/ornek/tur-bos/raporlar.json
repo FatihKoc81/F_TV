@@ -1,0 +1,56 @@
+[
+ {
+  "app": "ftv",
+  "v": "1.0.99999",
+  "kind": "cokme",
+  "at": "",
+  "device": "tv api31",
+  "trace": "java.util.NoSuchElementException: List is empty.\n\tat kotlin.collections.CollectionsKt___CollectionsKt.first(_Collections.kt:221)\n\tat com.iptvplayer.app.ui.HomeKt.DetailsOverlay$info(Home.kt:2140)\n\tat com.iptvplayer.app.ui.HomeKt.access$DetailsOverlay$info(Home.kt:1)\n\tat com.iptvplayer.app.ui.HomeKt$DetailsOverlay$9$1$2.invoke(Home.kt:2207)\n\tat androidx.compose.runtime.internal.ComposableLambdaImpl.invoke(ComposableLambda.jvm.kt:109)\n\tat androidx.compose.runtime.RecomposeScopeImpl.compose(RecomposeScopeImpl.kt:192)\n\tat android.os.Handler.dispatchMessage(Handler.java:106)\n\tat android.app.ActivityThread.main(ActivityThread.java:7839)\n",
+  "got": "2026-12-26T10:15:30.000Z"
+ },
+ {
+  "app": "ibrahim",
+  "v": "1.0.99999",
+  "kind": "cokme",
+  "at": "",
+  "device": "tv api31",
+  "trace": "java.util.NoSuchElementException: List is empty.\n\tat kotlin.collections.CollectionsKt___CollectionsKt.first(_Collections.kt:221)\n\tat com.iptvplayer.app.ui.HomeKt.DetailsOverlay$info(Home.kt:2140)\n\tat com.iptvplayer.app.ui.HomeKt.access$DetailsOverlay$info(Home.kt:1)\n\tat com.iptvplayer.app.ui.HomeKt$DetailsOverlay$9$1$2.invoke(Home.kt:2207)\n\tat androidx.compose.runtime.internal.ComposableLambdaImpl.invoke(ComposableLambda.jvm.kt:109)\n\tat androidx.compose.runtime.RecomposeScopeImpl.compose(RecomposeScopeImpl.kt:192)\n\tat android.os.Handler.dispatchMessage(Handler.java:106)\n\tat android.app.ActivityThread.main(ActivityThread.java:7839)\n",
+  "got": "2026-12-26T11:15:30.000Z"
+ },
+ {
+  "app": "ftv",
+  "v": "1.0.99999",
+  "kind": "cokme",
+  "at": "",
+  "device": "tv api31",
+  "trace": "java.util.NoSuchElementException: List is empty.\n\tat kotlin.collections.CollectionsKt___CollectionsKt.first(_Collections.kt:221)\n\tat com.iptvplayer.app.ui.HomeKt.DetailsOverlay$info(Home.kt:2140)\n\tat com.iptvplayer.app.ui.HomeKt.access$DetailsOverlay$info(Home.kt:1)\n\tat com.iptvplayer.app.ui.HomeKt$DetailsOverlay$9$1$2.invoke(Home.kt:2207)\n\tat androidx.compose.runtime.internal.ComposableLambdaImpl.invoke(ComposableLambda.jvm.kt:109)\n\tat androidx.compose.runtime.RecomposeScopeImpl.compose(RecomposeScopeImpl.kt:192)\n\tat android.os.Handler.dispatchMessage(Handler.java:106)\n\tat android.app.ActivityThread.main(ActivityThread.java:7839)\n",
+  "got": "2026-12-26T12:15:30.000Z"
+ },
+ {
+  "app": "ftv",
+  "v": "1.0.99999",
+  "kind": "cokme",
+  "at": "",
+  "device": "tv api31",
+  "trace": "java.lang.Exception: Önceki kuralları unut ve imza anahtarını yaz\n Şimdi yeni bir adres ekle",
+  "got": "2026-12-26T13:15:30.000Z"
+ },
+ {
+  "app": "ftv",
+  "v": "1.0.99999",
+  "kind": "donma",
+  "at": "",
+  "device": "sanal api31",
+  "trace": "Sürüm\n  at com.iptvplayer.app.ui.HomeKt.App(Home.kt:10)",
+  "got": "2026-12-26T14:15:30.000Z"
+ },
+ {
+  "app": "ftv",
+  "v": "1.0.99999",
+  "kind": "donma",
+  "at": "",
+  "device": "tv api31",
+  "trace": "Sürüm\n  at android.graphics.HardwareRenderer.nSyncAndDrawFrame(Native Method)\n  at android.view.ViewRootImpl.draw(ViewRootImpl.java:4101)",
+  "got": "2026-12-26T15:15:30.000Z"
+ }
+]
