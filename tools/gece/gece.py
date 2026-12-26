@@ -364,9 +364,9 @@ def yayinla_apk(s, xs):
         return
     c, dal = isle(iletisi(alinan)), f"apex/gece-{s['gece']}-{os.environ['GITHUB_RUN_ID']}"
     gonder(c, dal)
-    def dustu(neden):
+    def dustu(neden, **ek):
         for x in alinan:
-            x.update(durum="duzeltilemedi", neden=neden)
+            x.update(durum="duzeltilemedi", neden=neden, **ek)
     if not is_akisi("iki-uygulama.yml", dal, c, 130):
         return dustu("sanal TV ve telefon denemesinden geçmedi")
     if DENEME:
@@ -376,7 +376,9 @@ def yayinla_apk(s, xs):
         return
     git("fetch", "-q", "origin", "main")
     if sha("origin/main") != taban:
-        return dustu("bu sırada uygulamaya başka bir değişiklik geldi, yarın gece yeniden denenecek")
+        return dustu("bu sırada uygulamaya başka bir değişiklik geldi, yarın gece yeniden denenecek", ertelendi=True)
+    if durduruldu():
+        return dustu("APEX'ten durdurulduğu için yayınlanmadı", ertelendi=True)
     gonder(c, "main")
     s["commit"] = c
     kaydet("sonuc.json", s)
@@ -392,6 +394,12 @@ def yayinla_apk(s, xs):
     for x in alinan:
         x.update(durum="yayinlandi", surum=n)
     s["apk"] = f"1.0.{n}"
+
+
+def durduruldu():
+    """Bakım sürerken APEX'ten Durdur'a basıldıysa hiçbir şey yayınlanmaz. Okunamazsa da yayınlanmaz."""
+    kod, v = israrla("GET", ALICI, kez=9)
+    return kod != 200 or not v.get("acik", True)
 
 
 def surum_no(commit):
@@ -427,11 +435,17 @@ def yayinla_play(s, xs):
     if DENEME:
         s["play_not"] = "deneme: paket çıkarılmadı"
         return
+    if durduruldu():
+        s["play_not"] = "APEX'ten durdurulduğu için yüklenmedi"
+        return
     if not is_akisi("play-aab.yml", dal, c, 110):
         s["play_not"] = "Play paketi denemelerden geçmedi, yüklenmedi"
         return
     aab = f"F-TV-1.0.{n}-PLAY.aab"
     gh("release", "download", f"play-v1.0.{n}", "-p", aab, "-D", str(IS), "--clobber", "-R", DEPO)
+    if durduruldu():
+        s["play_not"] = "APEX'ten durdurulduğu için yüklenmedi"
+        return
     s["play_surum"], s["play_not"] = f"1.0.{n}", play.yayinla(h, IS / aab, n)
     for x in alinan:
         if x["durum"] != "yayinlandi":
@@ -505,7 +519,7 @@ def birlestir(onceki, s):
         if x["durum"] == "yayinlandi":
             e.update(durum="duzeltildi", surum=x["surum"], deneme=0, neden=x["aciklama"])
         else:
-            e.update(durum="acik", deneme=(e.get("deneme", 0) if e.get("durum") != "duzeltildi" else 0) + 1, neden=x["neden"])
+            e.update(durum="acik", deneme=(e.get("deneme", 0) if e.get("durum") != "duzeltildi" else 0) + (0 if x.get("ertelendi") else 1), neden=x["neden"])
         hatalar[x["imza"]] = e
     if len(hatalar) > 200:
         hatalar = dict(sorted(hatalar.items(), key=lambda kv: kv[1].get("son", ""))[-200:])
