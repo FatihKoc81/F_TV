@@ -39,3 +39,14 @@ test('anahtar listesi alınamazsa kapı kapalı kalır',async()=>{
  const kapali=kur({kimlik:githubKimlik({fetchImpl:async()=>new Response('',{status:500}),now:()=>T})});
  assert.equal((await kapali.fetch(new Request('https://x.test/gece',{headers:{authorization:await jeton(iddia())}}),ortam())).status,503);
 });
+test('Play sunucusu: yalnız o sunucunun "ben verdim" dediği numara işi durdurur ya da açar',async()=>{
+ const no='n'.repeat(43),env=ortam();env.G.m.set(DURUM,JSON.stringify({sonGece:{gece:'2026-12-27',durum:'bitti',ozet:'Yeni hata yok.',calisma:'gizli',hatalar:[]},hatalar:{x:1}}));
+ const sorulan=[],ile=cevap=>{const x=kur({fetchImpl:async(u,o)=>{sorulan.push([u,JSON.parse(o.body)]);return cevap(JSON.parse(o.body));}});return (govde)=>x.fetch(new Request('https://x.test/play',{method:'POST',body:typeof govde==='string'?govde:JSON.stringify(govde)}),env);};
+ const evet=ile(b=>Response.json({ok:true,...b}));
+ let r=await evet({no,islem:'durum'});assert.equal(r.status,200);assert.deepEqual(await r.json(),{acik:true,sonGece:{gece:'2026-12-27',durum:'bitti',ozet:'Yeni hata yok.'}});assert.equal(env.G.m.has(ACIK),false);
+ assert.deepEqual(sorulan[0],['https://apex-play-api.onrender.com/play/ftv-gece/dogrula',{no,islem:'durum'}]);
+ assert.equal((await (await evet({no,islem:'durdur'})).json()).acik,false);assert.equal(env.G.m.get(ACIK),'hayir');assert.equal((await (await evet({no,islem:'baslat'})).json()).acik,true);assert.equal(env.G.m.get(ACIK),'evet');
+ for(const c of [()=>Response.json({ok:false},{status:404}),()=>Response.json({ok:false}),()=>Response.json({ok:true,no:'m'.repeat(43),islem:'durdur'}),()=>Response.json({ok:true,no,islem:'durum'}),()=>new Response('evet'),()=>new Response(null,{status:302,headers:{location:'https://baska.test'}})])assert.equal((await ile(c)({no,islem:'durdur'})).status,401);
+ assert.equal((await ile(()=>{throw Error('ağ');})({no,islem:'durdur'})).status,503);assert.equal(env.G.m.get(ACIK),'evet');
+ const once=sorulan.length;for(const b of ['{','null',{no:'kisa',islem:'durdur'},{no,islem:'sil'},{islem:'durdur'}])assert.equal((await evet(b)).status,400);assert.equal((await evet('x'.repeat(301))).status,413);assert.equal(sorulan.length,once);
+});
