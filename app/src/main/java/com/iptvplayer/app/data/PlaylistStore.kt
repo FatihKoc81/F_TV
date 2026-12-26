@@ -236,7 +236,7 @@ class PlaylistStore(private val context: Context) {
                 alternatives = o.optJSONArray("alt")?.let { a -> List(a.length()) { a.getString(it) } } ?: emptyList(),
                 kind = o.optString("k").ifBlank { null },
                 tvgId = o.optString("tid").ifBlank { null }, originalName = o.optString("on").ifBlank { null },
-                runtime = o.optInt("rt", 0).takeIf { it > 0 },
+                runtime = o.optInt("rt", 0).takeIf { it > 0 }, logoAlt = o.optString("la").ifBlank { null },
             )
         }
     }.getOrDefault(emptyList()).filterNot { Adult.isAdult(it) }
@@ -274,6 +274,7 @@ class PlaylistStore(private val context: Context) {
             .put("ua", c.userAgent ?: "").put("r", c.referrer ?: "").put("lang", c.language ?: "")
             .put("y", c.year ?: 0).put("alt", JSONArray(c.alternatives)).put("k", c.kind ?: "")
             .put("tid", c.tvgId ?: "").put("on", c.originalName ?: "").put("rt", c.runtime ?: 0)
+            .put("la", c.logoAlt ?: "")
         if (series != null) head.put("su", series.url).put("sn", series.name).put("sl", series.logo ?: "")
             .put("sy", series.year ?: 0).put("sid", series.tvgId ?: "").put("son", series.originalName ?: "")
             .put("sa", JSONArray(series.alternatives))
@@ -331,7 +332,7 @@ class PlaylistStore(private val context: Context) {
             Channel(name = o.getString("n"), url = o.getString("u"), logo = o.optString("l").ifBlank { null },
                 group = o.optString("g"), language = o.optString("lang").ifBlank { null },
                 year = o.optInt("y", 0).takeIf { it > 0 }, description = o.optString("d").ifBlank { null },
-                rating = o.optDouble("r").takeIf { !it.isNaN() && it > 0 })
+                rating = o.optDouble("r").takeIf { !it.isNaN() && it > 0 }, logoAlt = o.optString("la").ifBlank { null })
         }
     }.getOrDefault(emptyList())
 
@@ -339,7 +340,8 @@ class PlaylistStore(private val context: Context) {
         val arr = JSONArray()
         list.forEach {
             arr.put(JSONObject().put("n", it.name).put("u", it.url).put("l", it.logo ?: "").put("g", it.group)
-                .put("lang", it.language ?: "").put("y", it.year ?: 0).put("d", it.description ?: "").put("r", it.rating ?: 0.0))
+                .put("lang", it.language ?: "").put("y", it.year ?: 0).put("d", it.description ?: "").put("r", it.rating ?: 0.0)
+                .put("la", it.logoAlt ?: ""))
         }
         prefs.edit().putString("my_list", arr.toString()).apply()
     }

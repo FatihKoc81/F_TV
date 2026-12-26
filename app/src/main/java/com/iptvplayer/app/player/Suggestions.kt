@@ -49,6 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.iptvplayer.app.ui.wideArt
 import kotlinx.coroutines.launch
 import com.iptvplayer.app.data.Channel
 import com.iptvplayer.app.data.M3uParser
@@ -183,8 +184,9 @@ private fun SuggestCard(c: Channel, cardW: Dp, active: Boolean, req: FocusReques
             .onFocusChanged { f -> if (f.isFocused) onFocused() }
             .tvCard(outline = true, shape = RoundedCornerShape(10.dp), onClick = onClick)
             .background(Color(0xFF202024))) {
-            AsyncImage(model = c.backdrop ?: c.logo, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
-                onError = { if (c.backdrop == null) com.iptvplayer.app.ui.NoPoster.mark(c) })
+            val art = c.wideArt()
+            AsyncImage(model = art, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
+                onError = { if (art != null) { com.iptvplayer.app.ui.NoPoster.artFailed(art, forGood = false); com.iptvplayer.app.ui.NoPoster.artGone(c) } })
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.6f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.7f))))
             c.year?.let { y -> Text("$y", color = Color.White, style = androidx.compose.material3.MaterialTheme.typography.labelMedium,
                 modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp).background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp)) }

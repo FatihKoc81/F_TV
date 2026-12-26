@@ -27,11 +27,12 @@ object ChannelCodec {
             if (c.rating != null) m = m or (1 shl 20)
             if (c.score != null) m = m or (1 shl 21)
             if (c.views != null) m = m or (1 shl 22)
+            if (c.logoAlt != null) m = m or (1 shl 23) // 1.0.377: eski dosyalarda bu işaret yoktur, aynen okunur
             o.writeInt(m); text(c.name); text(c.url); text(c.group)
             opt.forEach { v -> v?.let(::text) }
             nums.forEach { v -> v?.let(o::writeInt) }
             lists.forEach { v -> if (v.isNotEmpty()) { o.writeInt(v.size); v.forEach(::text) } }
-            c.rating?.let(o::writeDouble); c.score?.let(o::writeDouble); c.views?.let(o::writeLong)
+            c.rating?.let(o::writeDouble); c.score?.let(o::writeDouble); c.views?.let(o::writeLong); c.logoAlt?.let(::text)
         }
     }
 
@@ -62,10 +63,11 @@ object ChannelCodec {
             val rating = if (has(20)) i.readDouble() else null
             val score = if (has(21)) i.readDouble() else null
             val views = if (has(22)) i.readLong() else null
+            val logoAlt = if (has(23)) text() else null
             return Channel(name = name, url = url, logo = opt[0], group = group, tvgId = opt[1], userAgent = opt[2], referrer = opt[3],
                 alternatives = lists[0], year = num[0], rating = rating, votes = num[1], views = views, language = opt[4], description = opt[5],
                 kind = opt[6], backdrop = opt[7], score = score, originalName = opt[8], genres = lists[1], runtime = num[2], cast = lists[2],
-                directors = lists[3], age = opt[9], seasons = num[3], platforms = opt[10], episodes = num[4])
+                directors = lists[3], age = opt[9], seasons = num[3], platforms = opt[10], episodes = num[4], logoAlt = logoAlt)
         }
     }
 }

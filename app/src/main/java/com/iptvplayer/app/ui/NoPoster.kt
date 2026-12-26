@@ -41,6 +41,8 @@ object NoPoster {
 
     fun isWide(c: Channel): Boolean = c.isVod && c.url in wide
 
+    fun isWideArt(w: Int, h: Int) = w > 0 && h > 0 && w.toFloat() / h > 0.8f
+
     private const val MAX_SAVED = 4000
     private val main by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
     @Volatile private var pending = false
@@ -51,7 +53,7 @@ object NoPoster {
      * 3 saniyede bir toplu uygulanır (yüzlerce resim yüklenirken TV donmasın).
      */
     fun measured(c: Channel, w: Int, h: Int) {
-        if (!c.isVod || w <= 0 || h <= 0 || w.toFloat() / h <= 0.8f) return
+        if (!c.isVod || !isWideArt(w, h)) return
         if (wide.add(c.url) && !pending) {
             pending = true
             main.postDelayed({
@@ -71,8 +73,37 @@ object NoPoster {
     /** Yüklenemeyen afiş eklendikçe artar: listeler yeniden süzülür. */
     var version by mutableIntStateOf(0)
         private set
+    /** Kapalı afiş sunucusu dönünce artar: bekleyen kartlar yeniden ister. */
+    var hostEpoch by mutableIntStateOf(0)
+        private set
 
-    fun ok(c: Channel): Boolean = c.url !in empty && (!c.isVod || (!c.logo.isNullOrBlank() && c.url !in failed))
+    /** Gelmeyen afiş adresleri; true: afiş yok/bozuk, false: sunucu vermedi (sunucu dönünce yeniden denenir). */
+    private val badArt = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
+    /** Bu afiş adresi gösterilebilir mi: bozuk değil; sunucusu kapalıysa cihazda kayıtlı olmalı. */
+    fun artOk(url: String?): Boolean = !url.isNullOrBlank() && !badArt.containsKey(url) && !PosterNet.unreachable(url)
+
+    fun ok(c: Channel): Boolean = c.url !in empty && (!(c.isVod || c.kind == "show") || (c.url !in failed && (artOk(c.logo) || artOk(c.logoAlt))))
+    /** İzlemeye devam et: sunucusu geçici kapalı diye kaldığı film listeden düşmez, afişi gelene kadar adı yazar. */
+    fun okSaved(c: Channel): Boolean = c.url !in empty &&
+        (!(c.isVod || c.kind == "show") || (c.url !in failed && ((!c.logo.isNullOrBlank() && badArt[c.logo] != true) || artOk(c.logoAlt))))
+
+    fun artFailed(url: String, forGood: Boolean) { badArt[url] = forGood }
+    /** Hiçbir afişi gelmeyen kart listeden çıkar; arka arkaya elenenler sıraları bir kez yeniden hesaplatır. */
+    fun artGone(c: Channel) {
+        if (!(c.isVod || c.kind == "show") || gonePending) return
+        gonePending = true
+        main.postDelayed({ gonePending = false; version++ }, 400)
+    }
+    private var gonePending = false
+    /** Afiş sunucusu kapandı: yalnız ondan afişi olanlar tek seferde çıkar, yedeği olanlar kalır. */
+    fun hostsChanged() { version++ }
+    fun hostBack(origin: String) {
+        badArt.entries.removeAll { !it.value && it.key.startsWith(origin) }
+        version++; hostEpoch++
+    }
+    /** İlk gösterilebilir resim; ekranda okunur, sunucu kapanınca sıradakine geçer. */
+    fun best(vararg urls: String?): String? { if (version < 0) return null; return urls.firstOrNull(::artOk) }
 
     fun mark(c: Channel) { if (c.isVod && failed.add(c.url)) version++ }
 }

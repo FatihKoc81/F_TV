@@ -185,6 +185,7 @@ class MainActivity : ComponentActivity() {
     private fun startApp() {
         appStarted = true
         FreezeWatch.start(this)
+        com.iptvplayer.app.ui.PosterNet.install(this)
         com.iptvplayer.app.ui.NoPoster.init(this)
         // Eski sürümün kaydettiği donma da (pencere gösterilmeden) gönderilir; sırada kalan raporlar yeniden denenir
         FreezeWatch.takeLast(this)?.let { Reporter.report(this, "donma", it) }
