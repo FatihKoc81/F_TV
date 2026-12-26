@@ -190,7 +190,7 @@ class DownJumpProbe : Instrumentation() {
         "Yeni diziler", "Türk dizileri", "Dram dizileri", "Suç dizileri", "Komedi dizileri", "Aile dizileri", "🔥 ${sectionNames[0]}") + sectionNames }
     private fun rowOf(l: Look): String? = l.focus?.let { l.rows.entries.filter { e -> e.value <= l.focusTop + 4f }.maxByOrNull { it.value }?.key }
 
-    private fun walkDown(name: String, presses: Int, interval: Long, code: Int = KeyEvent.KEYCODE_DPAD_DOWN, before: (Int) -> Unit = {}, during: (Int) -> Unit = {}): Int {
+    private fun walkDown(name: String, presses: Int, interval: Long, code: Int = KeyEvent.KEYCODE_DPAD_DOWN, during: (Int) -> Unit = {}): Int {
         val down = code == KeyEvent.KEYCODE_DPAD_DOWN
         var last = look()
         val path = mutableListOf(rowOf(last) ?: "-")
@@ -228,7 +228,6 @@ class DownJumpProbe : Instrumentation() {
             last = now
         }
         for (i in 1..presses) {
-            before(i)
             val t = SystemClock.uptimeMillis()
             sendKeyDownUpSync(code)
             during(i)
@@ -284,22 +283,31 @@ class DownJumpProbe : Instrumentation() {
     }
 
     /**
-     * Tam tuşa basılırken yukarıda iki sıra belirir / kalkar (afiş sunucusu dönünce, liste yenilenince): seçim bir sonraki sıraya
-     * inmeli, sıra numarası kaydı diye geri dönmemeli (sahip 2026-12-26 sürümünün denemesinde görüldü).
+     * Tam tuşa basılırken yukarıda iki sıra belirir / kalkar (afiş sunucusu dönünce ya da kapanınca, liste yenilenince): seçim bir
+     * sonraki sıraya inmeli ve seçili sıra ekranda kalmalı (2026-12-26: sıra kalkınca seçili sıra ekranın üstünde kalıyordu).
      */
     private fun lateRows() {
         val all = vm().homeGenres
-        fun without(vararg names: String) = all.filter { it.first !in names }
-        for (round in 1..3) {
-            runOnMainSync { set(vm(), "homeGenresState", without("Dram", "Aile")) }
-            SystemClock.sleep(600)
-            walkDown("Ana sayfa sıra belirince $round", 7, 1100, before = { i -> if (i == 6) runOnMainSync { set(vm(), "homeGenresState", all) } })
-            if (rowOf(look()) != "Savaş") problems += "Sıra belirince: 7 basış sonunda ${rowOf(look())}"
-            toHero(Tab.HOME)
-            walkDown("Ana sayfa sıra kalkınca $round", 7, 1100, before = { i -> if (i == 6) runOnMainSync { set(vm(), "homeGenresState", without("Aksiyon", "Dram")) } })
-            if (rowOf(look()) != "Gerilim") problems += "Sıra kalkınca: 7 basış sonunda ${rowOf(look())}"
-            runOnMainSync { set(vm(), "homeGenresState", all) }
-            toHero(Tab.HOME)
+        fun rows(vararg without: String) = runOnMainSync { set(vm(), "homeGenresState", all.filter { it.first !in without }) }
+        fun down(name: String, end: String, change: () -> Unit) {
+            val seen = mutableListOf<String>()
+            for (i in 1..7) {
+                if (i == 6) change()
+                sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN); SystemClock.sleep(1100)
+                val until = SystemClock.uptimeMillis() + 2000
+                var l = look()
+                while ((l.focus == null || l.focusTop < 0f || l.focusTop > 1000f) && SystemClock.uptimeMillis() < until) { SystemClock.sleep(50); l = look() }
+                seen += "${rowOf(l)}:${l.focusTop.toInt()}"
+                if (l.focus == null || l.focusTop < 0f || l.focusTop > 1000f) problems += "$name: $i. basışta seçili sıra ekranda değil (${l.focusTop.toInt()})"
+            }
+            say("OLCUM $name: ${seen.joinToString(" > ")}")
+            if (rowOf(look()) != end) problems += "$name: 7 basış sonunda ${rowOf(look())}, beklenen $end"
+            rows(); toHero(Tab.HOME)
+        }
+        for (round in 1..2) {
+            rows("Dram", "Aile"); SystemClock.sleep(600)
+            down("Sıra belirince $round", "Savaş") { rows() }
+            down("Sıra kalkınca $round", "Gerilim") { rows("Aksiyon", "Dram") }
         }
     }
 

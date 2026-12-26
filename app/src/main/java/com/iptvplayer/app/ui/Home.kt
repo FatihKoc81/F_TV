@@ -768,6 +768,16 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
             }
         }
     }
+    // Yukarıdan sıra kalkınca (afiş sunucusu kapandı, liste yenilendi) sayfa kayıp seçili sırayı ekranın dışında bırakıyordu:
+    // sıralar değişince seçili sıra görünmüyorsa yeniden ortaya alınır (2026-12-26)
+    if (wide) LaunchedEffect(posterVersion, vm.homeGenres, vm.seriesSections, vm.freeSeries, vm.freeFilms, vm.steamyFilms) {
+        if (!userMoved.value) return@LaunchedEffect
+        repeat(3) { androidx.compose.runtime.withFrameNanos { } }
+        while (verticalJob?.isActive == true || scrollJob?.isActive == true) androidx.compose.runtime.withFrameNanos { }
+        val row = focusedGenre.value?.let { focusedRowCoordinates(it) } ?: return@LaunchedEffect
+        val top = row.positionInRoot().y
+        if (top < navPx - 3f || top + row.size.height > screenBottomPx + 3f) centerRow(row)
+    }
     /** [from]: basışta seçili olan sıra. Tam o anda yukarıda bir sıra gelir ya da kalkarsa [target] kayar; hedef, seçili sıranın yeni yerinden yeniden sayılır. */
     fun seekAndFocus(first: Int, down: Boolean, dir: androidx.compose.ui.focus.FocusDirection, stableKey: Any? = null, from: Any? = null) {
         var target = first
