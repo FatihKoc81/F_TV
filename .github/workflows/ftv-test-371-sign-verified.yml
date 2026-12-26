@@ -1,0 +1,126 @@
+name: F TV Test371 exact artifact signing and offline upgrade
+on:
+  push:
+    branches: ['test/ftv-permanent']
+    paths: ['.github/workflows/ftv-test-371-sign-verified.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  sign:
+    if: github.repository == 'FatihKoc81/F_TV' && github.ref == 'refs/heads/test/ftv-permanent' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Require exact source and successful unsigned build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          r=FatihKoc81/F_TV
+          test "$(gh api repos/$r/actions/runs/51923383425 --jq .head_sha)" = 6bef01bd2d4e1357539a3ec35dc5943af415d2d7
+          test "$(gh api repos/$r/actions/runs/51923383425/jobs --jq '.jobs[]|select(.name=="build")|.conclusion')" = success
+          gh api repos/$r/actions/runs/51923383425/artifacts --jq '.artifacts[]|select(.id==17902701319 and .expired==false and .digest=="sha256:b6710781062c6971006d4348f918a554bd2aa5052222128fc53885643028b95d")|.id' | grep -Fx 17902701319
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 51923383425
+          github-token: ${{ github.token }}
+          name: ftv-test-371-build
+          path: unsigned
+      - uses: android-actions/setup-android@v3
+        with: {packages: 'platform-tools platforms;android-35 build-tools;35.0.0'}
+      - name: Validate package and sign exact verified APK without checking out source
+        env:
+          KEYSTORE_B64: ${{ secrets.F_TV_TEST_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.F_TV_TEST_STORE_PASSWORD }}
+          ALIAS: ${{ secrets.F_TV_TEST_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.F_TV_TEST_KEY_PASSWORD }}
+        run: |
+          set +x
+          set -euo pipefail
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          U=unsigned/F-TV-Test-371-unsigned.apk
+          expected=$(awk 'NR==1{print $1}' unsigned/unsigned.sha256)
+          echo "$expected  $U" | sha256sum -c -
+          "$BT/zipalign" -c -P 16 4 "$U"
+          "$BT/aapt" dump badging "$U" > package.txt
+          grep -F "package: name='com.fatihkoc.ftvtest' versionCode='371' versionName='1.0.371'" package.txt
+          grep -Fx "application-label:'F TV Test'" package.txt
+          test -n "$KEYSTORE_B64" && test -n "$STORE_PASSWORD" && test -n "$ALIAS" && test -n "$KEY_PASSWORD"
+          umask 077
+          key="$RUNNER_TEMP/ftv-test-key"; trap 'rm -f "$key"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$key"
+          unset KEYSTORE_B64
+          mkdir -p signed
+          "$BT/apksigner" sign --ks "$key" --ks-key-alias "$ALIAS" --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD --out signed/F-TV-Test.apk "$U"
+          unset STORE_PASSWORD KEY_PASSWORD ALIAS
+          cert=$("$BT/apksigner" verify --print-certs signed/F-TV-Test.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')
+          test "$cert" = 6120e0e237eb3da1b5c872ea2beddff3389e7a2fb7cddd3ae433618034935283
+          "$BT/zipalign" -c -P 16 4 signed/F-TV-Test.apk
+          sha256sum signed/F-TV-Test.apk | tee signed/sha256.txt
+      - uses: actions/upload-artifact@v4
+        with: {name: ftv-test-371-signed, path: signed/, if-no-files-found: error, retention-days: 7}
+  upgrade:
+    needs: sign
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {device: tv, api: 31, target: android-tv, arch: x86, profile: tv_1080p}
+          - {device: phone, api: 34, target: google_apis, arch: x86_64, profile: pixel_6}
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {name: ftv-test-371-signed, path: signed}
+      - uses: android-actions/setup-android@v3
+        with: {packages: 'platform-tools platforms;android-35 build-tools;35.0.0'}
+      - name: Verify same exact certificate and old/new version
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 2 --max-time 120 https://github.com/FatihKoc81/F_TV/releases/download/ftv-test-v1.0.370/F-TV-Test.apk -o previous.apk
+          echo '60b2fe889ef9a309d68b5dfc9425db1e85120444e6bc57cad84be2032c082fc3  previous.apk' | sha256sum -c -
+          sha256sum -c signed/sha256.txt
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          for apk in previous.apk signed/F-TV-Test.apk; do
+            cert=$("$BT/apksigner" verify --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')
+            test "$cert" = 6120e0e237eb3da1b5c872ea2beddff3389e7a2fb7cddd3ae433618034935283
+          done
+          "$BT/aapt" dump badging previous.apk | grep -F "package: name='com.fatihkoc.ftvtest' versionCode='370'"
+          "$BT/aapt" dump badging signed/F-TV-Test.apk | grep -F "package: name='com.fatihkoc.ftvtest' versionCode='371'"
+          cat > "$RUNNER_TEMP/upgrade371.sh" <<'SCRIPT'
+          set -euo pipefail
+          adb shell cmd connectivity airplane-mode enable || true
+          adb shell svc wifi disable || true
+          adb shell svc data disable || true
+          pkg=com.fatihkoc.ftvtest
+          adb install previous.apk
+          adb shell dumpsys package "$pkg" > old.txt
+          grep -F 'versionCode=370' old.txt
+          olduid=$(grep -m1 -E '^[[:space:]]*(userId|appId)=' old.txt | tr -d ' \r')
+          oldtime=$(grep -m1 -E '^[[:space:]]*firstInstallTime=' old.txt | tr -d '\r')
+          test -n "$olduid" && test -n "$oldtime"
+          adb install -r signed/F-TV-Test.apk
+          adb shell dumpsys package "$pkg" > new.txt
+          grep -F 'versionCode=371' new.txt
+          test "$olduid" = "$(grep -m1 -E '^[[:space:]]*(userId|appId)=' new.txt | tr -d ' \r')"
+          test "$oldtime" = "$(grep -m1 -E '^[[:space:]]*firstInstallTime=' new.txt | tr -d '\r')"
+          adb shell am start -W -n "$pkg/com.iptvplayer.app.MainActivity" | tee launch.txt
+          grep -F 'Status: ok' launch.txt
+          echo 'PASS exact original signer 370 to 371 in-place upgrade'
+          SCRIPT
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.target }}
+          arch: ${{ matrix.arch }}
+          profile: ${{ matrix.profile }}
+          ram-size: 2048M
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash "$RUNNER_TEMP/upgrade371.sh"
