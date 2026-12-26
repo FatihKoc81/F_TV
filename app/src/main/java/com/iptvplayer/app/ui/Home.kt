@@ -768,24 +768,35 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
             }
         }
     }
-    fun seekAndFocus(target: Int, down: Boolean, dir: androidx.compose.ui.focus.FocusDirection, stableKey: Any? = null) {
+    /** [from]: basışta seçili olan sıra. Tam o anda yukarıda bir sıra gelir ya da kalkarsa [target] kayar; hedef, seçili sıranın yeni yerinden yeniden sayılır. */
+    fun seekAndFocus(first: Int, down: Boolean, dir: androidx.compose.ui.focus.FocusDirection, stableKey: Any? = null, from: Any? = null) {
+        var target = first
         intendedIndex = target
         intendedKey = stableKey ?: listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == target }?.key
         pendingSnap.value = null
         scrollJob?.cancel()
         verticalJob?.cancel()
+        // Ekranda olmayan sıra doğrudan ortaya getirilir: önce tepeye konup sonra ortalanınca sayfa geri kayıyordu
+        suspend fun bringToCenter(index: Int) {
+            val height = listState.layoutInfo.visibleItemsInfo.lastOrNull { it.index > 0 }?.size ?: 0
+            listState.scrollToItem(index, -(screenCenterPx - height / 2f).toInt().coerceAtLeast(0))
+        }
         verticalJob = scope.launch {
             try {
                 if (intendedKey == "browse_top_films" && kind == Tab.HOME) {
                     listState.scrollToItem(0)
-                } else if (listState.layoutInfo.visibleItemsInfo.none { it.index == target }) {
-                    // Ekranda olmayan sıra doğrudan ortaya getirilir: önce tepeye konup sonra ortalanınca sayfa geri kayıyordu
-                    val height = listState.layoutInfo.visibleItemsInfo.lastOrNull { it.index > 0 }?.size ?: 0
-                    listState.scrollToItem(target, -(screenCenterPx - height / 2f).toInt().coerceAtLeast(0))
-                }
+                } else if (listState.layoutInfo.visibleItemsInfo.none { it.index == target }) bringToCenter(target)
                 repeat(8) {
                     androidx.compose.runtime.withFrameNanos { }
-                    val items = listState.layoutInfo.visibleItemsInfo
+                    var items = listState.layoutInfo.visibleItemsInfo
+                    if (from != null && (intendedKey == null || items.none { it.key == intendedKey })) {
+                        val real = items.firstOrNull { it.key == from }?.let { it.index + if (down) 1 else -1 }
+                        if (real != null && real != target && real in 0 until listState.layoutInfo.totalItemsCount) {
+                            target = real; intendedIndex = real
+                            if (items.none { it.index == real }) { bringToCenter(real); items = listState.layoutInfo.visibleItemsInfo }
+                            intendedKey = items.firstOrNull { it.index == real }?.key
+                        }
+                    }
                     val preferred = intendedKey
                     val entry = if (preferred == null) items.firstOrNull { it.index == target }
                         else items.firstOrNull { it.key == preferred }
@@ -982,7 +993,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
                 intendedKey = neighbor.key
                 if (focusVisibleItem(neighbor)) return true
             }
-            seekAndFocus(index, down, dir)
+            seekAndFocus(index, down, dir, from = active.key)
             return true
         }
         if (focusManager.moveFocus(dir)) return true

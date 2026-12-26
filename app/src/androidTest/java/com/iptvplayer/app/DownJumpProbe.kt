@@ -45,6 +45,7 @@ class DownJumpProbe : Instrumentation() {
     private var strict = false
     private var mode = "jump"
     private var suffix = ""
+    private var traced = false
     private lateinit var activity: MainActivity
     private val problems = mutableListOf<String>()
 
@@ -53,6 +54,7 @@ class DownJumpProbe : Instrumentation() {
         strict = arguments?.getString("strict") == "1"
         mode = arguments?.getString("mode") ?: "jump"
         suffix = arguments?.getString("suffix") ?: ""
+        traced = arguments?.getString("iz") == "1"
         start()
     }
 
@@ -188,15 +190,20 @@ class DownJumpProbe : Instrumentation() {
         "Yeni diziler", "Türk dizileri", "Dram dizileri", "Suç dizileri", "Komedi dizileri", "Aile dizileri", "🔥 ${sectionNames[0]}") + sectionNames }
     private fun rowOf(l: Look): String? = l.focus?.let { l.rows.entries.filter { e -> e.value <= l.focusTop + 4f }.maxByOrNull { it.value }?.key }
 
-    private fun walkDown(name: String, presses: Int, interval: Long, code: Int = KeyEvent.KEYCODE_DPAD_DOWN, during: (Int) -> Unit = {}): Int {
+    private fun walkDown(name: String, presses: Int, interval: Long, code: Int = KeyEvent.KEYCODE_DPAD_DOWN, before: (Int) -> Unit = {}, during: (Int) -> Unit = {}): Int {
         val down = code == KeyEvent.KEYCODE_DPAD_DOWN
         var last = look()
         val path = mutableListOf(rowOf(last) ?: "-")
         var candidate = path.last() as String?; var since = 0L
         var jumps = 0; var worst = 0f; var run = 0f; var lost = 0; var samples = 0
         val notes = mutableListOf<String>()
+        // Zıplama olursa ekranın o anki hâli de yazılsın (hangi sıra vardı, sayfa nereye gidiyordu)
+        val began = SystemClock.uptimeMillis(); val trace = ArrayDeque<String>(); var state = ""
         fun sample(press: Int) {
             val now = look(); samples++
+            var browse = ""; runOnMainSync { browse = TvFocus.debugBrowseState?.invoke().orEmpty().substringBefore(" tracked=") }
+            val current = "${rowOf(now)} ${now.focus?.take(24)} | ${now.rows.entries.joinToString { "${it.key.take(9)}:${it.value.toInt()}" }} | $browse"
+            if (current != state) { state = current; trace.addLast("${SystemClock.uptimeMillis() - began} ms, $press. basış: $current"); if (trace.size > 400) trace.removeFirst() }
             val common = now.rows.keys intersect last.rows.keys
             // içerik yönü: aşağı inerken başlıklar yukarı gitmeli (fark negatif)
             val move = if (common.isEmpty()) {
@@ -221,6 +228,7 @@ class DownJumpProbe : Instrumentation() {
             last = now
         }
         for (i in 1..presses) {
+            before(i)
             val t = SystemClock.uptimeMillis()
             sendKeyDownUpSync(code)
             during(i)
@@ -234,6 +242,7 @@ class DownJumpProbe : Instrumentation() {
         say("   yol: " + path.joinToString(" > "))
         if (notes.isNotEmpty()) say("   " + notes.take(12).joinToString("; "))
         if (jumps > 0) problems += "$name: $jumps zıplama"
+        if (traced && code == KeyEvent.KEYCODE_DPAD_DOWN && interval > 1000 && (jumps > 0 || steps != presses - 1)) trace.forEach { say("   iz $it") }
         if (last.focus == null) problems += "$name: sonunda seçim kayboldu"
         return steps
     }
@@ -274,6 +283,26 @@ class DownJumpProbe : Instrumentation() {
         toHero(tab)
     }
 
+    /**
+     * Tam tuşa basılırken yukarıda iki sıra belirir / kalkar (afiş sunucusu dönünce, liste yenilenince): seçim bir sonraki sıraya
+     * inmeli, sıra numarası kaydı diye geri dönmemeli (sahip 2026-12-26 sürümünün denemesinde görüldü).
+     */
+    private fun lateRows() {
+        val all = vm().homeGenres
+        fun without(vararg names: String) = all.filter { it.first !in names }
+        for (round in 1..3) {
+            runOnMainSync { set(vm(), "homeGenresState", without("Dram", "Aile")) }
+            SystemClock.sleep(600)
+            walkDown("Ana sayfa sıra belirince $round", 7, 1100, before = { i -> if (i == 6) runOnMainSync { set(vm(), "homeGenresState", all) } })
+            if (rowOf(look()) != "Savaş") problems += "Sıra belirince: 7 basış sonunda ${rowOf(look())}"
+            toHero(Tab.HOME)
+            walkDown("Ana sayfa sıra kalkınca $round", 7, 1100, before = { i -> if (i == 6) runOnMainSync { set(vm(), "homeGenresState", without("Aksiyon", "Dram")) } })
+            if (rowOf(look()) != "Gerilim") problems += "Sıra kalkınca: 7 basış sonunda ${rowOf(look())}"
+            runOnMainSync { set(vm(), "homeGenresState", all) }
+            toHero(Tab.HOME)
+        }
+    }
+
     override fun onStart() {
         try {
             serve()
@@ -290,6 +319,19 @@ class DownJumpProbe : Instrumentation() {
                 finish(Activity.RESULT_OK, Bundle().apply { putString("stream", "GORUNTU TAMAM\n") })
                 return
             }
+            if (mode == "sira") {
+                enter(Tab.HOME); lateRows()
+                finish(Activity.RESULT_OK, Bundle().apply { putString("stream", if (problems.isEmpty()) "ZIPLAMA YOK\n" else "SORUN: ${problems.joinToString(" | ")}\n") })
+                return
+            }
+            if (mode == "ilk") { // açılıştan hemen sonraki ilk iniş (yavaş TV): yalnız bu ölçülür
+                enter(Tab.HOME)
+                val slow = walkDown("Ana sayfa yavaş", 12, 1100)
+                if (slow != 11) problems += "Ana sayfa yavaş: 11 yerine $slow sıra"
+                finish(Activity.RESULT_OK, Bundle().apply { putString("stream", if (problems.isEmpty()) "ZIPLAMA YOK\n" else "SORUN: ${problems.joinToString(" | ")}\n") })
+                return
+            }
+            lateRows()
             measure(Tab.HOME, "Ana sayfa", 12, 11)
             measure(Tab.FILMS, "Filmler", 10)
             measure(Tab.SERIES, "Diziler", 9)

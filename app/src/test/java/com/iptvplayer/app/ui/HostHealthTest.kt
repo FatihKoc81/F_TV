@@ -34,6 +34,21 @@ class HostHealthTest {
         assertFalse(h.isDown(poster))
     }
 
+    /** Afiş veren sunucu bir anlık takılmayla kapanırsa sıralar kaybolup geri geliyor, kumandayla inerken seçim kayıyordu. */
+    @Test fun calisanSunucuAnlikKesintideKapanmaz() {
+        h.ok(catalog)
+        repeat(HostHealth.LIMIT_SEEN * 2) { assertFalse(h.fail(catalog)) }
+        now += HostHealth.QUIET
+        assertTrue("uzun sessizlikte kapanır", h.fail(catalog))
+        assertTrue(h.isDown(poster))
+    }
+
+    @Test fun calisanSunucuAzHatadaKapanmaz() {
+        h.ok(catalog); now += HostHealth.QUIET * 6
+        repeat(HostHealth.LIMIT_SEEN - 1) { assertFalse(h.fail(catalog)) }
+        assertTrue(h.fail(catalog))
+    }
+
     @Test fun yoklanirVeDoner() {
         repeat(HostHealth.LIMIT) { h.fail(catalog) }
         assertTrue(h.due().isEmpty())

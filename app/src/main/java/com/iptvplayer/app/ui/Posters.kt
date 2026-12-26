@@ -41,9 +41,10 @@ import java.util.concurrent.TimeUnit
  * Afiş sunucularının durumu (sahip 2026-12-26, TV fotoğrafı: "Fantastik" ve "Suç" kartlarının içi boş). Tür sıralarının afişleri tek bir
  * katalog sunucusundan gelir; o sunucu cevap vermeyince her kart kendi başına bekliyor, elenen kartın yerine gelen de aynı sunucuyu
  * bekliyordu. Üst üste [LIMIT] afişi gelmeyen sunucu "kapalı" sayılır: beklenmez, filmin öteki afişi kullanılır; arada bir yoklanır.
+ * Bu açılışta afiş vermiş sunucu anlık bir kesintide kapatılmaz (sıralar gidip gelmesin): [LIMIT_SEEN] afiş ve [QUIET] sessizlik gerekir.
  */
 internal class HostHealth(private val now: () -> Long = { android.os.SystemClock.elapsedRealtime() }) {
-    private class Host { var fails = 0; var down = false; var retryAt = 0L; var rest = FIRST_REST }
+    private class Host { var fails = 0; var down = false; var retryAt = 0L; var rest = FIRST_REST; var seenAt: Long? = null }
     private val hosts = HashMap<String, Host>()
     /** Kapalı sunucular ("https://ad/"): sık okunur, seyrek değişir. */
     @Volatile var down: Set<String> = emptySet(); private set
@@ -51,7 +52,7 @@ internal class HostHealth(private val now: () -> Long = { android.os.SystemClock
     /** Sunucu afiş verdi; kapalıyken açıldıysa true. */
     @Synchronized fun ok(origin: String): Boolean {
         val h = hosts.getOrPut(origin) { Host() }
-        h.fails = 0; h.rest = FIRST_REST
+        h.fails = 0; h.rest = FIRST_REST; h.seenAt = now()
         if (!h.down) return false
         h.down = false; down = down - origin
         return true
@@ -62,7 +63,8 @@ internal class HostHealth(private val now: () -> Long = { android.os.SystemClock
         val h = hosts.getOrPut(origin) { Host() }
         h.fails++
         if (h.down) { h.retryAt = now() + h.rest; h.rest = (h.rest * 2).coerceAtMost(LONG_REST); return false }
-        if (h.fails < LIMIT) return false
+        val seen = h.seenAt
+        if (if (seen == null) h.fails < LIMIT else h.fails < LIMIT_SEEN || now() - seen < QUIET) return false
         close(h, origin, h.rest)
         return true
     }
@@ -77,6 +79,8 @@ internal class HostHealth(private val now: () -> Long = { android.os.SystemClock
 
     companion object {
         const val LIMIT = 4
+        const val LIMIT_SEEN = 8
+        const val QUIET = 10_000L
         const val FIRST_REST = 45_000L
         const val LONG_REST = 300_000L
         /** "https://ad:kapı/" ya da adres web adresi değilse null. */
