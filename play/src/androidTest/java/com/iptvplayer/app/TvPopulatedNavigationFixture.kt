@@ -61,7 +61,6 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         }
         // TV rejects measured landscape images as posters; use realistic dimensions
         // so asynchronous image measurement cannot remove fixture cards mid-key.
-        val poster = artwork("synthetic-focus-poster.png", 144, 216)
         val backdrop = artwork("synthetic-focus-backdrop.png", 256, 144)
         val items = List(8) { row ->
             val group = "Fixture Sıra ${row + 1}"
@@ -69,7 +68,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                 Channel(
                     name = "Fixture Film ${row + 1}-${index + 1}",
                     url = "https://fixture.invalid/movie/${row + 1}/${index + 1}.mp4",
-                    logo = poster, backdrop = backdrop, group = group, genres = listOf(group),
+                    logo = artwork("synthetic-focus-poster-${row + 1}-${index + 1}.png", 144, 216), backdrop = backdrop, group = group, genres = listOf(group),
                     kind = "movie", year = 2025, score = 8.1, votes = 40_000
                 )
             }
@@ -1357,7 +1356,8 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             check(rejectedTitle in dynamic.labels) { "Rejected sample was not visible before refresh: $rejected" }
             runOnMainSync {
                 NoPoster.measured(Channel(name = rejectedTitle,
-                    url = "https://fixture.invalid/movie/${rejected.row}/${rejected.item}.mp4", kind = "movie"),
+                    url = "https://fixture.invalid/movie/${rejected.row}/${rejected.item}.mp4",
+                    logo = android.net.Uri.fromFile(File(targetContext.cacheDir, "synthetic-focus-poster-${rejected.row}-${rejected.item}.png")).toString(), kind = "movie"),
                     256, 144)
             }
             until("preceding poster removed asynchronously, current card retained") {
