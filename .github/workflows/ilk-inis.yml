@@ -1,0 +1,51 @@
+name: İlk iniş
+on:
+  push:
+    branches: ['claude/ftv-afis-377-inis']
+permissions:
+  contents: read
+concurrency:
+  group: ilk-inis-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  inis:
+    name: ${{ matrix.ad }} ${{ matrix.parca }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        ad: [duzeltme]
+        parca: [1, 2, 3, 4]
+    env: { AD: '${{ matrix.ad }}', TEKRAR: 14, YUK: 3 }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, persist-credentials: false }
+      - name: Eski uygulama kodu
+        if: matrix.ad == 'eski'
+        run: rm -rf app/src/main && git checkout 14a6344 -- app/src/main
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Derle
+        run: |
+          chmod +x gradlew; mkdir -p out
+          ./gradlew --no-daemon assembleFtvDebug assembleFtvDebugAndroidTest -PversionCode=999 -PtestRunner=com.iptvplayer.app.DownJumpProbe
+          cp app/build/outputs/apk/ftv/debug/*.apk out/app.apk
+          cp app/build/outputs/apk/androidTest/ftv/debug/*.apk out/test.apk
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+      - name: Android TV 12
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 31
+          target: android-tv
+          arch: x86
+          profile: tv_1080p
+          ram-size: 2048M
+          emulator-boot-timeout: 300
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save
+          script: bash tools/ilk-inis.sh
