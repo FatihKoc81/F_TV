@@ -1,0 +1,129 @@
+name: APEX gece bakımı
+
+# Sahip 2026-12-26: "Her gece 3te F TV apk'dan, Play Store'daki F TV'den de hata raporu alıp, düzeltip yayınlayacak şekilde Apexi geliştir."
+# Her gece 03:00 (İstanbul): raporları al → grupla → APEX düzeltsin (ücretsiz yapay zeka) → sınırlar + derleme + bağımsız denetim →
+# sanal TV ve telefon denemeleri → geçerse main ve sürüm, geçmezse yayın yok. Hata yoksa hiçbir şey değişmez.
+# Açıp kapatma ve son gecenin sonucu APEX'te (Görevler → F TV gece bakımı). Ayrıntı: tools/gece/README.md.
+on:
+  schedule:
+    - cron: '35 23 * * *' # 02:35 İstanbul; GitHub geciktirebildiği için erken başlar, 03:00'ü iş içinde bekler
+  workflow_dispatch:
+    inputs:
+      deneme: { description: 'Deneme: yayınlama, main''e yazma', type: boolean, default: true }
+      ornek: { description: 'Gerçek raporlar yerine örnek (tools/gece/ornek altındaki ad)', type: string, default: '' }
+      taban: { description: 'Denenecek kod (dal ya da commit; boş: main)', type: string, default: '' }
+      sahte: { description: 'APEX sunucusu yerine bu makinede hazır cevapla dene', type: boolean, default: false }
+      apex_dal: { description: 'sahte deneme için APEX deposunun dalı', type: string, default: main }
+
+permissions: {}
+
+concurrency:
+  group: apex-gece
+  cancel-in-progress: false
+
+env:
+  # Örnek raporla ya da başka bir kodla çalışan her koşu denemedir; yanlışlıkla yayın çıkamaz
+  DENEME: ${{ github.event_name == 'workflow_dispatch' && (inputs.deneme || inputs.sahte || inputs.ornek != '' || inputs.taban != '') }}
+  GECE_KLASOR: /tmp/apex-gece
+
+jobs:
+  # Yapay zekanın yazdığı kod burada yalnız derlenir, çalıştırılmaz; bu iş depoya yazamaz.
+  topla:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      durum: ${{ steps.bak.outputs.durum }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { cache-read-only: true }
+      - name: Sınırların denemesi
+        run: python3 -m unittest discover -s tools/gece -p 'test_*.py'
+      - uses: actions/checkout@v4
+        if: inputs.sahte
+        with: { repository: FatihKoc81/APEX, ref: '${{ inputs.apex_dal }}', path: .apex, persist-credentials: false }
+      - name: Hazır cevaplı APEX (yalnız deneme)
+        if: inputs.sahte
+        env:
+          ORNEK: ${{ inputs.ornek }}
+          TABAN: ${{ inputs.taban }}
+        run: |
+          mv .apex "$RUNNER_TEMP/apex"
+          cp -r "tools/gece/ornek/$ORNEK" "$RUNNER_TEMP/ornek"
+          # Hazır cevap: deneme dalının bir önceki işlemesi (hata konmadan önceki dosya)
+          mkdir -p "$RUNNER_TEMP/ornek/cozum/F_TV/app/src/main/java/com/iptvplayer/app/ui"
+          git show "origin/$TABAN~1:app/src/main/java/com/iptvplayer/app/ui/Home.kt" > "$RUNNER_TEMP/ornek/cozum/F_TV/app/src/main/java/com/iptvplayer/app/ui/Home.kt"
+          echo "Detay sayfası, türü yazılmamış içerikte boş listenin ilk türünü istiyordu. Boşsa grup adı kullanılıyor." > "$RUNNER_TEMP/ornek/cozum/NEDEN.txt"
+          # İlk cevap bilerek derlenmez: derleyici satırının geri gönderilip ikinci cevabın alındığı da denenir
+          cp -r "$RUNNER_TEMP/ornek/cozum" "$RUNNER_TEMP/ornek/bozuk"
+          sed -i 's/c.genres.firstOrNull() ?: c.group).takeIf/c.genres.ilkYadaBos() ?: c.group).takeIf/' "$RUNNER_TEMP/ornek/bozuk/F_TV/app/src/main/java/com/iptvplayer/app/ui/Home.kt"
+          ILK_CEVAP=bozuk nohup node tools/gece/sahte-apex.mjs "$RUNNER_TEMP/apex" "$RUNNER_TEMP/ornek" > "$RUNNER_TEMP/apex.log" 2>&1 &
+          for i in $(seq 20); do grep -q 'hazır' "$RUNNER_TEMP/apex.log" && break; sleep 1; done; cat "$RUNNER_TEMP/apex.log"
+          echo "APEX_URL=http://127.0.0.1:8787" >> "$GITHUB_ENV"
+      - name: Raporları al ve düzelttir
+        env:
+          PLAY_HIZMET_HESABI: ${{ secrets.PLAY_HIZMET_HESABI }}
+          PLAY_KANAL: ${{ vars.PLAY_KANAL }}
+          ORNEK: ${{ inputs.ornek }}
+          TABAN: ${{ inputs.taban && format('origin/{0}', inputs.taban) || '' }}
+        run: python3 -I "$GITHUB_WORKSPACE/tools/gece/gece.py" topla
+      - name: Sonuca bak
+        id: bak
+        if: always()
+        run: |
+          mkdir -p "$GECE_KLASOR"; cat "$RUNNER_TEMP/apex.log" 2>/dev/null || true
+          echo "durum=$(jq -r .durum "$GECE_KLASOR/sonuc.json" 2>/dev/null || echo yok)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: gece-topla, path: '${{ env.GECE_KLASOR }}', if-no-files-found: ignore, retention-days: 14 }
+
+  # Uygulama kodunu çalıştırmaz: yalnız yamayı uygular, var olan deneme ve yayın iş akışlarını başlatıp sonuçlarını bekler.
+  yayinla:
+    needs: topla
+    if: needs.topla.outputs.durum == 'hazir'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/download-artifact@v4
+        with: { name: gece-topla, path: '${{ env.GECE_KLASOR }}' }
+      - name: Dene ve yayınla
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLAY_HIZMET_HESABI: ${{ secrets.PLAY_HIZMET_HESABI }}
+          PLAY_KANAL: ${{ vars.PLAY_KANAL }}
+        run: python3 -I "$GITHUB_WORKSPACE/tools/gece/gece.py" yayinla
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: gece-yayinla, path: '${{ env.GECE_KLASOR }}/*.json', if-no-files-found: ignore, retention-days: 14 }
+
+  sonuc:
+    needs: [topla, yayinla]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with: { name: gece-topla, path: '${{ env.GECE_KLASOR }}' }
+      - uses: actions/download-artifact@v4
+        if: needs.yayinla.result != 'skipped'
+        continue-on-error: true
+        with: { name: gece-yayinla, path: '${{ env.GECE_KLASOR }}' }
+      - name: Özeti APEX'e yaz
+        run: python3 -I "$GITHUB_WORKSPACE/tools/gece/gece.py" sonuc
