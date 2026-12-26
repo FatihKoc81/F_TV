@@ -169,4 +169,4 @@ jobs:
           script: bash "$RUNNER_TEMP/details377.sh"
       - uses: actions/upload-artifact@v4
         if: always()
-        with: {name: ftv-play-377-${{ matrix.device }}-detail-screens, path: detail-shots/, if-no-files-found: warn, retention-days: 7}
+        with: {name: 'ftv-play-377-${{ matrix.device }}-detail-screens', path: detail-shots/, if-no-files-found: warn, retention-days: 7}
