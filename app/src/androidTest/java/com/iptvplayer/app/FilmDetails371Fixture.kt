@@ -70,11 +70,6 @@ class FilmDetails371Fixture:Instrumentation(){
             val survivor=film.copy(name="Kalan Deneme Filmi",url="http://127.0.0.1:8099/movie/survivor371.mp4",originalName="Other Fixture",year=2023)
             val activity=startActivitySync(Intent(targetContext,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
             waitForIdleSync()
-            if(persistOnly){
-                check(NoPoster.playbackHidden(film)){"Failure did not persist across process restart"}
-                check(!NoPoster.playbackHidden(survivor))
-                finish(Activity.RESULT_OK,Bundle().apply{putString("stream","PASS persistent display filter after process restart.\n")});return
-            }
             lateinit var vm:MainViewModel
             runOnMainSync{vm=ViewModelProvider(activity)[MainViewModel::class.java]}
             runBlocking{withTimeout(90_000){while(true){var jobs=emptyList<Job>();runOnMainSync{jobs=requireNotNull(vm.viewModelScope.coroutineContext[Job]).children.toList();jobs.forEach{it.cancel()}};if(jobs.isEmpty())break;jobs.joinAll()}}}
@@ -89,7 +84,16 @@ class FilmDetails371Fixture:Instrumentation(){
                 state<List<Channel>>(vm,"homeFilms").value=listOf(film,survivor)
                 state<List<Pair<String,List<Channel>>>>(vm,"homeGenresState").value=listOf("Fantastik" to listOf(film,survivor),"Suç" to listOf(survivor))
                 state<Boolean>(vm,"browseLoading").value=false;state<Boolean>(vm,"catalogReady").value=true
-                vm.showDetails(film)
+                if(persistOnly){vm.details=null;vm.searchQuery="Türkçe Deneme";vm.searchOpen=true}
+                else vm.showDetails(film)
+            }
+            if(persistOnly){
+                check(NoPoster.playbackHidden(film)){"Failure did not persist across process restart"}
+                check(!NoPoster.playbackHidden(survivor))
+                await("Türkçe Deneme Filmi",18000)
+                screenshot("search")
+                check(PlaylistStore(targetContext).myList().any{it.url==film.url})
+                finish(Activity.RESULT_OK,Bundle().apply{putString("stream","PASS persistent display filter after process restart; actual search result and saved favorite.\n")});return
             }
             // Stop the TV's already-established auto-play timer before inspecting the detail.
             SystemClock.sleep(700);sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT)
@@ -105,9 +109,15 @@ class FilmDetails371Fixture:Instrumentation(){
             check(failures.isNotEmpty()&&failures.none{it.contains("127.0.0.1")}){"Failure persistence must use hashes"}
             check(listOf(film,survivor).goodPosters()==listOf(survivor))
             screenshot("404")
-            sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);SystemClock.sleep(800)
-            runOnMainSync{vm.details=null;vm.searchQuery="Türkçe Deneme";vm.searchOpen=true}
-            await("Türkçe Deneme Filmi",18000);screenshot("search")
+            // Search's actual model retains the item even after error. Phone players
+            // may rotate and recreate MainActivity; the separate process-restart pass
+            // above asserts the real UI on a fresh Activity, not a stale fixture reference.
+            runOnMainSync{vm.searchQuery="Türkçe Deneme";check(vm.searchResults().any{it.url==film.url})}
+            if(targetContext.packageManager.hasSystemFeature("android.software.leanback")){
+                sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);SystemClock.sleep(800)
+                runOnMainSync{vm.details=null;vm.searchQuery="Türkçe Deneme";vm.searchOpen=true}
+                await("Türkçe Deneme Filmi",18000);screenshot("search")
+            }
             check(PlaylistStore(targetContext).myList().any{it.url==film.url})
             finish(Activity.RESULT_OK,Bundle().apply{putString("stream","PASS intact poster edges; local 404 excluded only failed film, persistent hash, remaining category and search/favorite retained.\n")})
         }catch(e:Throwable){finish(Activity.RESULT_CANCELED,Bundle().apply{putString("stream",android.util.Log.getStackTraceString(e))})}

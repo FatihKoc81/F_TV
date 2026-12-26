@@ -1,0 +1,84 @@
+name: F TV Test371 phone rotation-safe actual persisted search recheck
+on:
+  push:
+    branches: ['candidate/ftv-test-371-detail']
+    paths: ['.github/workflows/ftv-test-371-phone-recheck.yml']
+permissions:
+  contents: read
+jobs:
+  phone:
+    if: github.repository == 'FatihKoc81/F_TV' && github.ref == 'refs/heads/candidate/ftv-test-371-detail'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - name: Confirm shipping source identical to exact signed artifact
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin 6bef01bd2d4e1357539a3ec35dc5943af415d2d7
+          actual="$(git diff --name-only 6bef01bd2d4e1357539a3ec35dc5943af415d2d7 HEAD | sort)"
+          expected="$(printf '%s\n' .github/workflows/ftv-test-371-phone-recheck.yml app/src/androidTest/java/com/iptvplayer/app/FilmDetails371Fixture.kt | sort)"
+          test "$actual" = "$expected"
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: 17}
+      - uses: android-actions/setup-android@v3
+        with: {packages: 'platform-tools platforms;android-35 build-tools;35.0.0'}
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Compile debug-only fixture against exact unchanged shipping source
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew --no-daemon --max-workers=2 assembleFtvDebugAndroidTest -PtestApp=true -PversionCode=371 -PtestRunner=com.iptvplayer.app.FilmDetails371Fixture
+          mkdir -p newfixture
+          cp app/build/outputs/apk/androidTest/ftv/debug/*.apk newfixture/test.apk
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 51923383425
+          github-token: ${{ github.token }}
+          name: ftv-test-371-build
+          path: original
+      - name: Loopback-only fixture server and script
+        run: |
+          mkdir -p loopback-empty
+          python3 -m http.server 8099 --bind 127.0.0.1 -d loopback-empty > "$RUNNER_TEMP/fixture-http.log" 2>&1 &
+          cat > "$RUNNER_TEMP/recheck.sh" <<'SCRIPT'
+          set -euo pipefail
+          adb shell cmd connectivity airplane-mode enable || true
+          adb shell svc wifi disable || true
+          adb shell svc data disable || true
+          adb reverse tcp:8099 tcp:8099
+          adb install original/debug.apk
+          adb install newfixture/test.apk
+          adb shell input keyevent 82 || true
+          adb shell wm dismiss-keyguard || true
+          adb shell input keyevent 3 || true
+          sleep 3
+          mkdir -p shots
+          adb shell am instrument -w com.fatihkoc.ftvtest.test/com.iptvplayer.app.FilmDetails371Fixture | tee shots/result.txt
+          for shot in detail 404; do adb exec-out run-as com.fatihkoc.ftvtest cat "files/ftv371-$shot.png" > "shots/$shot.png" || true; done
+          grep -F 'PASS intact poster edges' shots/result.txt
+          adb shell am force-stop com.fatihkoc.ftvtest
+          adb shell am instrument -w -e persistOnly 1 com.fatihkoc.ftvtest.test/com.iptvplayer.app.FilmDetails371Fixture | tee shots/restart.txt
+          adb exec-out run-as com.fatihkoc.ftvtest cat files/ftv371-search.png > shots/search.png || true
+          grep -F 'PASS persistent display filter after process restart; actual search result and saved favorite' shots/restart.txt
+          for shot in detail 404 search; do test -s "shots/$shot.png"; done
+          SCRIPT
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 2048M
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash "$RUNNER_TEMP/recheck.sh"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: ftv-test-371-phone-rechecked-screens, path: shots/, if-no-files-found: warn, retention-days: 7}
