@@ -59,6 +59,14 @@ class StartupSpeedTest {
         for (l in lines) assertEquals(l, rx.findAll(l).associate { it.groupValues[1].lowercase() to it.groupValues[2].trim() }, M3uParser.attributes(l))
     }
 
+    /** 1.0.377 yedek afişi ekledi: eski dosyalar (işaretsiz) aynen okunur, sürüm artmadığı için güncellemeden sonra açılış yavaşlamaz. */
+    @Test fun spareLogoSurvivesAndOldRecordsStillRead() {
+        assertEquals(1, ChannelCodec.VERSION)
+        val list = listOf(Channel(name = "Bir", url = "u1", logo = "https://k/1.jpg", logoAlt = "http://iptv/1.jpg", views = 5L), Channel(name = "İki", url = "u2", logo = "l"))
+        val b = ByteArrayOutputStream(); DataOutputStream(b).use { ChannelCodec.Writer(it).list(list) }
+        assertEquals(list, ChannelCodec.Reader(DataInputStream(ByteArrayInputStream(b.toByteArray()))).list())
+    }
+
     @Test fun codecKeepsEveryField() {
         val full = Channel("Ad ışğ 🎬", "http://u", "l", "g", "id", "ua", "ref", listOf("a", "b"), 2001, 4.5, 0, 99L, "tr", "uzun ".repeat(20_000), "movie",
             "bd", 7.7, "Org", listOf("Dram", "Suç"), 120, listOf("O"), listOf("Y"), "18+", 3, "Netflix", 42)

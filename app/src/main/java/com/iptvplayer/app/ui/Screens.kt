@@ -869,16 +869,9 @@ internal fun PosterCard(c: Channel, favorite: Boolean, onClick: () -> Unit, onLo
             .background(Brush.verticalGradient(listOf(Color(0xFF2A2A2A), Color(0xFF141414))))
     ) {
         val title = M3uParser.cleanName(c.name).replace(Regex("\\s*\\(\\d{4}\\)$"), "")
-        SubcomposeAsyncImage(
-            model = c.logo, contentDescription = null,
-            // TV 8×3 mode grows the slot without cutting the original poster.
-            contentScale = if (tvPosterHeight != null) ContentScale.Fit else ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
-            onError = { NoPoster.mark(c) },
-            onSuccess = { r -> NoPoster.measured(c, r.result.drawable.intrinsicWidth, r.result.drawable.intrinsicHeight) },
-            error = { Box(Modifier.fillMaxSize().padding(10.dp), contentAlignment = Alignment.Center) {
-                if (!hideFilmTitle) Text(title, fontWeight = FontWeight.Black, color = Color.White, textAlign = TextAlign.Center, maxLines = 4) } },
-        )
+        // TV 8×3 mode grows the slot without cutting the original poster.
+        PosterArt(c, c.posters, if (showTitle && !hideFilmTitle) null else title, Modifier.fillMaxSize(),
+            scale = if (tvPosterHeight != null) ContentScale.Fit else ContentScale.Crop)
         if (showTitle) Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.5f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.92f))))
         val lang = c.language
         if (Lang.isForeign(lang)) {

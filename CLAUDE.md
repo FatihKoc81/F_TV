@@ -32,6 +32,12 @@
   (`ui/NoPoster.kt`: `withPosters()`, `NoPoster.mark`). Canlı kanallar etkilenmez.
 - Sıradaki seçili kart genişleyip geniş (kırpılmış) resme geçmez; afişin tamamı kalır (`ExpandRow`, `expanded = false`).
 
+- "İçleri boş" (sahip fotoğrafı 2026-12-26): afişler `PosterArt` ile çizilir (`ui/Posters.kt`), kart hiçbir zaman boş durmaz. Tür sıralarının
+  afişleri katalogdan (images.justwatch.com) gelir; IPTV filminin kendi afişi `Channel.logoAlt`'ta yedek durur, silinmez. Üst üste 4 afişi
+  gelmeyen sunucu `HostHealth`'te kapalı sayılır: beklenmez, yedeği ya da cihazda kaydı olmayan kartlar tek seferde çıkar, sunucu dönünce döner.
+  İnternet yokken ve hiçbir sunucudan afiş gelmediyse kart elenmez. Yeni resim eklerken `c.logo` doğrudan verilmez: `PosterArt` ya da
+  `NoPoster.best(...)`. Deneme: `.github/workflows/afis-deneme.yml` (`tools/afis-deneme.py`: afiş sunucusu takılı / kapalı / geri dönüyor).
+
 ## Donma/çökme raporları (sahip 2026-12-19)
 - `Reporter.kt` raporları Cloudflare Worker `ftv-rapor` (https://ftv-rapor.fatihkoc7.workers.dev/r) → KV `FTV_RAPORLAR`'a gönderir
   (60 gün saklanır). Yalnız uygulama, sürüm, saat, yığın; adresler ve uzun sayılar silinir. Ekranda "fotoğrafını gönder" penceresi yok.

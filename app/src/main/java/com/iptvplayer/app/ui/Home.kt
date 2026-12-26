@@ -619,7 +619,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
         shownSeries.isNotEmpty() -> "ss_" + shownSeries.first().first
         else -> null
     } else null
-    val recentFilms = vm.continueWatching().takeIf { it.anyPoster() }.orEmpty()
+    val recentFilms = vm.continueWatching().takeIf { l -> posterVersion >= 0 && l.any { NoPoster.okSaved(it) && !NoPoster.isWide(it) } }.orEmpty()
     val continueKey = "browse_continue_watching"
     // The viewport may show a preceding row while focus is centered on another one.
     // Keep a stable LazyColumn key and use actual focus, not firstVisibleItemIndex.
@@ -753,9 +753,9 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
         leftRow.at = android.os.SystemClock.uptimeMillis()
     }
     /** Seçim kumandaya basılmadan sıradan büyük karta geçtiyse (seçili kart silindi, Android en üsttekini seçti) sayfa başa kaydırılmaz. */
-    fun heroStolen() = wide && leftRow.epoch == verticalEpoch && android.os.SystemClock.uptimeMillis() - leftRow.at < 150
+    fun heroStolen() = wide && leftRow.epoch == verticalEpoch && android.os.SystemClock.uptimeMillis() - leftRow.at < STOLEN_MS
     fun rowGone(key: String) {
-        val held = focusedGenre.value == key || (leftRow.key == key && android.os.SystemClock.uptimeMillis() - leftRow.at < 150)
+        val held = focusedGenre.value == key || (leftRow.key == key && android.os.SystemClock.uptimeMillis() - leftRow.at < STOLEN_MS)
         if (focusedGenre.value == key) focusedGenre.value = null
         if (!wide || !held || verticalJob?.isActive == true) return
         val epoch = verticalEpoch
@@ -768,24 +768,45 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
             }
         }
     }
-    fun seekAndFocus(target: Int, down: Boolean, dir: androidx.compose.ui.focus.FocusDirection, stableKey: Any? = null) {
+    // Yukarıdan sıra kalkınca (afiş sunucusu kapandı, liste yenilendi) sayfa kayıp seçili sırayı ekranın dışında bırakıyordu:
+    // sıralar değişince seçili sıra görünmüyorsa yeniden ortaya alınır (2026-12-26)
+    if (wide) LaunchedEffect(posterVersion, vm.homeGenres, vm.seriesSections, vm.freeSeries, vm.freeFilms, vm.steamyFilms) {
+        if (!userMoved.value) return@LaunchedEffect
+        repeat(3) { androidx.compose.runtime.withFrameNanos { } }
+        while (verticalJob?.isActive == true || scrollJob?.isActive == true) androidx.compose.runtime.withFrameNanos { }
+        val row = focusedGenre.value?.let { focusedRowCoordinates(it) } ?: return@LaunchedEffect
+        val top = row.positionInRoot().y
+        if (top < navPx - 3f || top + row.size.height > screenBottomPx + 3f) centerRow(row)
+    }
+    /** [from]: basışta seçili olan sıra. Tam o anda yukarıda bir sıra gelir ya da kalkarsa [target] kayar; hedef, seçili sıranın yeni yerinden yeniden sayılır. */
+    fun seekAndFocus(first: Int, down: Boolean, dir: androidx.compose.ui.focus.FocusDirection, stableKey: Any? = null, from: Any? = null) {
+        var target = first
         intendedIndex = target
         intendedKey = stableKey ?: listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == target }?.key
         pendingSnap.value = null
         scrollJob?.cancel()
         verticalJob?.cancel()
+        // Ekranda olmayan sıra doğrudan ortaya getirilir: önce tepeye konup sonra ortalanınca sayfa geri kayıyordu
+        suspend fun bringToCenter(index: Int) {
+            val height = listState.layoutInfo.visibleItemsInfo.lastOrNull { it.index > 0 }?.size ?: 0
+            listState.scrollToItem(index, -(screenCenterPx - height / 2f).toInt().coerceAtLeast(0))
+        }
         verticalJob = scope.launch {
             try {
                 if (intendedKey == "browse_top_films" && kind == Tab.HOME) {
                     listState.scrollToItem(0)
-                } else if (listState.layoutInfo.visibleItemsInfo.none { it.index == target }) {
-                    // Ekranda olmayan sıra doğrudan ortaya getirilir: önce tepeye konup sonra ortalanınca sayfa geri kayıyordu
-                    val height = listState.layoutInfo.visibleItemsInfo.lastOrNull { it.index > 0 }?.size ?: 0
-                    listState.scrollToItem(target, -(screenCenterPx - height / 2f).toInt().coerceAtLeast(0))
-                }
+                } else if (listState.layoutInfo.visibleItemsInfo.none { it.index == target }) bringToCenter(target)
                 repeat(8) {
                     androidx.compose.runtime.withFrameNanos { }
-                    val items = listState.layoutInfo.visibleItemsInfo
+                    var items = listState.layoutInfo.visibleItemsInfo
+                    if (from != null && (intendedKey == null || items.none { it.key == intendedKey })) {
+                        val real = items.firstOrNull { it.key == from }?.let { it.index + if (down) 1 else -1 }
+                        if (real != null && real != target && real in 0 until listState.layoutInfo.totalItemsCount) {
+                            target = real; intendedIndex = real
+                            if (items.none { it.index == real }) { bringToCenter(real); items = listState.layoutInfo.visibleItemsInfo }
+                            intendedKey = items.firstOrNull { it.index == real }?.key
+                        }
+                    }
                     val preferred = intendedKey
                     val entry = if (preferred == null) items.firstOrNull { it.index == target }
                         else items.firstOrNull { it.key == preferred }
@@ -982,7 +1003,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
                 intendedKey = neighbor.key
                 if (focusVisibleItem(neighbor)) return true
             }
-            seekAndFocus(index, down, dir)
+            seekAndFocus(index, down, dir, from = active.key)
             return true
         }
         if (focusManager.moveFocus(dir)) return true
@@ -1164,7 +1185,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
                     rowGone(continueKey)
                 }
             }
-            ExpandRow("İzlemeye devam et", recentFilms, wide, pad,
+            ExpandRow("İzlemeye devam et", recentFilms, wide, pad, saved = true,
                 firstFocus = rowEntry, verticalEpoch = { verticalEpoch },
                 onRowHandle = { handle ->
                     if (handle != null) genreLeafTargets[continueKey] = handle
@@ -1296,6 +1317,13 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
 /** TV ekran yüksekliği: büyük film resmi bu yükseklikte çizilir. */
 private var screenH = 0.dp
 
+/** Geniş resmin sunucusu kapalıyken yerine dik afiş geldi: ekrana yayılıp bulanıklaşmaz, sağda bütün hâliyle durur (2026-12-26). */
+private fun Channel.spareFor(img: String?) = img != null && backdrop != null && img != backdrop
+private const val SPARE_DIM = 0.3f
+@Composable
+private fun SpareArt(img: String?) = coil.compose.AsyncImage(model = img, contentDescription = null, contentScale = ContentScale.Fit,
+    alignment = androidx.compose.ui.BiasAlignment(0.7f, 0f), modifier = Modifier.fillMaxSize())
+
 /** Büyük, yuvarlak köşeli tanıtım kartı. */
 /** TV büyük film kartı oranı (sahip 2026-12-15: "2.06:1 gibi"). */
 private const val HERO_RATIO_TV = 2.06f
@@ -1315,10 +1343,12 @@ private fun HeroCard(c: Channel, wide: Boolean, height: Dp, pad: Dp, focus: Focu
         .then(if (wide) Modifier.testTag("ftv_tv_hero_frame") else Modifier)
         .shadow(24.dp, shape, ambientColor = Accent1, spotColor = Accent1)
         .clip(shape).border(if (wide) 2.5.dp else 2.dp, neon, shape)) {
-        androidx.compose.animation.Crossfade(targetState = if (wide) c.backdrop ?: c.logo else c.logo ?: c.backdrop, label = "hero") { img ->
+        androidx.compose.animation.Crossfade(targetState = if (wide) c.wideArt() else NoPoster.best(c.logo, c.logoAlt, c.backdrop), label = "hero") { img ->
+            val spare = wide && c.spareFor(img)
             SubcomposeAsyncImage(model = img, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
-                alignment = androidx.compose.ui.BiasAlignment(0.3f, -0.4f),
+                alignment = androidx.compose.ui.BiasAlignment(0.3f, -0.4f), alpha = if (spare) SPARE_DIM else 1f,
                 error = { Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF3A3A3A), Color(0xFF111111))))) })
+            if (spare) SpareArt(img)
         }
         if (wide) {
             Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Background.copy(alpha = 0.92f), 0.3f to Background.copy(alpha = 0.55f), 0.6f to Color.Transparent)))
@@ -1488,7 +1518,9 @@ private fun TopWideRow(list: List<Channel>, pad: Dp, rowHeight: Dp, firstFocus: 
                        onAll: () -> Unit, onOpen: (Channel) -> Unit) {
     val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
     val pv = NoPoster.version
-    val shown = remember(list, pv) { list.withPosters().filter { it.backdrop != null }.distinctBy { it.url }.take(ROW_LIMIT) }
+    val good = remember(list, pv) { list.withPosters().filter { it.backdrop != null }.distinctBy { it.url }.take(ROW_LIMIT) }
+    var focusedCardKey by remember { mutableStateOf<String?>(null) }
+    val shown = keepSelected(good, list) { focusedCardKey }
     val geometry = topStripGeometry(screenW)
     val gap = geometry.gap
     val cardW = geometry.cardWidth
@@ -1497,7 +1529,6 @@ private fun TopWideRow(list: List<Channel>, pad: Dp, rowHeight: Dp, firstFocus: 
     val rowScope = androidx.compose.runtime.rememberCoroutineScope()
     var coordinates by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
     val attachedCards = remember { mutableMapOf<String, FocusRequester>() }
-    var focusedCardKey by remember { mutableStateOf<String?>(null) }
     var horizontalJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val endFocus = remember { FocusRequester() }
     val currentOnRowHandle = androidx.compose.runtime.rememberUpdatedState(onRowHandle)
@@ -1607,7 +1638,7 @@ private fun TopWideRow(list: List<Channel>, pad: Dp, rowHeight: Dp, firstFocus: 
                     .tvCard(outline = false, shape = shape, focusScale = 1f, focusShadow = 0.dp) { onOpen(c) }
                     .border(1.dp, Color.White.copy(alpha = 0.3f), shape)
                     .background(SurfaceColor)) {
-                    coil.compose.AsyncImage(model = c.backdrop, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    PosterArt(c, listOf(c.backdrop, c.logo, c.logoAlt), null, Modifier.fillMaxSize(), scale = ContentScale.Crop, widthPx = 480, heightPx = 270, wideFirst = true)
                     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.45f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.9f))))
                     Text(displayTitle(c), color = Color.White, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.labelLarge, modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = 8.dp, vertical = 5.dp))
@@ -1697,6 +1728,27 @@ private fun KeepCardFocus(held: HeldCard, keys: List<String>, epoch: () -> Int?,
     }
 }
 
+/** Yavaş TV'de sıranın seçimi bırakmasıyla büyük kartın onu alması arasında birkaç çizim geçebiliyor. */
+private const val STOLEN_MS = 600L
+private const val CARD_ORDINAL = "#ftv-card-"
+
+/**
+ * Seçili kartın afişi o anda elenirse kart, seçim ayrılana kadar yerinde kalır (adı yazar). Seçili kart silinince Android seçimi en üstteki
+ * büyük karta veriyor, yavaş TV'de sayfa birden başa dönüyordu (2026-12-26 denemesi). [good]: gösterilecek kartlar, [all]: sıranın tamamı.
+ */
+@Composable
+private fun keepSelected(good: List<Channel>, all: List<Channel>, selected: () -> String?): List<Channel> {
+    val lost by remember(good) { androidx.compose.runtime.derivedStateOf { selected()?.takeIf { url -> good.none { it.url == url } } } }
+    val url = lost
+    return remember(good, all, url) {
+        val at = if (url == null) -1 else all.indexOfFirst { it.url == url }
+        if (at < 0) good else {
+            val urls = good.mapTo(HashSet()) { it.url }
+            good.toMutableList().apply { add((0 until at).count { all[it].url in urls }.coerceAtMost(size), all[at]) }
+        }
+    }
+}
+
 private class TvRowFocusHandle(
     val hasLeaf: () -> Boolean,
     val focusVisibleLeaf: () -> Boolean,
@@ -1709,7 +1761,7 @@ private class TvRowFocusHandle(
 @Composable
 private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp, numbered: Boolean = false,
                       firstFocus: FocusRequester? = null, firstReady: androidx.compose.runtime.MutableState<Boolean>? = null,
-                      onAll: (() -> Unit)? = null, showHeader: Boolean = true, topGap: Dp = 0.dp, rowHeight: Dp? = null, verticalEpoch: (() -> Int)? = null, onRowHandle: ((TvRowFocusHandle?) -> Unit)? = null, onRowFocus: ((Boolean) -> Unit)? = null, onOpen: (Channel) -> Unit) {
+                      onAll: (() -> Unit)? = null, showHeader: Boolean = true, topGap: Dp = 0.dp, rowHeight: Dp? = null, verticalEpoch: (() -> Int)? = null, onRowHandle: ((TvRowFocusHandle?) -> Unit)? = null, onRowFocus: ((Boolean) -> Unit)? = null, saved: Boolean = false, onOpen: (Channel) -> Unit) {
     var focused by remember(list) { mutableIntStateOf(-1) }
     // TV: ekranda tam 8 kart; sağda ve solda eşit boşluk, kartlar arası eşit aralık (sahip isteği 2026-11-30)
     val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
@@ -1730,13 +1782,20 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
     val pv = NoPoster.version
     // Sahip 2026-12-20: afişi düzgün olmayan (yatay/kare resimli) hiçbir sırada görünmez
     val previewLimit = if (wide && showHeader) TV_HEADER_ROW_LIMIT else ROW_LIMIT
-    val shown = remember(list, pv, previewLimit, onAll != null) { list.goodPosters().let { if (onAll != null) it.take(previewLimit) else it } }
+    val good = remember(list, pv, previewLimit, onAll != null) {
+        (if (saved) list.filter { NoPoster.okSaved(it) && !NoPoster.isWide(it) } else list.goodPosters()).let { if (onAll != null) it.take(previewLimit) else it }
+    }
+    var focusedCardKey by remember { mutableStateOf<String?>(null) }
+    val shown = keepSelected(good, list) { focusedCardKey?.substringBeforeLast(CARD_ORDINAL) }
     val allFocus = remember { FocusRequester() }
-    // Sağdaki iki kartın geniş resmi önceden indirilir: kart açılınca resim hazır olur
+    // Üstünde durulan kartın geniş resmi önceden indirilir: detay sayfası hazır açılır. Geçilen kartlarınki istenmez (2026-12-26:
+    // her adımda üç büyük resim aynı sunucuda afişlerin önüne geçiyordu)
     val ctx = LocalContext.current
     LaunchedEffect(focused) {
-        if (wide && focused >= 0) for (k in focused..focused + 2) shown.getOrNull(k)?.backdrop?.let {
-            coil.Coil.imageLoader(ctx).enqueue(coil.request.ImageRequest.Builder(ctx).data(it).build())
+        if (!wide || focused < 0) return@LaunchedEffect
+        delay(1_200)
+        shown.getOrNull(focused)?.backdrop?.takeIf(NoPoster::artOk)?.let {
+            coil.Coil.imageLoader(ctx).execute(coil.request.ImageRequest.Builder(ctx).data(it).build())
         }
     }
     // Kumanda (sahip videosu 2026-12-12): aşağı inince sıraya hep ilk filmden girilir; sıradan çıkınca sıra başa döner
@@ -1753,13 +1812,12 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
             shown.map { c ->
                 val ordinal = occurrences.getOrDefault(c.url, 0)
                 occurrences[c.url] = ordinal + 1
-                "${c.url}#ftv-card-$ordinal"
+                "${c.url}$CARD_ORDINAL$ordinal"
             }
         }
     }
     val latestCardKeys = androidx.compose.runtime.rememberUpdatedState(cardKeys)
     val attachedCards = remember { mutableMapOf<String, FocusRequester>() }
-    var focusedCardKey by remember { mutableStateOf<String?>(null) }
     var headerLeafFocused by remember { mutableStateOf(false) }
     val currentOnRowHandle = androidx.compose.runtime.rememberUpdatedState(onRowHandle)
     androidx.compose.runtime.DisposableEffect(rowState, trackCards) {
@@ -1982,18 +2040,10 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
                         Box(Modifier.fillMaxSize()) {
                         // Geçiş (sahip videosu 2026-12-12, gri boş kart): afiş hep altta kalır, geniş resim yüklenince üstüne yumuşakça biner
                         // AsyncImage (alt kompozisyonsuz): yüzlerce kartta SubcomposeAsyncImage TV'yi yavaşlatıyordu (donma, 2026-12-16)
-                        var failed by remember(c.logo) { mutableStateOf(c.logo == null) }
                         // Sahip 2026-12-20 ("yazının yarısı, kafanın yarısı görünmüyor"): afiş kırpılmaz, tamamı görünür;
                         // kenarlardaki boşluğu aynı afişin karartılmış hâli doldurur
-                        if (!failed) {
-                            coil.compose.AsyncImage(model = c.logo, contentDescription = null, contentScale = ContentScale.Crop, alpha = 0.35f,
-                                modifier = Modifier.fillMaxSize())
-                            coil.compose.AsyncImage(model = c.logo, contentDescription = null, contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxSize(), onError = { failed = true; NoPoster.mark(c) },
-                                onSuccess = { r -> NoPoster.measured(c, r.result.drawable.intrinsicWidth, r.result.drawable.intrinsicHeight) })
-                        }
-                        else Box(Modifier.fillMaxSize().padding(8.dp), contentAlignment = Alignment.Center) {
-                                Text(displayTitle(c), color = Color.White, fontWeight = FontWeight.Black, textAlign = TextAlign.Center, maxLines = 4) }
+                        // Sahip 2026-12-26 ("içleri boş"): geciken afişin yerinde filmin adı durur, gelmezse yedek afiş denenir (PosterArt)
+                        PosterArt(c, c.posters, if (wide) displayTitle(c) else null, Modifier.fillMaxSize(), fill = true)
                         if (expanded && c.backdrop != null) coil.compose.AsyncImage(
                             model = coil.request.ImageRequest.Builder(LocalContext.current).data(c.backdrop).crossfade(false).build(),
                             contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
@@ -2232,7 +2282,7 @@ private fun DetailsOverlay(vm: MainViewModel, c: Channel, wide: Boolean) {
             // Telefon, film: sayfa kaymaz; resim üstte, bilgiler ve düğmeler altta sabit
             Column(Modifier.fillMaxSize()) {
                 Box(Modifier.fillMaxWidth().heightIn(max = screenH * 0.4f).aspectRatio(1.2f)) {
-                    SubcomposeAsyncImage(model = c.backdrop ?: c.logo, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    SubcomposeAsyncImage(model = c.wideArt(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.6f to Color.Transparent, 1f to Background)))
                 }
                 info(Modifier.weight(1f).padding(start = 16.dp, end = 16.dp, bottom = 12.dp), fixed = true)
@@ -2243,7 +2293,9 @@ private fun DetailsOverlay(vm: MainViewModel, c: Channel, wide: Boolean) {
                 if (wide) {
                     // TV: resim tüm ekranı kaplar; yazılar ve seçenekler solda, karartılmış alanda
                     Box(Modifier.fillMaxWidth().height(screenH).wholeInView()) {
-                        SubcomposeAsyncImage(model = c.backdrop ?: c.logo, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                        val img = c.wideArt(); val spare = c.spareFor(img)
+                        SubcomposeAsyncImage(model = img, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(), alpha = if (spare) SPARE_DIM else 1f)
+                        if (spare) SpareArt(img)
                         Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Background, 0.38f to Background.copy(alpha = 0.75f), 0.65f to Color.Transparent)))
                         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.65f to Color.Transparent, 1f to Background)))
                         info(Modifier.align(Alignment.CenterStart).fillMaxWidth(0.5f).padding(start = 56.dp, top = 24.dp, bottom = 24.dp))
@@ -2251,7 +2303,7 @@ private fun DetailsOverlay(vm: MainViewModel, c: Channel, wide: Boolean) {
                 } else {
                     Column {
                         Box(Modifier.fillMaxWidth().aspectRatio(1.2f)) {
-                            SubcomposeAsyncImage(model = c.backdrop ?: c.logo, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                            SubcomposeAsyncImage(model = c.wideArt(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.6f to Color.Transparent, 1f to Background)))
                         }
                         info(Modifier.padding(horizontal = 16.dp))
@@ -2294,7 +2346,7 @@ private fun DetailsOverlay(vm: MainViewModel, c: Channel, wide: Boolean) {
                                     ) {
                                         Box(Modifier.width(if (wide) 200.dp else 130.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(6.dp)).background(SurfaceColor),
                                             contentAlignment = Alignment.Center) {
-                                            SubcomposeAsyncImage(model = ep.logo ?: c.backdrop ?: c.logo, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                            SubcomposeAsyncImage(model = NoPoster.best(ep.logo, c.backdrop, c.logo, c.logoAlt), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                                             Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(30.dp)
                                                 .background(Color.Black.copy(alpha = 0.45f), CircleShape).padding(3.dp))
                                         }
@@ -2517,7 +2569,7 @@ private fun MyListPage(vm: MainViewModel, wide: Boolean) {
         }
         item {
             if (vm.myList.isEmpty()) Text("Listen boş. Bir film ya da dizide \"+ Listem\"e bas.", color = Muted, modifier = Modifier.padding(horizontal = pad, vertical = 8.dp))
-            else ExpandRow("Listem", vm.myList, wide, pad) { vm.showDetails(it) }
+            else ExpandRow("Listem", vm.myList, wide, pad, saved = true) { vm.showDetails(it) }
         }
         item {
             Row(Modifier.padding(horizontal = pad), verticalAlignment = Alignment.CenterVertically) {
@@ -2629,7 +2681,7 @@ private fun PhoneDetails(vm: MainViewModel, c: Channel) {
                 }
             }
             Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
-                SubcomposeAsyncImage(model = c.backdrop ?: c.logo, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                SubcomposeAsyncImage(model = c.wideArt(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             }
         }
         item {
@@ -2734,7 +2786,7 @@ private fun PhoneDetails(vm: MainViewModel, c: Channel) {
                             Row(Modifier.fillMaxWidth().clickable { PlayerActivity.start(context, eps, i, dub = vm.shouldAutoDub(ep)) }
                                 .padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.Top) {
                                 Box(Modifier.width(130.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(6.dp)).background(SurfaceColor), contentAlignment = Alignment.Center) {
-                                    SubcomposeAsyncImage(model = ep.logo ?: c.backdrop ?: c.logo, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                    SubcomposeAsyncImage(model = NoPoster.best(ep.logo, c.backdrop, c.logo, c.logoAlt), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                                     Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(30.dp).background(Color.Black.copy(alpha = 0.45f), CircleShape).padding(3.dp))
                                 }
                                 Spacer(Modifier.width(12.dp))
@@ -2762,9 +2814,7 @@ private fun PhoneDetails(vm: MainViewModel, c: Channel) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     row.forEach { s ->
                         Box(Modifier.weight(1f).aspectRatio(0.7f).clip(RoundedCornerShape(6.dp)).background(SurfaceColor).clickable { vm.showDetails(s) }) {
-                            SubcomposeAsyncImage(model = s.logo ?: s.backdrop, contentDescription = s.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
-                                onError = { NoPoster.mark(s) },
-                                error = { Box(Modifier.fillMaxSize().padding(6.dp), contentAlignment = Alignment.Center) { Text(displayTitle(s), color = Color.White, textAlign = TextAlign.Center) } })
+                            PosterArt(s, listOf(s.logo, s.logoAlt, s.backdrop), displayTitle(s), Modifier.fillMaxSize(), scale = ContentScale.Crop)
                         }
                     }
                     repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }

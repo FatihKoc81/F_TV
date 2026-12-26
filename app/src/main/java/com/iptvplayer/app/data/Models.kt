@@ -36,6 +36,8 @@ data class Channel(
     val platforms: String? = null,
     /** Dizinin toplam bölüm sayısı (platform paketi) */
     val episodes: Int? = null,
+    /** Yedek afiş: katalog afişi gelmezse sağlayıcının kendi afişi (sahip 2026-12-26: "içleri boş") */
+    val logoAlt: String? = null,
 ) : java.io.Serializable {
     // Sabit: uygulama güncellense de saklanan katalog okunabilsin
     companion object { private const val serialVersionUID = 1L }

@@ -72,6 +72,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         com.iptvplayer.app.player.PlayerActivity.iptvMatch = { c -> iptvVersionOf(c) }
+        // Afiş sunucusu kapalıyken cihazda kayıtlı afişler aranır: yalnız ana sayfada görünebilecek kartlar
+        PosterNet.shelves = {
+            (homeGenres.flatMap { it.second.take(60) } + topFilms.take(100) + steamyFilms.take(40) + seriesSections.flatMap { it.second.take(100) } + freeSeries.take(200))
+                .flatMap { listOfNotNull(it.logo, it.backdrop) }
+        }
         // Oynatıcıda "Önerilen videolar" (sahip 2026-12-16): aynı türden en iyi filmler, yetmezse en yüksek puanlılar.
         // Yalnız uygulama içinde oynayanlar (IPTV ya da YouTube); animasyon kuralı: animasyon filmine yalnız animasyon önerilir
         val suggestFn: (Channel) -> List<Pair<String, List<Channel>>> = { c ->
@@ -383,7 +388,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var homeGenresState by mutableStateOf<List<Pair<String, List<Channel>>>>(emptyList())
     var homeGenres: List<Pair<String, List<Channel>>>
         get() = homeGenresState
-        private set(v) { homeGenresState = homeRows(v) }
+        private set(v) { homeGenresState = homeRows(v); PosterNet.scanDisk() }
     private fun homeRows(v: List<Pair<String, List<Channel>>>) =
         animationOnly(v.map { (g, l) -> g to l.filter { filmRecentEnough(it) && !blocked(it) } }.filter { it.second.isNotEmpty() })
     /** İBRAHİM kilidinin aradığı katalog; arka planda bir kez hazırlanır (ana iş parçacığı 50 bin adı taramasın). */
@@ -574,6 +579,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         topFilms = snap.top; homeFilms = snap.home; homeGenresState = snap.genres
         steamyFilms = snap.steamy; homeSeries = snap.series; freeSeries = snap.freeSeries
         homeSnapshotShown = true; keepHomeRows = true
+        PosterNet.scanDisk()
         return true
     }
 
@@ -656,7 +662,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             name = m.name, originalName = m.originalName ?: c.name, year = m.year ?: c.year,
             score = m.score, votes = m.votes, genres = m.genres.ifEmpty { c.genres },
             backdrop = m.backdrop ?: c.backdrop, description = m.description ?: c.description,
-            logo = m.logo ?: c.logo, cast = m.cast.ifEmpty { c.cast }, directors = m.directors.ifEmpty { c.directors }, runtime = m.runtime ?: c.runtime,
+            // Sağlayıcının kendi afişi yedek kalır: katalog sunucusu cevap vermeyince kart boş kalıyordu (sahip 2026-12-26)
+            logo = m.logo ?: c.logo, logoAlt = c.logo?.takeIf { m.logo != null && it.isNotBlank() && it != m.logo }, cast = m.cast.ifEmpty { c.cast }, directors = m.directors.ifEmpty { c.directors }, runtime = m.runtime ?: c.runtime,
         )
     }
 
@@ -755,7 +762,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (keepHomeRows) {
             // Kayıtlı ana sayfa açıkken (sahip 2026-12-14: "donuyor", sıralar yenilenince en başa atlıyordu) görünen kartlar
             // değişmez: her sıranın kayıtlı kartları önde kalır, yeni gelenler arkaya eklenir ("Tümü" tam listeyi açar)
-            fun keep(old: List<Channel>, new: List<Channel>) = (old + new).distinctBy { it.url }
+            // Aynı kartın yeni kaydı kullanılır: eski kayıtta yedek afiş yoktur (1.0.377)
+            fun keep(old: List<Channel>, new: List<Channel>): List<Channel> {
+                val spare = HashMap<String, String>()
+                for (c in new) c.logoAlt?.let { spare[c.url] = it }
+                val kept = if (spare.isEmpty()) old else old.map { c -> if (c.logoAlt == null) spare[c.url]?.let { c.copy(logoAlt = it) } ?: c else c }
+                return (kept + new).distinctBy { it.url }
+            }
             val byName = genres.toMap()
             homeGenres = homeGenres.map { (g, l) ->
                 // Prior İBRAHİM builds put a synthetic fallback in the cached action row,
@@ -772,6 +785,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         iptvCategories = b.iptvCats
         seriesSections = withContext(lowPrio) { buildSeriesSections(b.allSeries, stream) }
+        PosterNet.scanDisk()
         composedFor = inputs; composedFlags = flags
     }
     private var composedFor: List<Any> = emptyList()

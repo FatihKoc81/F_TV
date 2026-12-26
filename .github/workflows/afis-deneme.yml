@@ -1,0 +1,107 @@
+name: Afiş denemesi
+# Sahip 2026-12-26: TV'de "Fantastik" ve "Suç" kartlarının içi boştu. Katalog afişlerinin sunucusu cevap vermezken yayındaki sürüm,
+# F TV Test ve bu dalın sürümü aynı koşullarda denenir (tools/afis-deneme.py). Yayın yapmaz.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/ftv-afis-*']
+    paths: ['.github/workflows/afis-deneme.yml', 'tools/afis-deneme.py', 'app/**']
+permissions:
+  contents: write
+concurrency:
+  group: afis-deneme-${{ github.sha }}
+  cancel-in-progress: false
+env:
+  CERT: 67f222c237763bc8fcbd29d5ed3c8714b7ac5b8f67b695258b938d725748b604
+  SURUM: '377'
+jobs:
+  derle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+      - name: İmzalı F TV
+        env:
+          KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077; keyfile="$(mktemp "$RUNNER_TEMP/k.XXXXXX")"; trap 'rm -f "$keyfile"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$keyfile"; unset KEYSTORE_BASE64
+          export RELEASE_STORE_FILE="$keyfile"; chmod +x gradlew
+          ./gradlew --no-daemon :app:assembleFtvRelease -PversionCode="$SURUM" -PupdateRepo=FatihKoc81/F_TV
+          mkdir -p cikti; cp app/build/outputs/apk/ftv/release/*.apk cikti/F-TV.apk
+          "$(ls -d $ANDROID_HOME/build-tools/35* | tail -1)/apksigner" verify --print-certs cikti/F-TV.apk | grep -Fiq "$CERT"
+      - uses: actions/upload-artifact@v4
+        with: { name: yeni-ftv, path: cikti, retention-days: 7 }
+  birim:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+      - run: chmod +x gradlew && ./gradlew --no-daemon :app:testFtvDebugUnitTest
+  dene:
+    needs: derle
+    name: ${{ matrix.ad }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { ad: yeni, tag: '', apk: F-TV.apk, pkg: com.iptvplayer.app, kati: '1' }
+          # Kıyas için yayındaki bir sürüm eklenebilir: { ad: 368, tag: v1.0.368, apk: F-TV.apk, pkg: com.iptvplayer.app, kati: '0' }
+          # 1.0.368 (koşu 51927543886): sunucu takılıyken 24 kartın 16'sı boş; 1.0.377: 24 kartın 24'ü afişli
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PKG: ${{ matrix.pkg }}
+      KATI: ${{ matrix.kati }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: yeni-ftv, path: yeni }
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+      - name: APK, liste, takılı afiş sunucusu
+        run: |
+          set -eu
+          if [ -n "${{ matrix.tag }}" ]; then gh release download "${{ matrix.tag }}" -p "${{ matrix.apk }}" -O uygulama.apk -R "$GITHUB_REPOSITORY"; else cp yeni/F-TV.apk uygulama.apk; fi
+          sudo apt-get update -qq; sudo apt-get install -y -qq dnsmasq fonts-dejavu-core python3-pil >/dev/null
+          sudo systemctl stop dnsmasq || true
+          UP=$(resolvectl dns | grep -oE '[0-9]+(\.[0-9]+){3}' | head -1); echo "üst DNS $UP"
+          export GERCEK_IP="$(getent ahostsv4 images.justwatch.com | awk '{print $1}' | sort -u | tr '\n' ' ')"
+          sudo dnsmasq --no-resolv --server="${UP:-8.8.8.8}" --address=/images.justwatch.com/10.0.2.2 --listen-address=127.0.0.1 --bind-interfaces --port=53
+          mkdir -p www; python3 tools/afis-deneme.py liste paketler/stream.json.gz www/liste.m3u
+          echo asili > /tmp/afis-kapisi; chmod 666 /tmp/afis-kapisi
+          sudo -E nohup python3 tools/afis-deneme.py sunucu www > sunucu.log 2>&1 &
+          sleep 3; cat sunucu.log; curl -sf -o /dev/null http://127.0.0.1:8099/afis/5000.jpg && echo afiş tamam
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 31
+          target: google_apis # android-tv görüntüsü root vermiyor; ekran TV'ninki (yatay 1920x1080)
+          profile: tv_1080p
+          arch: x86_64
+          ram-size: 3072M
+          cores: 4
+          emulator-boot-timeout: 600
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save -dns-server 127.0.0.1
+          script: bash -o pipefail -c 'python3 tools/afis-deneme.py dene "${{ matrix.ad }}" uygulama.apk www/liste.m3u 2>&1 | tee deneme.txt'
+      - name: Görüntüler <dal>-kanit-<ad> dalına
+        if: always()
+        run: |
+          mkdir -p afis-kanit; cp deneme.txt sunucu.log afis-kanit/ || true; cd afis-kanit
+          python3 -c "import glob; from PIL import Image; [Image.open(f).convert('RGB').resize((1280,720)).save(f[:-4]+'.jpg',quality=82) for f in glob.glob('*.png')]"; rm -f *.png
+          git init -q -b kanit; git add -A
+          git -c user.name=deneme -c user.email=deneme@users.noreply.github.com commit -qm "Afiş denemesi [skip ci]" --allow-empty
+          git push -qf "https://x-access-token:$GH_TOKEN@github.com/${{ github.repository }}" "HEAD:refs/heads/${{ github.ref_name }}-kanit-${{ matrix.ad }}"
