@@ -23,6 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
 import com.iptvplayer.app.data.Channel
 import kotlinx.coroutines.CancellationException
@@ -248,7 +249,7 @@ internal object PosterNet {
 /**
  * Film/dizi afişi. Kart hiçbir zaman boş durmaz: afiş gecikirse filmin adı yazar; ilk adres vermezse [sources] içindeki sıradaki denenir;
  * hiçbiri gelmezse kart kaldırılır (kalıcı kural, [NoPoster]). Her afiş bir kez indirilir.
- * [measure]: yatay/kare afiş ölçümü yalnız asıl afişte yapılır. [fill]: kenar boşluğunu afişin karartılmış hâli doldurur.
+ * Yatay/kare afiş ölçümü yalnız asıl afişte yapılır. [wideFirst]: ilk adres geniş resimdir, ötekiler afiş. [fill]: kenar boşluğunu afişin karartılmış hâli doldurur.
  */
 @Composable
 internal fun PosterArt(
@@ -301,7 +302,8 @@ internal fun PosterArt(
             if (fill || (wideFirst && !photo)) Image(shown.second, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alpha = 0.35f)
             Image(shown.second, null, Modifier.fillMaxSize(), contentScale = if (wideFirst && !photo) ContentScale.Fit else scale)
         } else if (late && title != null) Box(Modifier.fillMaxSize().padding(8.dp), contentAlignment = Alignment.Center) {
-            Text(title, color = Color.White.copy(alpha = 0.85f), fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 4, overflow = TextOverflow.Ellipsis)
+            Text(title, color = Color.White.copy(alpha = 0.85f), fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 5, overflow = TextOverflow.Ellipsis,
+                fontSize = 12.sp, lineHeight = 15.sp)
         }
     }
 }

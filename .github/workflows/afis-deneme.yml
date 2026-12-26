@@ -58,9 +58,8 @@ jobs:
       matrix:
         include:
           - { ad: yeni, tag: '', apk: F-TV.apk, pkg: com.iptvplayer.app, kati: '1' }
-          # Kıyas: yayındaki sürümler aynı koşulda (sonuçları karara girmez)
-          - { ad: 368, tag: v1.0.368, apk: F-TV.apk, pkg: com.iptvplayer.app, kati: '0' }
-          - { ad: test371, tag: ftv-test-v1.0.371, apk: F-TV-Test.apk, pkg: com.fatihkoc.ftvtest, kati: '0' }
+          # Kıyas için yayındaki bir sürüm eklenebilir: { ad: 368, tag: v1.0.368, apk: F-TV.apk, pkg: com.iptvplayer.app, kati: '0' }
+          # 1.0.368 (koşu 51927543886): sunucu takılıyken 24 kartın 16'sı boş; 1.0.377: 24 kartın 24'ü afişli
     env:
       GH_TOKEN: ${{ github.token }}
       PKG: ${{ matrix.pkg }}

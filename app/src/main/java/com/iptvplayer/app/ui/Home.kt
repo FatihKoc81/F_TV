@@ -1296,6 +1296,13 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
 /** TV ekran yüksekliği: büyük film resmi bu yükseklikte çizilir. */
 private var screenH = 0.dp
 
+/** Geniş resmin sunucusu kapalıyken yerine dik afiş geldi: ekrana yayılıp bulanıklaşmaz, sağda bütün hâliyle durur (2026-12-26). */
+private fun Channel.spareFor(img: String?) = img != null && backdrop != null && img != backdrop
+private const val SPARE_DIM = 0.3f
+@Composable
+private fun SpareArt(img: String?) = coil.compose.AsyncImage(model = img, contentDescription = null, contentScale = ContentScale.Fit,
+    alignment = androidx.compose.ui.BiasAlignment(0.7f, 0f), modifier = Modifier.fillMaxSize())
+
 /** Büyük, yuvarlak köşeli tanıtım kartı. */
 /** TV büyük film kartı oranı (sahip 2026-12-15: "2.06:1 gibi"). */
 private const val HERO_RATIO_TV = 2.06f
@@ -1316,9 +1323,11 @@ private fun HeroCard(c: Channel, wide: Boolean, height: Dp, pad: Dp, focus: Focu
         .shadow(24.dp, shape, ambientColor = Accent1, spotColor = Accent1)
         .clip(shape).border(if (wide) 2.5.dp else 2.dp, neon, shape)) {
         androidx.compose.animation.Crossfade(targetState = if (wide) c.wideArt() else NoPoster.best(c.logo, c.logoAlt, c.backdrop), label = "hero") { img ->
+            val spare = wide && c.spareFor(img)
             SubcomposeAsyncImage(model = img, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
-                alignment = androidx.compose.ui.BiasAlignment(0.3f, -0.4f),
+                alignment = androidx.compose.ui.BiasAlignment(0.3f, -0.4f), alpha = if (spare) SPARE_DIM else 1f,
                 error = { Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF3A3A3A), Color(0xFF111111))))) })
+            if (spare) SpareArt(img)
         }
         if (wide) {
             Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Background.copy(alpha = 0.92f), 0.3f to Background.copy(alpha = 0.55f), 0.6f to Color.Transparent)))
@@ -2240,7 +2249,9 @@ private fun DetailsOverlay(vm: MainViewModel, c: Channel, wide: Boolean) {
                 if (wide) {
                     // TV: resim tüm ekranı kaplar; yazılar ve seçenekler solda, karartılmış alanda
                     Box(Modifier.fillMaxWidth().height(screenH).wholeInView()) {
-                        SubcomposeAsyncImage(model = c.wideArt(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                        val img = c.wideArt(); val spare = c.spareFor(img)
+                        SubcomposeAsyncImage(model = img, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(), alpha = if (spare) SPARE_DIM else 1f)
+                        if (spare) SpareArt(img)
                         Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Background, 0.38f to Background.copy(alpha = 0.75f), 0.65f to Color.Transparent)))
                         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.65f to Color.Transparent, 1f to Background)))
                         info(Modifier.align(Alignment.CenterStart).fillMaxWidth(0.5f).padding(start = 56.dp, top = 24.dp, bottom = 24.dp))

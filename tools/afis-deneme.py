@@ -103,21 +103,19 @@ def dump():
     return ET.Element("bos")
 def box(n): return [int(v) for v in re.findall(r"-?\d+", n.get("bounds", "0 0 0 0"))]
 def cards(root):
-    """Dik kartlar: TV'de her kartın açıklaması filmin adıdır."""
+    """Dik kartlar: TV'de her kartın açıklaması filmin adıdır; afişin yerinde ad yazıyorsa kartın içinde ayrıca yazı bulunur."""
     out = []
     for n in root.iter("node"):
         x0, y0, x1, y1 = box(n); w, h = x1 - x0, y1 - y0
-        if n.get("content-desc") and 120 <= w <= 330 and 180 <= h <= 420 and y0 >= 90 and y1 <= 1080: out.append((n.get("content-desc"), (x0, y0, x1, y1)))
+        if n.get("content-desc") and 120 <= w <= 330 and 180 <= h <= 420 and y0 >= 90 and y1 <= 1080:
+            out.append((any((d.get("text") or "").strip() for d in n.iter("node")), (x0, y0, x1, y1)))
     return out
 def kind(im, b):
     x0, y0, x1, y1 = b; w, h = x1 - x0, y1 - y0
     c = im.crop((x0 + w // 9, y0 + h // 9, x1 - w // 9, y1 - h // 9)); st = ImageStat.Stat(c.convert("L"))
-    if st.stddev[0] < 3.5: return "bos"
-    # yazı: koyu zeminde az sayıda parlak nokta, renksiz
-    px = list(c.resize((60, 80)).getdata()); dark = sum(1 for p in px if max(p) < 70) / len(px); sat = sum(1 for p in px if max(p) - min(p) > 40) / len(px)
-    return "yazi" if dark > .55 and sat < .12 else "afis"
+    return "bos" if st.stddev[0] < 3.5 else "afis"
 def look(tag, note=""):
-    root = dump(); im = screen(); k = [(t, kind(im, b)) for t, b in cards(root)]
+    root = dump(); im = screen(); k = [(t, "yazi" if t else kind(im, b)) for t, b in cards(root)]
     n = {x: sum(1 for _, y in k if y == x) for x in ("afis", "yazi", "bos")}
     texts = [n_.get("text") for n_ in root.iter("node") if n_.get("text")]
     im.save(f"{OUT}/{tag}.png"); print(f"KART | {tag} | afiş {n['afis']} yazı {n['yazi']} BOŞ {n['bos']} | {note} | sıralar: {[t for t in texts if t not in ('Ara','Filmler','Diziler','Canlı TV','Kategoriler') and 'Gör' not in t][:6]}", flush=True)
@@ -130,7 +128,9 @@ def install(apk, m3u):
     js = f'[{{"id":"afis","name":"Deneme","source":"{W}/liste.m3u","updatedAt":{int(time.time() * 1000)},"count":{n}}}]'.replace('"', "&quot;")
     open("/tmp/iptv.xml", "w").write(f"<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n    <string name=\"playlists\">{js}</string>\n</map>\n")
     adb("push", "/tmp/iptv.xml", "/data/local/tmp/iptv.xml"); d = f"/data/data/{PKG}"; uid = sh(f"stat -c %u {d}")
-    sh(f"mkdir -p {d}/files/playlists {d}/shared_prefs; cp /data/local/tmp/l.m3u {d}/files/playlists/afis.m3u; cp /data/local/tmp/iptv.xml {d}/shared_prefs/iptv.xml; chown -R {uid}:{uid} {d}/files {d}/shared_prefs; restorecon -R {d}")
+    # Film paketi cihaza hazır konur: GitHub koşu makinesinin indirmesini reddedince deneme bozulmasın
+    adb("push", "paketler/stream.json.gz", "/data/local/tmp/stream.json.gz")
+    sh(f"mkdir -p {d}/files/playlists {d}/shared_prefs; cp /data/local/tmp/stream.json.gz {d}/files/stream.json.gz; touch {d}/files/stream.json.gz; cp /data/local/tmp/l.m3u {d}/files/playlists/afis.m3u; cp /data/local/tmp/iptv.xml {d}/shared_prefs/iptv.xml; chown -R {uid}:{uid} {d}/files {d}/shared_prefs; restorecon -R {d}")
 def launch():
     sh(f"am force-stop {PKG}"); time.sleep(2); adb("logcat", "-c"); sh(f"am start -n {PKG}/com.iptvplayer.app.MainActivity")
     for _ in range(40):
@@ -154,7 +154,7 @@ def test(ad, apk, m3u):
     strict = os.environ.get("KATI") == "1"
     for m in os.environ.get("KAPILAR", "asili kapali").split():
         mode(m); install(apk, m3u); print(f"=== {ad} | kapı {m} ===", flush=True)
-        if not launch(): bad.append(f"{m}: ana sayfa açılmadı"); look(f"{ad}-{m}-acilmadi"); continue
+        if not launch(): bad.append(f"{m}: ana sayfa açılmadı"); look(f"{ad}-{m}-acilmadi"); print(sh("logcat -d -v time | grep -E 'FTV|AndroidRuntime|System.err|OutOfMemory' | tail -40")); continue
         look(f"{ad}-{m}-0-ana"); key("DOWN"); key("DOWN"); time.sleep(3); look(f"{ad}-{m}-1-ilk-siralar", "3 sn")
         time.sleep(20); n, _ = look(f"{ad}-{m}-2-ilk-siralar", "25 sn")
         if n["bos"] or n["yazi"]: bad.append(f"{m}: ilk sıralar {n}")

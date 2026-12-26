@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: true
 env:
   CERT: 67f222c237763bc8fcbd29d5ed3c8714b7ac5b8f67b695258b938d725748b604
-  # Deneme sayısı: 3
+  # Deneme sayısı: 4
 jobs:
   derle:
     name: derle ${{ matrix.flavor }}
