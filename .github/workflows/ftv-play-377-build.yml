@@ -1,0 +1,172 @@
+name: F TV Play377 exact isolated build and prior smoke gates
+on:
+  push:
+    branches: ['candidate/ftv-play-377-detail']
+    paths: ['.github/workflows/ftv-play-377-build.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: play-aab-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  derle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      kod: ${{ steps.surum.outputs.kod }}
+      ad: ${{ steps.surum.outputs.ad }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: android-actions/setup-android@v3
+        with: { packages: 'platform-tools platforms;android-36' }
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Sürüm numarası
+        id: surum
+        run: |
+          K=$(sed -n 's/.*ftvVersionCode.*?: \([0-9]*\)$/\1/p' play/build.gradle.kts); A=$(sed -n 's/.*ftvVersionName.*?: "\(.*\)"$/\1/p' play/build.gradle.kts)
+          [ -n "$K" ] && [ "$A" = "1.0.$K" ]
+          echo "kod=$K" >> "$GITHUB_OUTPUT"; echo "ad=$A" >> "$GITHUB_OUTPUT"
+      - name: Derle
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Yalnız testin kullandığı geçici TLS sertifikası; yayın paketine girmez (denetle.py bakar)
+          mkdir -p play/src/androidTest/assets
+          keytool -J-Dkeystore.pkcs12.legacy -genkeypair -storetype PKCS12 -keystore play/src/androidTest/assets/fixture-tls.p12 -alias fixture \
+            -storepass fixture-only-password -keypass fixture-only-password -keyalg RSA -keysize 2048 -validity 2 -dname "CN=localhost" -ext SAN=dns:localhost
+          # Yalnız testin oynattığı 125 saniyelik boş görüntü
+          command -v ffmpeg >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg; }
+          ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=160x90:rate=8 -t 125 -an -c:v libx264 -pix_fmt yuv420p -movflags +faststart play/src/androidTest/assets/fixture-silent.mp4
+          for deneme in 1 2 3; do
+            if bash ./gradlew --max-workers=2 -p play assembleDebug assembleDebugAndroidTest bundleRelease 2>&1 | tee derleme.log; then break; fi
+            # Yalnız paket deposunun istek sınırında (429) yeniden denenir
+            grep -Eq 'status code 429|HTTP 429|429 Too Many Requests' derleme.log && [ $deneme -lt 3 ] || exit 1
+            sleep $((deneme * 60))
+          done
+          # Öteki denemelerin test APK'ları: aynı kod, başka çalıştırıcı
+          mkdir -p play/build/outputs/apk/probe
+          cp play/build/outputs/apk/androidTest/debug/*.apk gezinme.apk
+          for p in DownJumpProbe HttpLoginProbe PinProbe FilmDetailsPlay377Fixture; do
+            bash ./gradlew --max-workers=2 -p play assembleDebugAndroidTest -PftvTestRunner=$p
+            cp play/build/outputs/apk/androidTest/debug/*.apk play/build/outputs/apk/probe/$p.apk
+          done
+          mv gezinme.apk "$(ls play/build/outputs/apk/androidTest/debug/*.apk)"
+      - name: Paketi denetle
+        run: python3 play/denetle.py "${{ steps.surum.outputs.kod }}" "${{ steps.surum.outputs.ad }}"
+      - uses: actions/upload-artifact@v4
+        with: { name: play-test-apk, path: play/build/outputs/apk, if-no-files-found: error, retention-days: 7 }
+      - uses: actions/upload-artifact@v4
+        with: { name: play-imzasiz-aab, path: play/build/outputs/bundle/release/*.aab, if-no-files-found: error, retention-days: 7 }
+
+  dene:
+    name: dene (${{ matrix.ad }})
+    needs: derle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { ad: telefon, api: 34, target: google_apis, arch: x86_64, profile: pixel_6, ram: 3072M, script: 'bash play/smoke-entry.sh && bash play/smoke-dpad-355.sh' }
+          - { ad: tv-240, api: 31, target: android-tv, arch: x86, profile: tv_1080p, ram: 2048M, script: 'adb shell cmd connectivity airplane-mode enable && adb shell svc wifi disable && bash play/smoke-tv-355.sh && FTV_DENSITY=240 bash play/smoke-populated-tv-355.sh' }
+          - { ad: tv-320, api: 31, target: android-tv, arch: x86, profile: tv_1080p, ram: 2048M, script: 'adb shell cmd connectivity airplane-mode enable && adb shell svc wifi disable && FTV_DENSITY=320 bash play/smoke-populated-tv-355.sh' }
+          - { ad: zipla, api: 31, target: android-tv, arch: x86, profile: tv_1080p, ram: 2048M, script: 'bash play/smoke-zipla.sh zipla' }
+          - { ad: http, api: 31, target: android-tv, arch: x86, profile: tv_1080p, ram: 2048M, script: 'bash play/smoke-zipla.sh http' }
+          - { ad: yayin, api: 31, target: android-tv, arch: x86, profile: tv_1080p, ram: 2048M, script: 'bash play/smoke-yayin.sh' }
+          - { ad: sifre-telefon, api: 34, target: google_apis, arch: x86_64, profile: pixel_6, ram: 3072M, script: "bash play/smoke-zipla.sh sifre 'telefon 1080x2400 420 0'" }
+          - { ad: sifre-tv, api: 31, target: android-tv, arch: x86, profile: tv_1080p, ram: 2048M, script: "bash play/smoke-zipla.sh sifre 'tv 1920x1080 320 1'" }
+          - { ad: goruntu, api: 31, target: android-tv, arch: x86, profile: tv_1080p, ram: 2048M, script: 'bash play/smoke-zipla.sh goruntu' }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        with: { name: play-test-apk, path: play/build/outputs/apk }
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.target }}
+          arch: ${{ matrix.arch }}
+          profile: ${{ matrix.profile }}
+          ram-size: ${{ matrix.ram }}
+          emulator-boot-timeout: 300
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save
+          script: ${{ matrix.script }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: play-kanit-${{ matrix.ad }}
+          path: |
+            play-tv-screens/
+            /tmp/ftv-populated-result.txt
+          if-no-files-found: ignore
+          retention-days: 14
+
+  details:
+    needs: derle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {device: tv, api: 31, target: android-tv, arch: x86, profile: tv_1080p}
+          - {device: phone, api: 34, target: google_apis, arch: x86_64, profile: pixel_6}
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {name: play-test-apk, path: play/build/outputs/apk}
+      - name: Start loopback-only synthetic missing file service
+        run: |
+          mkdir -p loopback-empty
+          python3 -m http.server 8099 --bind 127.0.0.1 -d loopback-empty > "$RUNNER_TEMP/fixture-http.log" 2>&1 &
+          cat > "$RUNNER_TEMP/details377.sh" <<'SCRIPT'
+          set -euo pipefail
+          adb shell cmd connectivity airplane-mode enable || true
+          adb shell svc wifi disable || true
+          adb shell svc data disable || true
+          adb reverse tcp:8099 tcp:8099
+          adb install play/build/outputs/apk/debug/*.apk
+          adb install play/build/outputs/apk/probe/FilmDetailsPlay377Fixture.apk
+          adb shell input keyevent 82 || true
+          adb shell wm dismiss-keyguard || true
+          adb shell input keyevent 3 || true
+          sleep 3
+          mkdir -p detail-shots
+          adb shell am instrument -w com.fatihkoc.ftvplayer.test/com.iptvplayer.app.FilmDetailsPlay377Fixture | tee detail-shots/result.txt
+          for shot in detail 404; do adb exec-out run-as com.fatihkoc.ftvplayer cat "files/ftvplay377-$shot.png" > "detail-shots/$shot.png" || true; done
+          grep -F 'PASS intact poster edges' detail-shots/result.txt
+          adb shell am force-stop com.fatihkoc.ftvplayer
+          adb shell am instrument -w -e persistOnly 1 com.fatihkoc.ftvplayer.test/com.iptvplayer.app.FilmDetailsPlay377Fixture | tee detail-shots/restart.txt
+          adb exec-out run-as com.fatihkoc.ftvplayer cat files/ftvplay377-search.png > detail-shots/search.png || true
+          grep -F 'PASS persistent display filter after process restart; actual search result and saved favorite' detail-shots/restart.txt
+          for shot in detail 404 search; do test -s "detail-shots/$shot.png"; done
+          SCRIPT
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.target }}
+          arch: ${{ matrix.arch }}
+          profile: ${{ matrix.profile }}
+          ram-size: 2048M
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash "$RUNNER_TEMP/details377.sh"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: ftv-play-377-${{ matrix.device }}-detail-screens, path: detail-shots/, if-no-files-found: warn, retention-days: 7}

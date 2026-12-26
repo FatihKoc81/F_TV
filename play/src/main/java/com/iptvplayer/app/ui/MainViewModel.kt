@@ -76,7 +76,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // Oynatıcıda "Önerilen videolar" (sahip 2026-12-16): aynı türden en iyi filmler, yetmezse en yüksek puanlılar.
         // Yalnız uygulama içinde oynayanlar (IPTV ya da YouTube); animasyon kuralı: animasyon filmine yalnız animasyon önerilir
         val suggestFn: (Channel) -> List<Pair<String, List<Channel>>> = { c ->
-            fun playable(x: Channel) = !x.isSeries && x.kind != "live" && x.url != c.url &&
+            fun playable(x: Channel) = !NoPoster.playbackHidden(x) && !x.isSeries && x.kind != "live" && x.url != c.url &&
                 (x.url.startsWith("http") || x.url.startsWith("youtube://")) && !com.iptvplayer.app.data.StreamSource.isStream(x.url) &&
                 !com.iptvplayer.app.data.FreeSource.isFree(x.url) && !com.iptvplayer.app.data.Adult.isSteamy(x)
             val anim = "Animasyon" in c.genres
@@ -617,6 +617,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
+    internal fun detailMetadata(c:Channel):Channel {
+        val candidates=(listOfNotNull(c.name,c.originalName).flatMap{metaIndex[normTitle(it)].orEmpty()}).distinctBy{it.year to it.name}
+        return com.iptvplayer.app.data.localizedFilmDetails(c,candidates)
+    }
+
     private val groupEpisodes = java.util.concurrent.ConcurrentHashMap<String, List<Channel>>()
     private val groupSeries = java.util.concurrent.ConcurrentHashMap<String, Channel>()
     /** Bölüm adresi → dizinin anahtarı (oynatıcıda ana iş parçacığında tüm bölümleri taramamak için). */
@@ -688,7 +693,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val sF = shown.filter { it.kind != "show" }
             val sS = shown.filter { it.kind == "show" }
             // Sevişme ağırlıklı filmler tür sıralarında ve en yüksek puanlılarda en sona (sahip 2026-12-12)
-            val ready = interleave(if (inApp) yt.filter { !isBroken(it) && filmRecentEnough(it) } else emptyList(), sF.filter { recentEnough(it) && filmRecentEnough(it) })
+            val ready = interleave(if (inApp) yt.filter { filmRecentEnough(it) } else emptyList(), sF.filter { recentEnough(it) && filmRecentEnough(it) })
             // 3D yan yana kopyası olan film 2D hâliyle gösterilir (sahip 2026-12-19, Aquaman ekranda iki kez)
             val iF = drop3d(iF)
             val iFr = iF.filter(::filmRecentEnough)
@@ -837,7 +842,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Film/dizi detayını açar; diziyse bölümleri getirir. */
     fun showDetails(c: Channel) {
-        details = c
+        // The existing localized TMDB catalog is already on device. Do not send a private stream URL to a translator.
+        details = if(!c.isSeries)detailMetadata(c)else c
         episodes = null
         episodesError = null
         if (c.isSeries) viewModelScope.launch {
@@ -955,7 +961,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * Yalnız uygulama içinde doğrudan oynayan filmler; platforma yönlendirenler ve YouTube araya girmez.
      */
     fun playQueue(c: Channel): Pair<List<Channel>, Int> {
-        fun direct(x: Channel) = !x.isSeries && x.kind != "live" && !com.iptvplayer.app.data.StreamSource.isStream(x.url) &&
+        fun direct(x: Channel) = (x.url==c.url||!NoPoster.playbackHidden(x)) && !x.isSeries && x.kind != "live" && !com.iptvplayer.app.data.StreamSource.isStream(x.url) &&
             !x.url.startsWith("youtube://") && !com.iptvplayer.app.data.FreeSource.isFree(x.url) && x.url.startsWith("http")
         if (!direct(c)) return listOf(c) to 0
         val src = (if (openPlaylist != null && channels.any { it.url == c.url }) channels else allFilms).filter(::direct)
@@ -991,7 +997,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun similarTo(c: Channel): List<Channel> {
         val pool = if (c.isSeries || c.kind == "show") (freeSeries + allSeries) else allFilms
         val g = primaryGenre(c)
-        return pool.asSequence().filter { it.url != c.url && primaryGenre(it) == g && !com.iptvplayer.app.data.Adult.isSteamy(it) }
+        return pool.asSequence().filter { !NoPoster.playbackHidden(it) && it.url != c.url && primaryGenre(it) == g && !com.iptvplayer.app.data.Adult.isSteamy(it) }
             .sortedByDescending { (it.score ?: 0.0) * kotlin.math.ln(10.0 + (it.votes ?: 0)) }.distinctBy { it.name }.take(18).toList()
     }
 
@@ -1064,7 +1070,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val q = searchQuery.trim().let { t -> com.iptvplayer.app.data.EpisodeQuery.parse(t)?.title ?: t }
         if (q.length < 2) return emptyList()
         return (streamFilms + streamSeries + freeSeries + youtubeFilms + freeFilms + allFilms + allSeries + homeLive + homeMovieChannels)
-            .filter { it.name.contains(q, true) || it.group.contains(q, true) }
+            .filter { it.name.contains(q, true) || it.originalName?.contains(q,true)==true || it.group.contains(q, true) }
             .plus(foldKey(q).let { k -> if (k.length < 3) emptyList() else hiddenTitles.filter { foldKey(it.name).contains(k) } })
             .distinctBy { it.url }.take(60)
     }
@@ -1240,11 +1246,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val q = query.trim()
         val list = channels.filter { c ->
             when (selectedGroup) {
-                ALL -> !isBroken(c)
+                ALL -> c.isVod || !isBroken(c)
                 FAVORITES -> c.url in favorites
                 RECENT -> c.allUrls.any { it in recent }
                 BROKEN -> isBroken(c)
-                else -> c.group == selectedGroup && !isBroken(c)
+                else -> c.group == selectedGroup && (c.isVod || !isBroken(c))
             } && (q.isEmpty() || c.name.contains(q, ignoreCase = true))
         }
         if (selectedGroup == RECENT) {
