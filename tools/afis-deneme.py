@@ -146,7 +146,11 @@ def test(ad, apk, m3u):
     os.makedirs(OUT, exist_ok=True); bad = []
     adb("root"); time.sleep(4); adb("wait-for-device")
     if "uid=0" not in sh("id"): sys.exit("root yok")
-    sh("wm size 1920x1080; wm density 320; settings put global package_verifier_enable 0; settings put global hidden_api_policy 1")
+    sh("settings put system accelerometer_rotation 0; settings put system user_rotation 0; wm size 1920x1080; wm density 320; settings put global package_verifier_enable 0")
+    time.sleep(3); size = screen().size; print("ekran", size)
+    if size[0] < size[1]:  # dik duran öykünücü: yatay çevrilir
+        sh("settings put system user_rotation 1"); time.sleep(3); size = screen().size; print("çevrildi", size)
+    if size != (1920, 1080): sys.exit(f"TV ekranı kurulamadı: {size}")
     strict = os.environ.get("KATI") == "1"
     for m in os.environ.get("KAPILAR", "asili kapali").split():
         mode(m); install(apk, m3u); print(f"=== {ad} | kapı {m} ===", flush=True)

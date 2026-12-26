@@ -57,12 +57,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # 1.0.368 ve F TV Test 1.0.371 aynı betikle ölçüldü (koşu 51926450539); burada yalnız bu dalın sürümü denenir
-          - { ad: yeni, apk: F-TV.apk, pkg: com.iptvplayer.app }
+          - { ad: yeni, tag: '', apk: F-TV.apk, pkg: com.iptvplayer.app, kati: '1' }
+          # Kıyas: yayındaki sürümler aynı koşulda (sonuçları karara girmez)
+          - { ad: 368, tag: v1.0.368, apk: F-TV.apk, pkg: com.iptvplayer.app, kati: '0' }
+          - { ad: test371, tag: ftv-test-v1.0.371, apk: F-TV-Test.apk, pkg: com.fatihkoc.ftvtest, kati: '0' }
     env:
       GH_TOKEN: ${{ github.token }}
       PKG: ${{ matrix.pkg }}
-      KATI: '1'
+      KATI: ${{ matrix.kati }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -74,7 +76,7 @@ jobs:
       - name: APK, liste, takılı afiş sunucusu
         run: |
           set -eu
-          cp yeni/F-TV.apk uygulama.apk
+          if [ -n "${{ matrix.tag }}" ]; then gh release download "${{ matrix.tag }}" -p "${{ matrix.apk }}" -O uygulama.apk -R "$GITHUB_REPOSITORY"; else cp yeni/F-TV.apk uygulama.apk; fi
           sudo apt-get update -qq; sudo apt-get install -y -qq dnsmasq fonts-dejavu-core python3-pil >/dev/null
           sudo systemctl stop dnsmasq || true
           UP=$(resolvectl dns | grep -oE '[0-9]+(\.[0-9]+){3}' | head -1); echo "üst DNS $UP"
@@ -87,7 +89,8 @@ jobs:
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 31
-          target: google_apis # android-tv görüntüsü root vermiyor; ekran ölçüsü betikte TV'ninki
+          target: google_apis # android-tv görüntüsü root vermiyor; ekran TV'ninki (yatay 1920x1080)
+          profile: tv_1080p
           arch: x86_64
           ram-size: 3072M
           cores: 4
