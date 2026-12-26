@@ -753,9 +753,9 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
         leftRow.at = android.os.SystemClock.uptimeMillis()
     }
     /** Seçim kumandaya basılmadan sıradan büyük karta geçtiyse (seçili kart silindi, Android en üsttekini seçti) sayfa başa kaydırılmaz. */
-    fun heroStolen() = wide && leftRow.epoch == verticalEpoch && android.os.SystemClock.uptimeMillis() - leftRow.at < 150
+    fun heroStolen() = wide && leftRow.epoch == verticalEpoch && android.os.SystemClock.uptimeMillis() - leftRow.at < STOLEN_MS
     fun rowGone(key: String) {
-        val held = focusedGenre.value == key || (leftRow.key == key && android.os.SystemClock.uptimeMillis() - leftRow.at < 150)
+        val held = focusedGenre.value == key || (leftRow.key == key && android.os.SystemClock.uptimeMillis() - leftRow.at < STOLEN_MS)
         if (focusedGenre.value == key) focusedGenre.value = null
         if (!wide || !held || verticalJob?.isActive == true) return
         val epoch = verticalEpoch
@@ -1508,7 +1508,9 @@ private fun TopWideRow(list: List<Channel>, pad: Dp, rowHeight: Dp, firstFocus: 
                        onAll: () -> Unit, onOpen: (Channel) -> Unit) {
     val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
     val pv = NoPoster.version
-    val shown = remember(list, pv) { list.withPosters().filter { it.backdrop != null }.distinctBy { it.url }.take(ROW_LIMIT) }
+    val good = remember(list, pv) { list.withPosters().filter { it.backdrop != null }.distinctBy { it.url }.take(ROW_LIMIT) }
+    var focusedCardKey by remember { mutableStateOf<String?>(null) }
+    val shown = keepSelected(good, list) { focusedCardKey }
     val geometry = topStripGeometry(screenW)
     val gap = geometry.gap
     val cardW = geometry.cardWidth
@@ -1517,7 +1519,6 @@ private fun TopWideRow(list: List<Channel>, pad: Dp, rowHeight: Dp, firstFocus: 
     val rowScope = androidx.compose.runtime.rememberCoroutineScope()
     var coordinates by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
     val attachedCards = remember { mutableMapOf<String, FocusRequester>() }
-    var focusedCardKey by remember { mutableStateOf<String?>(null) }
     var horizontalJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val endFocus = remember { FocusRequester() }
     val currentOnRowHandle = androidx.compose.runtime.rememberUpdatedState(onRowHandle)
@@ -1717,6 +1718,27 @@ private fun KeepCardFocus(held: HeldCard, keys: List<String>, epoch: () -> Int?,
     }
 }
 
+/** Yavaş TV'de sıranın seçimi bırakmasıyla büyük kartın onu alması arasında birkaç çizim geçebiliyor. */
+private const val STOLEN_MS = 600L
+private const val CARD_ORDINAL = "#ftv-card-"
+
+/**
+ * Seçili kartın afişi o anda elenirse kart, seçim ayrılana kadar yerinde kalır (adı yazar). Seçili kart silinince Android seçimi en üstteki
+ * büyük karta veriyor, yavaş TV'de sayfa birden başa dönüyordu (2026-12-26 denemesi). [good]: gösterilecek kartlar, [all]: sıranın tamamı.
+ */
+@Composable
+private fun keepSelected(good: List<Channel>, all: List<Channel>, selected: () -> String?): List<Channel> {
+    val lost by remember(good) { androidx.compose.runtime.derivedStateOf { selected()?.takeIf { url -> good.none { it.url == url } } } }
+    val url = lost
+    return remember(good, all, url) {
+        val at = if (url == null) -1 else all.indexOfFirst { it.url == url }
+        if (at < 0) good else {
+            val urls = good.mapTo(HashSet()) { it.url }
+            good.toMutableList().apply { add((0 until at).count { all[it].url in urls }.coerceAtMost(size), all[at]) }
+        }
+    }
+}
+
 private class TvRowFocusHandle(
     val hasLeaf: () -> Boolean,
     val focusVisibleLeaf: () -> Boolean,
@@ -1750,9 +1772,11 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
     val pv = NoPoster.version
     // Sahip 2026-12-20: afişi düzgün olmayan (yatay/kare resimli) hiçbir sırada görünmez
     val previewLimit = if (wide && showHeader) TV_HEADER_ROW_LIMIT else ROW_LIMIT
-    val shown = remember(list, pv, previewLimit, onAll != null) {
+    val good = remember(list, pv, previewLimit, onAll != null) {
         (if (saved) list.filter { NoPoster.okSaved(it) && !NoPoster.isWide(it) } else list.goodPosters()).let { if (onAll != null) it.take(previewLimit) else it }
     }
+    var focusedCardKey by remember { mutableStateOf<String?>(null) }
+    val shown = keepSelected(good, list) { focusedCardKey?.substringBeforeLast(CARD_ORDINAL) }
     val allFocus = remember { FocusRequester() }
     // Üstünde durulan kartın geniş resmi önceden indirilir: detay sayfası hazır açılır. Geçilen kartlarınki istenmez (2026-12-26:
     // her adımda üç büyük resim aynı sunucuda afişlerin önüne geçiyordu)
@@ -1778,13 +1802,12 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
             shown.map { c ->
                 val ordinal = occurrences.getOrDefault(c.url, 0)
                 occurrences[c.url] = ordinal + 1
-                "${c.url}#ftv-card-$ordinal"
+                "${c.url}$CARD_ORDINAL$ordinal"
             }
         }
     }
     val latestCardKeys = androidx.compose.runtime.rememberUpdatedState(cardKeys)
     val attachedCards = remember { mutableMapOf<String, FocusRequester>() }
-    var focusedCardKey by remember { mutableStateOf<String?>(null) }
     var headerLeafFocused by remember { mutableStateOf(false) }
     val currentOnRowHandle = androidx.compose.runtime.rememberUpdatedState(onRowHandle)
     androidx.compose.runtime.DisposableEffect(rowState, trackCards) {
