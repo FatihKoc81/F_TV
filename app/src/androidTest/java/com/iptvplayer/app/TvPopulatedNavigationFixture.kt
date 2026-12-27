@@ -75,7 +75,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                 Channel(
                     name = "Fixture Film ${row + 1}-${index + 1}",
                     url = "https://fixture.invalid/movie/${row + 1}/${index + 1}.mp4",
-                    logo = poster, backdrop = backdrop, group = group, genres = listOf(group),
+                    logo = artwork("synthetic-focus-poster-$row-$index.png", 144, 216), backdrop = backdrop, group = group, genres = listOf(group),
                     kind = "movie", year = 2025, score = 8.1, votes = 40_000
                 )
             }
@@ -1334,9 +1334,9 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             val rejectedTitle = "Fixture Film ${rejected.row}-${rejected.item}"
             check(rejectedTitle in dynamic.labels) { "Rejected sample was not visible before refresh: $rejected" }
             runOnMainSync {
-                NoPoster.measured(Channel(name = rejectedTitle,
-                    url = "https://fixture.invalid/movie/${rejected.row}/${rejected.item}.mp4", kind = "movie"),
-                    256, 144)
+                val rejectedChannel=ViewModelProvider(activity)[MainViewModel::class.java].allFilms.single{it.name==rejectedTitle}
+                check(!rejectedChannel.logo.isNullOrBlank())
+                NoPoster.measured(rejectedChannel,256,144)
             }
             until("preceding poster removed asynchronously, current card retained") {
                 rejectedTitle !in it.labels && card(it) == stable

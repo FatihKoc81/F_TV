@@ -319,6 +319,9 @@ object TvFocus {
         target != null && runCatching { target.requestFocus(); moved() }.getOrDefault(false)
 
     fun navDown(): Boolean {
+        // If the remote deliberately comes down from the top bar while the
+        // catalogue is scrolled, make the hero an explicit navigation target.
+        if (revealHero?.invoke() == true) return true
         if (request(hero) { anyFocus && !navFocused }) return true
         if (firstRowReady() && request(firstRow) { anyFocus && !navFocused }) return true
         if (fallbackReady() && request(fallback) { anyFocus && !navFocused }) return true
@@ -539,17 +542,26 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
     val pad = if (wide) 36.dp else 12.dp
     // Ana sayfa: katalog arkada yenilenince büyük film birden değişmesin (önbellekten açılış, sahip 2026-12-14)
     val heroKey: Any = if (kind == Tab.HOME) (vm.catalogReady to vm.topFilms.isEmpty()) else (vm.allFilms to vm.allSeries)
-    val heroes = remember(heroKey, kind, NoPoster.version) {
+    val heroPool = remember(heroKey, kind) {
         when (kind) {
             Tab.SERIES -> vm.freeSeries.take(8).ifEmpty { vm.allSeries.take(6) }
             Tab.FILMS -> vm.allFilms.drop(3).take(6)
             else -> (vm.topFilms.filter { (it.year ?: 0) >= HERO_MIN_YEAR }.take(20).filter { it.backdrop != null }.shuffled().take(6) + vm.homeFilms.filter { (it.year ?: 0) >= HERO_MIN_YEAR }.take(8).shuffled()).distinctBy { it.url }.take(8)
         }.let { l -> l.filter { (it.year ?: 0) >= HERO_MIN_YEAR }.ifEmpty { l } } // ön gösterimde 2000 öncesi film yok (sahip 2026-12-15)
             .let { l -> (if (wide) l.filter { it.backdrop != null } else emptyList()).ifEmpty { l.filter { it.logo != null } }.ifEmpty { l } }
-            .withPosters() // boş çıkan film büyük ekranda da görünmez (sahip 2026-12-19)
     }
-    var heroIndex by remember(heroes) { mutableIntStateOf(0) }
-    LaunchedEffect(heroes) { while (heroes.size > 1) { delay(10000); heroIndex = (heroIndex + 1) % heroes.size } }
+    // Artwork completion must not reshuffle the hero or restart its focus while
+    // the viewer is navigating another row. Only known display failures filter it.
+    val heroes = remember(heroPool, NoPoster.version) { heroPool.withPosters() }
+    val heroHasFocus = remember { mutableStateOf(false) }
+    var heroIndex by remember(heroKey, kind) { mutableIntStateOf(0) }
+    val shownHeroIndex = if (heroes.isEmpty()) 0 else heroIndex % heroes.size
+    LaunchedEffect(heroes.size, wide, heroHasFocus.value) {
+        while (heroes.size > 1 && (!wide || heroHasFocus.value)) {
+            delay(10000)
+            if (!wide || heroHasFocus.value) heroIndex = (heroIndex + 1) % heroes.size
+        }
+    }
     // Aşağı ok: tanıtım kartından ilk sıranın (En yüksek puanlı 1000 film / Yeni diziler) ilk kartına
     val rowFocus = remember { FocusRequester() }
     val rowReady = remember { mutableStateOf(false) }
@@ -596,7 +608,6 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
     // Açılışta bazen sayfa kayık açılıyordu (TV ilk odağı bir sıraya verip sonra büyük filme dönünce iki kaydırma yarışıyordu):
     // tek kaydırma işi var, yenisi eskisini iptal eder; büyük film seçiliyken sayfa hep en başta durur
     var scrollJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-    val heroHasFocus = remember { mutableStateOf(false) }
     // İBRAHİM kilidi (sahip 2026-12-15): ekrana çizilen sıralarda da Aksiyon'un ilk kartı Eşref Tek (F TV'de değişiklik yok)
     val posterVersion = NoPoster.version
     val topDisplay=remember(vm.topFilms,posterVersion){vm.topFilms.goodPosters()}
@@ -694,7 +705,8 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
     fun restoreInView(down: Boolean): Boolean {
         val layout = listState.layoutInfo
         val candidates = layout.visibleItemsInfo.filter {
-            requester(it) != null && it.offset + it.size > layout.viewportStartOffset && it.offset < layout.viewportEndOffset
+            requester(it) != null && it.offset + it.size > layout.viewportStartOffset && it.offset < layout.viewportEndOffset &&
+                !(down && userMoved.value && intendedIndex > 0 && it.index == 0)
         }
         val goal = intendedKey
         val anchor = layout.visibleItemsInfo.firstOrNull { goal != null && it.key == goal }?.index
@@ -718,7 +730,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
             // with the hero still visibly focused, not merely a missing leaf.
             if (wide && down && (intendedKey == "browse_top_films" || (kind == Tab.SERIES && intendedKey == (if (vm.update != null) "update_card" else firstSeriesKey))) && heroHasFocus.value && userMoved.value)
                 verticalJob?.isActive == true || TvFocus.populatedHeroDown?.invoke() == true
-            else wide && intendedIndex >= 0 && !hasBrowseLeaf() &&
+            else wide && intendedIndex > 0 && (!hasBrowseLeaf() || (heroHasFocus.value && userMoved.value)) &&
                 (verticalJob?.isActive == true || restoreInView(down))
         }
         val debugState: () -> String = {
@@ -755,7 +767,9 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
         leftRow.at = android.os.SystemClock.uptimeMillis()
     }
     /** Seçim kumandaya basılmadan sıradan büyük karta geçtiyse (seçili kart silindi, Android en üsttekini seçti) sayfa başa kaydırılmaz. */
-    fun heroStolen() = wide && leftRow.epoch == verticalEpoch && android.os.SystemClock.uptimeMillis() - leftRow.at < 150
+    fun heroStolen() = wide && userMoved.value && intendedIndex != 0 &&
+        (intendedIndex > 0 || leftRow.index > 0 || previousGenreIndex > 0) &&
+        (listState.canScrollBackward || intendedIndex > 1)
     fun rowGone(key: String) {
         val held = focusedGenre.value == key || (leftRow.key == key && android.os.SystemClock.uptimeMillis() - leftRow.at < 150)
         if (focusedGenre.value == key) focusedGenre.value = null
@@ -906,6 +920,10 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
             if (!wide || !listState.canScrollBackward) return@restore false
             if (rescueJob?.isActive == true) return@restore true
             userMoved.value = true
+            intendedIndex = 0
+            intendedKey = null
+            verticalEpoch++
+            verticalJob?.cancel()
             scrollJob?.cancel()
             rescueJob = scope.launch {
                 listState.scrollToItem(0)
@@ -921,11 +939,12 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
     // odağın kendi "görünür yap" kaydırması bu animasyonu kesebiliyor; kesilirse kısa beklemeden sonra sayfa en başa atlanır
     fun scrollTop() {
         scrollJob?.cancel()
-        if (!userMoved.value) { scrollJob = scope.launch { listState.scrollToItem(0) }; return }
+        val epoch = verticalEpoch
+        if (!userMoved.value) { scrollJob = scope.launch { if (!userMoved.value && verticalEpoch == epoch) listState.scrollToItem(0) }; return }
         scrollJob = scope.launch {
             try { listState.animateScrollToItem(0) } catch (e: kotlinx.coroutines.CancellationException) { if (!kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]!!.isActive) throw e }
             delay(250)
-            if (!atTop()) listState.scrollToItem(0)
+            if (verticalEpoch == epoch && heroHasFocus.value && !heroStolen() && !atTop()) listState.scrollToItem(0)
         }
     }
     fun vertical(down: Boolean): Boolean {
@@ -934,7 +953,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
         if (down && handoffPopulatedHero()) return true
         // Preserve Claude 363 intended-row accumulation during fast presses.
         // Only one actual remote scroll transaction at a time on movie/series tabs.
-        if (wide && kind != Tab.HOME) { scrollJob?.cancel(); userMoved.value = true }
+        if (wide) { scrollJob?.cancel(); userMoved.value = true }
         verticalEpoch++
         val dir = if (down) androidx.compose.ui.focus.FocusDirection.Down else androidx.compose.ui.focus.FocusDirection.Up
         // büyük film seçiliyken yukarı: sayfa başta değilse önce başa al
@@ -1097,9 +1116,28 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
         }, state = listState,
         contentPadding = PaddingValues(top = if (wide) 0.dp else navHeight(wide), bottom = if (wide) screenH / 2 else 32.dp), verticalArrangement = Arrangement.spacedBy(if (wide) 0.dp else 16.dp)) {
         item {
-            val hero = heroes.getOrNull(heroIndex)
-            if (hero != null) HeroCard(hero, wide, heroH, pad, firstFocus, onFocused = { f -> heroHasFocus.value = f; if (f && !heroStolen()) { if (wide && kind != Tab.HOME) { scrollJob?.cancel(); scrollJob = scope.launch { listState.scrollToItem(0) } } else scrollTop() } }, down = if (rowReady.value) rowFocus else FocusRequester.Default,
-                onReady = { heroReady.value = it }, dots = heroes.size to heroIndex,
+            val hero = heroes.getOrNull(shownHeroIndex)
+            if (hero != null) HeroCard(hero, wide, heroH, pad, firstFocus, onFocused = { f ->
+                heroHasFocus.value = f
+                if (f && heroStolen()) {
+                    // A removed or remeasured row can cause Android to select
+                    // the first focus target. Restore the intended catalogue row,
+                    // not the decorative hero. Never override an explicit UP.
+                    if (verticalJob?.isActive != true && listState.layoutInfo.totalItemsCount > 1) {
+                        val target = (if (intendedIndex > 0) intendedIndex else leftRow.index)
+                            .coerceIn(1, listState.layoutInfo.totalItemsCount - 1)
+                        val key = intendedKey?.takeIf { k -> listState.layoutInfo.visibleItemsInfo.any { it.key == k } }
+                        seekAndFocus(target, true, androidx.compose.ui.focus.FocusDirection.Down, key)
+                    }
+                } else if (f) {
+                    if (wide && kind != Tab.HOME) {
+                        scrollJob?.cancel()
+                        val epoch = verticalEpoch
+                        scrollJob = scope.launch { if (verticalEpoch == epoch && heroHasFocus.value) listState.scrollToItem(0) }
+                    } else scrollTop()
+                }
+            }, down = if (rowReady.value) rowFocus else FocusRequester.Default,
+                onReady = { heroReady.value = it }, dots = heroes.size to shownHeroIndex,
                 inList = vm.inMyList(hero), onList = { vm.toggleMyList(hero) },
                 onPlay = { if (hero.isSeries) open(hero) else vm.playQueue(hero).let { (q, qi) -> PlayerActivity.start(context, q, qi, dub = vm.shouldAutoDub(hero)) } },
                 onInfo = { open(hero) })

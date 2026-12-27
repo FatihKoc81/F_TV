@@ -45,6 +45,10 @@ class DownJumpProbe : Instrumentation() {
     private var strict = false
     private var mode = "jump"
     private var suffix = ""
+    private var baseline = false
+    @Volatile private var temporaryOutage = true
+    private val temporaryRequests = java.util.concurrent.atomic.AtomicInteger()
+    private val restoredRequests = java.util.concurrent.atomic.AtomicInteger()
     private lateinit var activity: MainActivity
     private val problems = mutableListOf<String>()
 
@@ -53,6 +57,7 @@ class DownJumpProbe : Instrumentation() {
         strict = arguments?.getString("strict") == "1"
         mode = arguments?.getString("mode") ?: "jump"
         suffix = arguments?.getString("suffix") ?: ""
+        baseline = arguments?.getString("baseline") == "1"
         start()
     }
 
@@ -88,7 +93,15 @@ class DownJumpProbe : Instrumentation() {
                         // Geç gelen afişler; 7'de biri yok (404), 7'de biri yatay: ikisi de kartı listeden çıkarır
                         if (!path.startsWith("/s")) SystemClock.sleep(200L + (n * 137L) % 1500L)
                         val out = it.getOutputStream()
-                        if (path.startsWith("/p") && n % 7 == 3) out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                        if (path.startsWith("/temporary")) {
+                            temporaryRequests.incrementAndGet()
+                            if(temporaryOutage)out.write("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                            else {
+                                restoredRequests.incrementAndGet()
+                                val body=tall[n % 5]
+                                out.write("HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray());out.write(body)
+                            }
+                        } else if (path.startsWith("/p") && n % 7 == 3) out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
                         else {
                             val body = if (back || path.startsWith("/sb") || (path.startsWith("/p") && n % 7 == 5)) wideArt[n % 5] else tall[n % 5]
                             out.write("HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray())
@@ -274,6 +287,55 @@ class DownJumpProbe : Instrumentation() {
         toHero(tab)
     }
 
+    private fun artworkHome() {
+        val transient=cards("Dram geçici afiş",8,"movie",steady=true){i,c->
+            c.copy(logo="$base/temporary${i+1}.png",backdrop=null)
+        }
+        runOnMainSync {
+            val vm=vm()
+            val rows=vm.homeGenres.map{(g,l)->g to if(g=="Dram")transient else l}
+            set(vm,"homeGenresState",rows)
+            set(vm,"allFilms",vm.topFilms+rows.flatMap{it.second})
+            set(vm,"steamyFilms",emptyList<Channel>())
+            set(vm,"freeFilms",emptyList<Channel>())
+        }
+        // Actual D-pad from the hero through TOP1000, Continue Watching,
+        // Aksiyon and Dram, not direct model navigation.
+        toHero(Tab.HOME)
+        repeat(4){sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN);SystemClock.sleep(950)}
+        val deadline=SystemClock.uptimeMillis()+20000L
+        while(temporaryRequests.get()<8&&SystemClock.uptimeMillis()<deadline)SystemClock.sleep(100L)
+        check(temporaryRequests.get()>0){"Temporary local artwork requests were never exercised"}
+        val prior=look()
+        shot("transient-before")
+        // Every request still returns 503. The old implementation removed
+        // these entirely although the films were valid and the server can recover.
+        SystemClock.sleep(8000L)
+        val after=look()
+        val retained=transient.count{com.iptvplayer.app.ui.NoPoster.ok(it)}
+        val dataCount=vm().allFilms.count{c->transient.any{it.url==c.url}}
+        say("ARTWORK TEMPORARY requests=${temporaryRequests.get()} retained=$retained/${transient.size} catalogue=$dataCount priorFocus=${prior.focus} afterFocus=${after.focus} row=${rowOf(after)}")
+        shot("transient-outage")
+        if(baseline){
+            if(retained<transient.size||after.hero) say("REPRODUCED old artwork omission or hero focus reset")
+            else say("BASELINE no omission observed in this bounded synthetic run")
+            return
+        }
+        check(retained==transient.size&&dataCount==transient.size){"Transient artwork failure removed valid movie cards"}
+        check(!after.hero&&after.focus!=null&&rowOf(after)=="Dram"){"Artwork completion stole deep catalogue focus: ${after.focus} ${rowOf(after)}"}
+        temporaryOutage=false
+        // Re-entry retries the very same movie identity after the provider is
+        // healthy. It must not need playlist deletion or a new movie record.
+        repeat(4){sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN);SystemClock.sleep(450)}
+        repeat(4){sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_UP);SystemClock.sleep(650)}
+        val healthy=SystemClock.uptimeMillis()+15000L
+        while(restoredRequests.get()==0&&SystemClock.uptimeMillis()<healthy)SystemClock.sleep(100L)
+        check(restoredRequests.get()>0){"Recovered artwork was not retried after returning to the row"}
+        check(transient.all{com.iptvplayer.app.ui.NoPoster.ok(it)})
+        shot("transient-recovered")
+        say("PASS valid transient-error movies preserved, deep-row focus retained and local artwork retried after recovery")
+    }
+
     override fun onStart() {
         try {
             serve()
@@ -281,6 +343,11 @@ class DownJumpProbe : Instrumentation() {
             quiet(); seed()
             SystemClock.sleep(7000)
             shot("ana-sayfa")
+            if (mode == "artwork") {
+                artworkHome()
+                finish(Activity.RESULT_OK, Bundle().apply { putString("stream", "ARTWORK FIXTURE COMPLETE\n") })
+                return
+            }
             if (mode == "home") {
                 sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN); SystemClock.sleep(900)
                 repeat(7) { sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT); SystemClock.sleep(350) }
