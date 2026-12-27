@@ -1,0 +1,186 @@
+name: F TV Test372 isolated artwork and scroll repair gate (no publish)
+on:
+  push:
+    branches: [verify/ftv-test372-loopback-diagnostic]
+    paths: ['.github/workflows/ftv-test372-loopback-diagnostic.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ftv-test372-loopback
+  cancel-in-progress: true
+env:
+  VERSION: '372'
+  PKG: com.fatihkoc.ftvtest
+  CERT: 6120e0e237eb3da1b5c872ea2beddff3389e7a2fb7cddd3ae433618034935283
+  BASE_SHA: 287285b5a830a048c8d8a85ab7fd228384fac90c8d5bc4271860363f277becc2
+  BASE_APP: 6bef01bd2d4e1357539a3ec35dc5943af415d2d7
+jobs:
+  tv:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [poster, artwork]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: F-TV-Test372-recheck-signed
+          run-id: 52031621452
+          github-token: ${{ github.token }}
+          path: verified
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - name: Enable emulator KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+      - name: Real Test 371 upgrade and Android TV emulator checks with physical key codes
+        shell: bash
+        run: |
+          mkdir -p evidence
+          cat > verify-tv.sh <<'SMOKE'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          MODE="$1"
+          # Always return synthetic UI/error evidence, even if the assertions fail.
+          trap 'adb pull "/sdcard/Android/data/$PKG/files/ftv-evidence" evidence/screenshots || true; adb shell dumpsys activity activities | grep -E "mResumedActivity|topResumedActivity" > evidence/resumed.txt || true; adb logcat -d -b crash > evidence/crash-buffer.txt || true' EXIT
+          adb shell wm size 1920x1080
+          if [ "$MODE" = jump ]; then adb shell wm density 320; else adb shell wm density 240; fi
+          adb shell wm dismiss-keyguard
+          printf '%s  %s\n' "$BASE_SHA" verified/previous.apk | sha256sum --check
+          echo '8c459318e562fd7c918f66eb6b5b64c7b9d2751f3011a65c661da217d29dca1d  verified/F-TV-Test.apk' | sha256sum -c
+          sha256sum --check verified/evidence/sha256.txt
+          adb shell cmd connectivity airplane-mode enable
+          adb shell svc wifi disable
+          adb shell svc data disable || true
+          adb install verified/previous.apk | tee evidence/old-install.txt
+          if [ "$MODE" = artwork ]; then
+            # Android TV is disposable. Restrict the app UID before enabling
+            # connectivity so Coil can observe a network but every non-loopback
+            # socket is rejected. There is no live playlist or owner data.
+            adb root
+            adb wait-for-device
+            test "$(adb shell id -u | tr -d '\r')" = 0
+            uid="$(adb shell cmd package list packages -U "$PKG" | tr -d '\r' | awk -v p="package:$PKG" '$1==p && $2 ~ /^uid:[0-9]+$/ {sub(/^uid:/,"",$2);print $2;exit}')"
+            [[ "$uid" =~ ^[0-9]+$ && "$uid" -ge 10000 ]]
+            adb shell iptables -I OUTPUT -m owner --uid-owner "$uid" ! -o lo -j REJECT
+            adb shell ip6tables -I OUTPUT -m owner --uid-owner "$uid" ! -o lo -j REJECT
+            adb shell iptables -C OUTPUT -m owner --uid-owner "$uid" ! -o lo -j REJECT
+            adb shell ip6tables -C OUTPUT -m owner --uid-owner "$uid" ! -o lo -j REJECT
+            adb shell cmd connectivity airplane-mode disable
+            adb shell svc wifi enable
+            sleep 8
+          fi
+          adb shell am start -W -n "$PKG/com.iptvplayer.app.MainActivity" | tee evidence/old-launch.txt
+          grep -Fq 'Status: ok' evidence/old-launch.txt
+          sleep 4
+          if [ "$MODE" = artwork ]; then
+            adb shell am force-stop "$PKG"
+            adb install verified/jump.apk
+            adb shell am instrument -w -e mode artwork -e baseline 1 -e suffix -baseline "$PKG.test/com.iptvplayer.app.DownJumpProbe" | tee evidence/artwork-baseline.txt
+            grep -Fq 'ARTWORK FIXTURE COMPLETE' evidence/artwork-baseline.txt
+            adb shell am force-stop "$PKG"
+          fi
+          adb shell dumpsys package "$PKG" | grep firstInstallTime | head -1 > evidence/first-install-before.txt
+          adb install -r verified/F-TV-Test.apk | tee evidence/upgrade-install.txt
+          grep -Fq 'Success' evidence/upgrade-install.txt
+          adb shell dumpsys package "$PKG" | grep 'versionCode=372' > evidence/upgrade-version.txt
+          adb shell dumpsys package "$PKG" | grep firstInstallTime | head -1 > evidence/first-install-after.txt
+          cmp evidence/first-install-before.txt evidence/first-install-after.txt
+          adb shell pm list features | grep -F android.software.leanback
+          adb shell am start -W -n "$PKG/com.iptvplayer.app.MainActivity" | tee evidence/launch.txt
+          grep -Fq 'Status: ok' evidence/launch.txt
+          sleep 6
+          adb shell pidof "$PKG"
+          adb shell am force-stop "$PKG"
+          if [ "$MODE" = artwork ]; then
+            test "$uid" = "$(adb shell cmd package list packages -U "$PKG" | tr -d '\r' | awk -v p="package:$PKG" '$1==p && $2 ~ /^uid:[0-9]+$/ {sub(/^uid:/,"",$2);print $2;exit}')"
+            adb shell iptables -C OUTPUT -m owner --uid-owner "$uid" ! -o lo -j REJECT
+            adb shell ip6tables -C OUTPUT -m owner --uid-owner "$uid" ! -o lo -j REJECT
+            adb shell dumpsys connectivity | grep -E 'Active default network|NetworkAgentInfo.*WIFI' > evidence/network.txt || true
+          else
+            adb shell cmd connectivity airplane-mode enable
+            adb shell svc wifi disable
+            adb shell svc data disable || true
+          fi
+          adb logcat -c
+          if [ "$MODE" = poster ]; then
+            mkdir -p loopback-empty
+            python3 -m http.server 8099 --bind 127.0.0.1 -d loopback-empty > evidence/fixture-http.log 2>&1 &
+            adb reverse tcp:8099 tcp:8099
+            adb install verified/poster.apk
+            adb shell am instrument -w "$PKG.test/com.iptvplayer.app.FilmDetails371Fixture" | tee evidence/poster.txt
+            firstok=false
+            if grep -Fq 'PASS intact poster edges' evidence/poster.txt;then firstok=true;fi
+            adb pull "/sdcard/Android/data/$PKG/files/ftv-evidence" evidence/first-pass || true
+            adb shell am force-stop "$PKG"
+            adb shell am instrument -w -e persistOnly 1 "$PKG.test/com.iptvplayer.app.FilmDetails371Fixture" | tee evidence/restart.txt
+            grep -Fq 'PASS persistent display filter after process restart; actual search result and saved favorite' evidence/restart.txt
+            test "$firstok" = true
+          elif [ "$MODE" = artwork ]; then
+            adb install -r verified/jump.apk
+            adb shell am instrument -w -e mode artwork -e strict 1 -e suffix -candidate "$PKG.test/com.iptvplayer.app.DownJumpProbe" | tee evidence/artwork-candidate.txt
+            grep -Fq 'PASS valid transient-error movies preserved, deep-row focus retained and local artwork retried after recovery' evidence/artwork-candidate.txt
+          elif [ "$MODE" = jump ]; then
+            adb install verified/jump.apk
+            adb shell am instrument -w -e strict 1 "$PKG.test/com.iptvplayer.app.DownJumpProbe" | tee evidence/jump.txt
+            grep -Fq 'ZIPLAMA YOK' evidence/jump.txt
+          else
+            adb shell cmd connectivity airplane-mode enable
+            adb shell svc wifi disable
+            adb install verified/navigation.apk
+            args=(-e broad366 1)
+            [ "$MODE" != focused ] || args=(-e focused365 1)
+            adb shell am instrument -w "${args[@]}" "$PKG.test/com.iptvplayer.app.TvPopulatedNavigationFixture" | tee evidence/navigation.txt
+            grep -Fq 'Personal HTTP and HTTPS account encoding; synthetic local HTTP Xtream authentication and catalog passed.' evidence/navigation.txt
+            if [ "$MODE" = navigation ]; then
+              for message in 'Eight equal visible cards, numbered 1–20' 'TV movie catalogue verified: exact 8x3, symmetric measured gaps' 'TV category grid verified: 8 columns, 3 fully visible rows' 'TV FILMS six physical DOWN moves never bounced upward' 'TV SERIES six physical DOWN moves never bounced upward' 'IPTV-only series DOWN and held DOWN never returned to earlier row' 'Populated TV navigation passed'; do
+                grep -Fq "$message" evidence/navigation.txt
+              done
+            else
+              grep -Fq 'TV logo physical short CENTER opened Home, held CENTER opened Settings without Home.' evidence/navigation.txt
+              grep -Fq 'Continue Watching newest series episode only; unrelated tile and actual stored resume positions preserved.' evidence/navigation.txt
+              grep -Fq 'Focused exact-source Test365 checks passed.' evidence/navigation.txt
+            fi
+          fi
+          adb logcat -d -b crash > evidence/crash-buffer.txt
+          ! grep -F "Process: $PKG," evidence/crash-buffer.txt
+          if [ "$MODE" = poster ]; then
+            adb pull "/sdcard/Android/data/$PKG/files/ftv-evidence" evidence/screenshots
+            for f in detail 404 search; do test -s "evidence/screenshots/ftv371-$f.png"; done
+          else
+            adb pull "/sdcard/Android/data/$PKG/files/ftv-evidence" evidence/screenshots
+          fi
+          if [ "$MODE" = navigation ]; then
+            for f in top1000-eight-and-compact-nav movie-catalogue-8x3-symmetric movie-catalogue-row4 top1000-end-half-width series-held-down; do
+              test -s "evidence/screenshots/ftv-fixture-$f.png"
+            done
+          elif [ "$MODE" = focused ]; then
+            test -s evidence/screenshots/ftv-fixture-continue-dedup-real-history.png
+            test -s evidence/screenshots/ftv-fixture-logo-long-press-settings.png
+          fi
+          SMOKE
+          bash -n verify-tv.sh
+      - name: Android TV 12 emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 31
+          target: android-tv
+          arch: x86
+          profile: tv_1080p
+          ram-size: 2048M
+          emulator-boot-timeout: 600
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save
+          script: bash verify-tv.sh ${{ matrix.mode }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: F-TV-Test372-loopback-tv-${{ matrix.mode }}
+          path: evidence
+          retention-days: 7
+
+# Retain original ArtworkRetryPolicy regression with explicit typed transient/ready results.
