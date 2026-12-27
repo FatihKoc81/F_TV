@@ -762,8 +762,25 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                     url="https://fixture.invalid/turkish/$i.mp4", language=if(tr) "tr" else if(i%4==0) "en" else null,
                     group="Dram", genres=listOf("Dram"), views=(1000-i).toLong())
             }
-            vm.openAll("Dil sınaması", raw, inTab=com.iptvplayer.app.ui.Tab.FILMS)
+            // Every default shelf is given the same deliberately mixed-language
+            // source; do not let a named category rely on UI translation.
+            state<List<Channel>>(vm,"topFilms").value=raw
+            state<List<Pair<String,List<Channel>>>>(vm,"homeGenresState").value=listOf("Aksiyon" to raw,"Dram" to raw,"Komedi" to raw)
         }
+        val shelfDeadline=SystemClock.elapsedRealtime()+8000
+        while(tagged().filterKeys { it.startsWith("ftv_top1000_card_") }.values.none { "TURKISH-SYNTH-" in (it.text+it.desc).joinToString(" ") } && SystemClock.elapsedRealtime()<shelfDeadline) SystemClock.sleep(150)
+        val topCards=tagged().filterKeys { it.startsWith("ftv_top1000_card_") }.values
+        check(topCards.isNotEmpty() && topCards.all { "TURKISH-SYNTH-" in (it.text+it.desc).joinToString(" ") }) { "Top shelf leaked an unverified language" }
+        val shelves=linkedSetOf<String>()
+        repeat(5) {
+            sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)
+            SystemClock.sleep(550)
+            val s=scene()
+            check(s.labels.none { "OTHER-SYNTH-" in it }) { "Default shelf revealed foreign content" }
+            for(name in listOf("Aksiyon","Dram","Komedi")) if(s.labels.any { name in it }) shelves+=name
+        }
+        check(shelves.containsAll(listOf("Aksiyon","Dram","Komedi"))) { "Test did not visit all mixed shelves: $shelves" }
+        runOnMainSync { ViewModelProvider(activity)[MainViewModel::class.java].openAll("Dil sınaması",raw,inTab=com.iptvplayer.app.ui.Tab.FILMS) }
         val seen=linkedSetOf<Int>()
         fun readPrefix() {
             val tags=tagged()

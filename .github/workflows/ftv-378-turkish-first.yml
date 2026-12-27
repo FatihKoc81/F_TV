@@ -81,7 +81,8 @@ jobs:
           unset KEYSTORE_BASE64
           export RELEASE_STORE_FILE="$keyfile"
           mkdir -p app/src/androidTest/assets
-          ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=160x90:rate=8 -t 125 -an -c:v libx264 -pix_fmt yuv420p -movflags +faststart app/src/androidTest/assets/fixture-silent.mp4
+          git show 7feec182733be76a2d7aa86898fbcabe583aff6c:app/src/androidTest/assets/fixture-silent.mp4 > app/src/androidTest/assets/fixture-silent.mp4
+          echo "6f854a40c69db8c7d4e45790b10106701a4a782f34f73d0d15824d29e4d8c2d0  app/src/androidTest/assets/fixture-silent.mp4" | sha256sum -c
           G() { ./gradlew --no-daemon --max-workers=2 "$@" -PversionCode="$VERSION" -PupdateRepo=FatihKoc81/F_TV; }
           BT="$ANDROID_HOME/build-tools/35.0.0"
           G ":app:assemble${TASK}Release" ":app:assemble${TASK}DebugAndroidTest" -PtestRunner=com.iptvplayer.app.TvPopulatedNavigationFixture
