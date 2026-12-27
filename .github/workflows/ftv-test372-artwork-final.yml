@@ -1,0 +1,154 @@
+name: Test372 exact final offline TV and isolated phone HTTP503 artwork proof
+on:
+  push:
+    branches: [verify/ftv-test372-artwork-final]
+    paths: ['.github/workflows/ftv-test372-artwork-final.yml']
+permissions:
+  contents: read
+  actions: read
+env:
+  PKG: com.fatihkoc.ftvtest
+  CERT: 6120e0e237eb3da1b5c872ea2beddff3389e7a2fb7cddd3ae433618034935283
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - uses: android-actions/setup-android@v3
+        with: {packages: 'platform-tools platforms;android-35 build-tools;35.0.0'}
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 52030285893
+          github-token: ${{ github.token }}
+          name: F-TV-Test372-repair-signed
+          path: verified
+      - name: Exact previously signed APKs unchanged; compile test runner only
+        env:
+          KEYSTORE_BASE64: ${{ secrets.F_TV_TEST_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.F_TV_TEST_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.F_TV_TEST_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.F_TV_TEST_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          git diff --quiet 7feec182733be76a2d7aa86898fbcabe583aff6c HEAD -- app/src/main app/src/ftv app/build.gradle.kts build.gradle.kts gradle
+          echo '287285b5a830a048c8d8a85ab7fd228384fac90c8d5bc4271860363f277becc2  verified/previous.apk' | sha256sum -c
+          echo '8c459318e562fd7c918f66eb6b5b64c7b9d2751f3011a65c661da217d29dca1d  verified/F-TV-Test.apk' | sha256sum -c
+          umask 077
+          keyfile="$(mktemp "$RUNNER_TEMP/ftv-test372-artwork.XXXXXX")"
+          trap 'rm -f "$keyfile"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$keyfile"
+          unset KEYSTORE_BASE64
+          export RELEASE_STORE_FILE="$keyfile"
+          chmod +x gradlew
+          ./gradlew --no-daemon --max-workers=2 :app:assembleFtvDebugAndroidTest -PtestApp -PversionCode=372 -PupdateRepo=FatihKoc81/F_TV -PtestRunner=com.iptvplayer.app.DownJumpProbe
+          mapfile -t tests < <(find app/build/outputs/apk/androidTest/ftv/debug -maxdepth 1 -name '*.apk')
+          test "${#tests[@]}" -eq 1
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          rm -f verified/finalprobe.apk
+          "$BT/apksigner" sign --ks "$keyfile" --ks-key-alias "$RELEASE_KEY_ALIAS" --ks-pass env:RELEASE_STORE_PASSWORD --key-pass env:RELEASE_KEY_PASSWORD --out verified/finalprobe.apk "${tests[0]}"
+          for f in verified/previous.apk verified/F-TV-Test.apk verified/finalprobe.apk; do
+            "$BT/apksigner" verify --print-certs "$f" > "$RUNNER_TEMP/cert.txt"
+            grep -Fiqx "Signer #1 certificate SHA-256 digest: $CERT" "$RUNNER_TEMP/cert.txt"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ftv372-artwork-final-exact
+          path: |
+            verified/previous.apk
+            verified/F-TV-Test.apk
+            verified/finalprobe.apk
+          retention-days: 7
+  native:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {mode: tv, api: 31, target: android-tv, arch: x86, profile: tv_1080p}
+          - {mode: phone, api: 35, target: google_apis, arch: x86_64, profile: pixel_6}
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {name: ftv372-artwork-final-exact, path: verified}
+      - uses: android-actions/setup-android@v3
+        with: {packages: 'platform-tools platforms;android-35 build-tools;35.0.0'}
+      - run: sudo chmod 666 /dev/kvm
+      - name: Exact original previous and candidate APK; no real network or user data
+        run: |
+          mkdir -p evidence
+          cat > final-artwork.sh <<'SCRIPT'
+          set -euo pipefail
+          MODE="$1"
+          trap 'adb pull "/sdcard/Android/data/$PKG/files/ftv-evidence" evidence/screenshots || true; adb logcat -d -b crash > evidence/crash-buffer.txt || true' EXIT
+          adb shell cmd connectivity airplane-mode enable
+          adb shell svc wifi disable
+          adb shell svc data disable || true
+          adb shell wm dismiss-keyguard
+          if [ "$MODE" = tv ];then adb shell wm size 1920x1080;adb shell wm density 240;else adb shell wm size 1080x2400;adb shell wm density 420;fi
+          echo '287285b5a830a048c8d8a85ab7fd228384fac90c8d5bc4271860363f277becc2  verified/previous.apk' | sha256sum -c
+          echo '8c459318e562fd7c918f66eb6b5b64c7b9d2751f3011a65c661da217d29dca1d  verified/F-TV-Test.apk' | sha256sum -c
+          adb install verified/previous.apk
+          if [ "$MODE" = tv ];then
+            adb install verified/finalprobe.apk
+            adb shell am instrument -w -e mode artwork -e offline 1 -e baseline 1 -e suffix -baseline "$PKG.test/com.iptvplayer.app.DownJumpProbe" | tee evidence/baseline.txt
+            grep -Fq 'ARTWORK FIXTURE COMPLETE' evidence/baseline.txt
+            adb shell am force-stop "$PKG"
+          fi
+          adb shell dumpsys package "$PKG" |grep firstInstallTime |head -1 > evidence/first-before.txt
+          adb install -r verified/F-TV-Test.apk |tee evidence/upgrade.txt
+          adb shell dumpsys package "$PKG" |grep firstInstallTime |head -1 > evidence/first-after.txt
+          cmp evidence/first-before.txt evidence/first-after.txt
+          adb shell dumpsys package "$PKG" |grep 'versionCode=372'
+          adb install -r verified/finalprobe.apk
+          if [ "$MODE" = phone ];then
+            # Google APIs userdebug fixture, not the production TV.
+            # Fail closed BEFORE networking if root or isolation is unavailable.
+            adb root
+            adb wait-for-device
+            test "$(adb shell id -u | tr -d '\r')" = 0
+            uid="$(adb shell cmd package list packages -U "$PKG" | tr -d '\r' | awk -v p="package:$PKG" '$1==p && $2 ~ /^uid:[0-9]+$/ {sub(/^uid:/,"",$2);print $2;exit}')"
+            [[ "$uid" =~ ^[0-9]+$ && "$uid" -ge 10000 ]]
+            adb shell iptables -I OUTPUT -m owner --uid-owner "$uid" ! -o lo -j REJECT
+            adb shell ip6tables -I OUTPUT -m owner --uid-owner "$uid" ! -o lo -j REJECT
+            adb shell iptables -C OUTPUT -m owner --uid-owner "$uid" ! -o lo -j REJECT
+            adb shell ip6tables -C OUTPUT -m owner --uid-owner "$uid" ! -o lo -j REJECT
+            adb shell cmd connectivity airplane-mode disable
+            adb shell svc wifi enable
+            sleep 15
+            adb shell dumpsys connectivity | grep -E 'Active default network|NetworkAgentInfo.*WIFI' > evidence/network.txt || true
+            adb logcat -c
+            adb shell am instrument -w -e mode artworkPhone -e strict 1 -e suffix -candidate "$PKG.test/com.iptvplayer.app.DownJumpProbe" |tee evidence/candidate.txt
+            grep -Fq 'PASS PHONE local HTTP503 kept valid catalogue cards' evidence/candidate.txt
+          else
+            adb logcat -c
+            adb shell am instrument -w -e mode artwork -e offline 1 -e strict 1 -e suffix -candidate "$PKG.test/com.iptvplayer.app.DownJumpProbe" |tee evidence/candidate.txt
+            grep -Fq 'PASS OFFLINE TV valid movie cards retained and Dram focus stable' evidence/candidate.txt
+          fi
+          adb logcat -d -b crash > evidence/crash-buffer.txt
+          ! grep -F "Process: $PKG," evidence/crash-buffer.txt
+          adb pull "/sdcard/Android/data/$PKG/files/ftv-evidence" evidence/screenshots
+          SCRIPT
+          bash -n final-artwork.sh
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.target }}
+          arch: ${{ matrix.arch }}
+          profile: ${{ matrix.profile }}
+          ram-size: 2048M
+          emulator-boot-timeout: 600
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save
+          script: bash final-artwork.sh ${{ matrix.mode }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ftv372-artwork-final-${{ matrix.mode }}
+          path: evidence/
+          retention-days: 7

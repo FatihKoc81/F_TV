@@ -46,6 +46,7 @@ class DownJumpProbe : Instrumentation() {
     private var mode = "jump"
     private var suffix = ""
     private var baseline = false
+    private var offlineCheck = false
     @Volatile private var temporaryOutage = true
     private val temporaryRequests = java.util.concurrent.atomic.AtomicInteger()
     private val restoredRequests = java.util.concurrent.atomic.AtomicInteger()
@@ -59,6 +60,7 @@ class DownJumpProbe : Instrumentation() {
         mode = arguments?.getString("mode") ?: "jump"
         suffix = arguments?.getString("suffix") ?: ""
         baseline = arguments?.getString("baseline") == "1"
+        offlineCheck = arguments?.getString("offline") == "1"
         start()
     }
 
@@ -82,6 +84,13 @@ class DownJumpProbe : Instrumentation() {
     }
     private val tall by lazy { List(5) { art(it, 200, 300) } }
     private val wideArt by lazy { List(5) { art(it, 640, 360) } }
+    // A unique, completely synthetic recovered image makes actual displayed
+    // local HTTP success measurable in a screenshot, not just a request count.
+    private val recoveredArt by lazy {
+        val b=Bitmap.createBitmap(200,300,Bitmap.Config.ARGB_8888)
+        b.eraseColor(0xFF08F1A5.toInt())
+        ByteArrayOutputStream().also{b.compress(Bitmap.CompressFormat.PNG,100,it);b.recycle()}.toByteArray()
+    }
     private fun serve() = Thread {
         while (!server.isClosed) {
             val socket = try { server.accept() } catch (_: Exception) { break }
@@ -99,7 +108,7 @@ class DownJumpProbe : Instrumentation() {
                             if(temporaryOutage)out.write("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
                             else {
                                 restoredRequests.incrementAndGet()
-                                val body=tall[n % 5]
+                                val body=recoveredArt
                                 out.write("HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray());out.write(body)
                             }
                         } else if (path.startsWith("/p") && n % 7 == 3) out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
@@ -154,10 +163,10 @@ class DownJumpProbe : Instrumentation() {
         val top = listOf("Gece Yarısı Treni", "Kuzey Işığı", "Son Liman", "Kayıp Harita", "Kırmızı Vadi", "Sessiz Şehir", "Altın Pusula", "Uzak Yıldız",
             "Fırtına Öncesi", "Demir Köprü", "Mavi Orman", "Eski Saat").let { names -> cards("Film", names.size, "movie", steady = true) { i, c -> c.copy(name = names[i]) } }
         val genres = listOf("Aksiyon", "Dram", "Komedi", "Aile", "Gerilim", "Tarih", "Savaş").map { g ->
-            if(mode=="artwork"&&g=="Dram"){
+            if((mode=="artwork"||mode=="artworkPhone")&&g=="Dram"){
                 transientMovies=cards("Dram geçici afiş",8,"movie",steady=true){i,c->c.copy(logo="$base/temporary${i+1}.png",backdrop=null)}
                 g to transientMovies
-            } else g to cards("$g filmi",16,"movie",steady=mode=="artwork")
+            } else g to cards("$g filmi",16,"movie",steady=mode.startsWith("artwork"))
         }
         val shows = sections()
         set(vm, "allFilms", top + genres.flatMap { it.second })
@@ -166,8 +175,8 @@ class DownJumpProbe : Instrumentation() {
         set(vm, "homeGenresState", genres)
         set(vm, "allSeries", shows.flatMap { it.second }); set(vm, "seriesSections", shows)
         // Ana sayfanın ve Filmler'in diğer sıraları da ölçülsün
-        set(vm, "steamyFilms", if(mode=="artwork")emptyList<Channel>() else cards("Tutkulu film", 12, "movie"))
-        set(vm, "freeFilms", if(mode=="artwork")emptyList<Channel>() else cards("Ücretsiz film", 12, "movie"))
+        set(vm, "steamyFilms", if(mode.startsWith("artwork"))emptyList<Channel>() else cards("Tutkulu film", 12, "movie"))
+        set(vm, "freeFilms", if(mode.startsWith("artwork"))emptyList<Channel>() else cards("Ücretsiz film", 12, "movie"))
         set(vm, "homeMovieChannels", List(8) { Channel(name = "Film Kanalı ${it + 1}", url = "https://fixture.invalid/live/$it", kind = "live") })
         set(vm, "browseLoading", false); set(vm, "catalogReady", true)
     }
@@ -311,7 +320,7 @@ class DownJumpProbe : Instrumentation() {
         shot("transient-before")
         val deadline=SystemClock.uptimeMillis()+12000L
         while(temporaryRequests.get()<8&&SystemClock.uptimeMillis()<deadline)SystemClock.sleep(100L)
-        if(!reached||temporaryRequests.get()==0){
+        if(!reached||(!offlineCheck&&temporaryRequests.get()==0)){
             say("ARTWORK TARGET reached=$reached requests=${temporaryRequests.get()} current=${look().focus}")
             if(baseline){
                 say("BASELINE target not reached in this bounded actual-remote run; no artwork omission claimed")
@@ -333,6 +342,10 @@ class DownJumpProbe : Instrumentation() {
         }
         check(retained==transient.size&&dataCount==transient.size){"Transient artwork failure removed valid movie cards"}
         check(!after.hero&&after.focus!=null&&(rowOf(after)=="Dram"||after.focus.contains("Dram geçici afiş"))){"Artwork completion stole deep catalogue focus: ${after.focus} ${rowOf(after)}"}
+        if(offlineCheck){
+            say("PASS OFFLINE TV valid movie cards retained and Dram focus stable")
+            return
+        }
         temporaryOutage=false
         // Actual UP then DOWN recompose the same row after local recovery.
         toHero(Tab.HOME)
@@ -345,6 +358,73 @@ class DownJumpProbe : Instrumentation() {
         say("PASS valid transient-error movies preserved, deep-row focus retained and local artwork retried after recovery")
     }
 
+    private fun labelsContain(value:String):Boolean{
+        var found=false
+        runOnMainSync {
+            val r=root(activity.window.decorView)?:return@runOnMainSync
+            fun visit(n:SemanticsNode){
+                val texts=n.config.getOrNull(SemanticsProperties.Text).orEmpty().map{it.text}+n.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+                if(texts.any{it.contains(value)})found=true
+                n.children.forEach(::visit)
+            }
+            visit(r.semanticsOwner.rootSemanticsNode)
+        }
+        return found
+    }
+    private fun swipe(up:Boolean){
+        val dm=targetContext.resources.displayMetrics
+        val x=dm.widthPixels*0.50f
+        val low=dm.heightPixels*0.80f;val high=dm.heightPixels*0.28f
+        val from=if(up)low else high;val to=if(up)high else low
+        val t=SystemClock.uptimeMillis()
+        fun send(action:Int,y:Float){val e=android.view.MotionEvent.obtain(t,SystemClock.uptimeMillis(),action,x,y,0);try{sendPointerSync(e)}finally{e.recycle()}}
+        send(android.view.MotionEvent.ACTION_DOWN,from)
+        for(i in 1..14){SystemClock.sleep(18);send(android.view.MotionEvent.ACTION_MOVE,from+(to-from)*i/14f)}
+        send(android.view.MotionEvent.ACTION_UP,to)
+        SystemClock.sleep(450)
+    }
+    private fun reachPhoneDrama():Boolean{
+        repeat(12){
+            if(labelsContain("Dram geçici afiş"))return true
+            swipe(true)
+        }
+        return labelsContain("Dram geçici afiş")
+    }
+    private fun phoneArtwork(){
+        val transient=transientMovies
+        check(transient.size==8)
+        check(reachPhoneDrama()){"Actual phone catalogue did not show transient Dram cards"}
+        val deadline=SystemClock.uptimeMillis()+25000L
+        while(temporaryRequests.get()<8&&SystemClock.uptimeMillis()<deadline)SystemClock.sleep(100L)
+        check(temporaryRequests.get()>0){"No real local HTTP503 image requests from the phone catalogue"}
+        SystemClock.sleep(6500L)
+        check(transient.all{com.iptvplayer.app.ui.NoPoster.ok(it)}){"HTTP503 hid valid movies"}
+        check(labelsContain("Dram geçici afiş")){"Real phone catalogue lost the transient row"}
+        shot("phone-transient")
+        say("PHONE HTTP503 actual artwork requests=${temporaryRequests.get()} all=${transient.size} valid cards remain visible")
+        temporaryOutage=false
+        // Swipe away and return to the exact existing row; no direct UI click
+        // or model replacement, the same records are composed again.
+        repeat(6){swipe(false)}
+        check(reachPhoneDrama()){"The same existing Dram row could not be reopened"}
+        val healthy=SystemClock.uptimeMillis()+20000L
+        var pixels=0
+        do {
+            val b=uiAutomation.takeScreenshot()
+            if(b!=null){
+                val a=IntArray(b.width*b.height);b.getPixels(a,0,b.width,0,0,b.width,b.height)
+                pixels=a.count{android.graphics.Color.red(it)<25&&android.graphics.Color.green(it)>225&&android.graphics.Color.blue(it) in 145..180}
+                b.recycle()
+            }
+            if(restoredRequests.get()>0&&pixels>200)break
+            SystemClock.sleep(350)
+        }while(SystemClock.uptimeMillis()<healthy)
+        check(restoredRequests.get()>0&&pixels>200){"Actual recovered poster did not render: requests=${restoredRequests.get()} pixels=$pixels"}
+        check(transient.all{com.iptvplayer.app.ui.NoPoster.ok(it)})
+        shot("phone-recovered")
+        say("PASS PHONE local HTTP503 kept valid catalogue cards; same local artwork retried and rendered, recovery requests=${restoredRequests.get()} pixels=$pixels")
+    }
+
     override fun onStart() {
         try {
             serve()
@@ -352,6 +432,11 @@ class DownJumpProbe : Instrumentation() {
             quiet(); seed()
             SystemClock.sleep(7000)
             shot("ana-sayfa")
+            if (mode == "artworkPhone") {
+                phoneArtwork()
+                finish(Activity.RESULT_OK, Bundle().apply { putString("stream","PHONE ARTWORK COMPLETE\n") })
+                return
+            }
             if (mode == "artwork") {
                 artworkHome()
                 finish(Activity.RESULT_OK, Bundle().apply { putString("stream", "ARTWORK FIXTURE COMPLETE\n") })
