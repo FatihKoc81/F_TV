@@ -114,9 +114,26 @@ class FilmDetails371Fixture:Instrumentation(){
             // above asserts the real UI on a fresh Activity, not a stale fixture reference.
             runOnMainSync{vm.searchQuery="Türkçe Deneme";check(vm.searchResults().any{it.url==film.url})}
             if(targetContext.packageManager.hasSystemFeature("android.software.leanback")){
-                sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);SystemClock.sleep(800)
+                sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                var mainVisible=false
+                fun waitMain():Boolean{
+                    val until=SystemClock.elapsedRealtime()+5000
+                    while(SystemClock.elapsedRealtime()<until){
+                        runOnMainSync{mainVisible=activity.hasWindowFocus()&&!activity.isFinishing}
+                        if(mainVisible)return true
+                        SystemClock.sleep(150)
+                    }
+                    return false
+                }
+                if(!waitMain()){
+                    // On a TV the first BACK can dismiss the real Player overlay.
+                    // Only if MainActivity did not resume, send the next real BACK.
+                    sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                    check(waitMain()){"MainActivity did not regain window focus after player BACK"}
+                }
                 runOnMainSync{vm.details=null;vm.searchQuery="Türkçe Deneme";vm.searchOpen=true}
-                await("Türkçe Deneme Filmi",18000);screenshot("search")
+                try{await("Türkçe Deneme Filmi",18000)}catch(e:Throwable){screenshot("search-missing");throw e}
+                screenshot("search")
             }
             check(PlaylistStore(targetContext).myList().any{it.url==film.url})
             finish(Activity.RESULT_OK,Bundle().apply{putString("stream","PASS intact poster edges; local 404 excluded only failed film, persistent hash, remaining category and search/favorite retained.\n")})

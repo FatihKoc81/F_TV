@@ -49,6 +49,7 @@ class DownJumpProbe : Instrumentation() {
     @Volatile private var temporaryOutage = true
     private val temporaryRequests = java.util.concurrent.atomic.AtomicInteger()
     private val restoredRequests = java.util.concurrent.atomic.AtomicInteger()
+    private var transientMovies:List<Channel> = emptyList()
     private lateinit var activity: MainActivity
     private val problems = mutableListOf<String>()
 
@@ -152,7 +153,12 @@ class DownJumpProbe : Instrumentation() {
         MainViewModel::class.java.getDeclaredField("homeSnapshotShown").apply { isAccessible = true }.setBoolean(vm, true)
         val top = listOf("Gece Yarısı Treni", "Kuzey Işığı", "Son Liman", "Kayıp Harita", "Kırmızı Vadi", "Sessiz Şehir", "Altın Pusula", "Uzak Yıldız",
             "Fırtına Öncesi", "Demir Köprü", "Mavi Orman", "Eski Saat").let { names -> cards("Film", names.size, "movie", steady = true) { i, c -> c.copy(name = names[i]) } }
-        val genres = listOf("Aksiyon", "Dram", "Komedi", "Aile", "Gerilim", "Tarih", "Savaş").map { it to cards("$it filmi", 16, "movie") }
+        val genres = listOf("Aksiyon", "Dram", "Komedi", "Aile", "Gerilim", "Tarih", "Savaş").map { g ->
+            if(mode=="artwork"&&g=="Dram"){
+                transientMovies=cards("Dram geçici afiş",8,"movie",steady=true){i,c->c.copy(logo="$base/temporary${i+1}.png",backdrop=null)}
+                g to transientMovies
+            } else g to cards("$g filmi",16,"movie",steady=mode=="artwork")
+        }
         val shows = sections()
         set(vm, "allFilms", top + genres.flatMap { it.second })
         set(vm, "topFilms", top); set(vm, "homeFilms", top)
@@ -160,8 +166,8 @@ class DownJumpProbe : Instrumentation() {
         set(vm, "homeGenresState", genres)
         set(vm, "allSeries", shows.flatMap { it.second }); set(vm, "seriesSections", shows)
         // Ana sayfanın ve Filmler'in diğer sıraları da ölçülsün
-        set(vm, "steamyFilms", cards("Tutkulu film", 12, "movie"))
-        set(vm, "freeFilms", cards("Ücretsiz film", 12, "movie"))
+        set(vm, "steamyFilms", if(mode=="artwork")emptyList<Channel>() else cards("Tutkulu film", 12, "movie"))
+        set(vm, "freeFilms", if(mode=="artwork")emptyList<Channel>() else cards("Ücretsiz film", 12, "movie"))
         set(vm, "homeMovieChannels", List(8) { Channel(name = "Film Kanalı ${it + 1}", url = "https://fixture.invalid/live/$it", kind = "live") })
         set(vm, "browseLoading", false); set(vm, "catalogReady", true)
     }
@@ -288,28 +294,32 @@ class DownJumpProbe : Instrumentation() {
     }
 
     private fun artworkHome() {
-        val transient=cards("Dram geçici afiş",8,"movie",steady=true){i,c->
-            c.copy(logo="$base/temporary${i+1}.png",backdrop=null)
+        val transient=transientMovies
+        check(transient.size==8)
+        // The exact transient group was seeded before any composition and
+        // never directly manipulated during navigation.
+        fun seekDrama():Boolean{
+            for(i in 0..10){
+                val cur=look();say("ARTWORK DOWN $i focus=${cur.focus} row=${rowOf(cur)} rows=${cur.rows.keys}")
+                if(rowOf(cur)=="Dram"||cur.focus?.contains("Dram geçici afiş")==true)return true
+                sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN);SystemClock.sleep(1000L)
+            }
+            return false
         }
-        runOnMainSync {
-            val vm=vm()
-            val rows=vm.homeGenres.map{(g,l)->g to if(g=="Dram")transient else l}
-            set(vm,"homeGenresState",rows)
-            set(vm,"allFilms",vm.topFilms+rows.flatMap{it.second})
-            set(vm,"steamyFilms",emptyList<Channel>())
-            set(vm,"freeFilms",emptyList<Channel>())
-        }
-        // Actual D-pad from the hero through TOP1000, Continue Watching,
-        // Aksiyon and Dram, not direct model navigation.
         toHero(Tab.HOME)
-        repeat(4){sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN);SystemClock.sleep(950)}
-        val deadline=SystemClock.uptimeMillis()+20000L
-        while(temporaryRequests.get()<8&&SystemClock.uptimeMillis()<deadline)SystemClock.sleep(100L)
-        check(temporaryRequests.get()>0){"Temporary local artwork requests were never exercised"}
-        val prior=look()
+        val reached=seekDrama()
         shot("transient-before")
-        // Every request still returns 503. The old implementation removed
-        // these entirely although the films were valid and the server can recover.
+        val deadline=SystemClock.uptimeMillis()+12000L
+        while(temporaryRequests.get()<8&&SystemClock.uptimeMillis()<deadline)SystemClock.sleep(100L)
+        if(!reached||temporaryRequests.get()==0){
+            say("ARTWORK TARGET reached=$reached requests=${temporaryRequests.get()} current=${look().focus}")
+            if(baseline){
+                say("BASELINE target not reached in this bounded actual-remote run; no artwork omission claimed")
+                return
+            }
+            error("Candidate could not reach real Dram row and exercise temporary local artwork")
+        }
+        val prior=look()
         SystemClock.sleep(8000L)
         val after=look()
         val retained=transient.count{com.iptvplayer.app.ui.NoPoster.ok(it)}
@@ -322,12 +332,11 @@ class DownJumpProbe : Instrumentation() {
             return
         }
         check(retained==transient.size&&dataCount==transient.size){"Transient artwork failure removed valid movie cards"}
-        check(!after.hero&&after.focus!=null&&rowOf(after)=="Dram"){"Artwork completion stole deep catalogue focus: ${after.focus} ${rowOf(after)}"}
+        check(!after.hero&&after.focus!=null&&(rowOf(after)=="Dram"||after.focus.contains("Dram geçici afiş"))){"Artwork completion stole deep catalogue focus: ${after.focus} ${rowOf(after)}"}
         temporaryOutage=false
-        // Re-entry retries the very same movie identity after the provider is
-        // healthy. It must not need playlist deletion or a new movie record.
-        repeat(4){sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN);SystemClock.sleep(450)}
-        repeat(4){sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_UP);SystemClock.sleep(650)}
+        // Actual UP then DOWN recompose the same row after local recovery.
+        toHero(Tab.HOME)
+        check(seekDrama()){"Could not reopen the same Dram row"}
         val healthy=SystemClock.uptimeMillis()+15000L
         while(restoredRequests.get()==0&&SystemClock.uptimeMillis()<healthy)SystemClock.sleep(100L)
         check(restoredRequests.get()>0){"Recovered artwork was not retried after returning to the row"}
