@@ -42,7 +42,7 @@ Q_TITLES = """query($c:Country!,$l:Language!,$f:TitleFilter,$after:String){
    content(country:$c,language:$l){title originalTitle originalReleaseYear runtime shortDescription ageCertification
     posterUrl backdrops{backdropUrl} genres{shortName} scoring{imdbScore imdbVotes}
     credits{role name}}
-   offers(country:$c,platform:WEB){monetizationType standardWebURL package{shortName}}EXTRA}}}}"""
+   offers(country:$c,platform:WEB){monetizationType standardWebURL audioLanguages package{shortName}}EXTRA}}}}"""
 # Dizilerin sezon ve bölüm sayısı; JustWatch bu alanları kabul etmezse sorgu bunlarsız sürer
 SHOW_EXTRA = " ... on Show{totalSeasonCount seasons{totalEpisodeCount}}"
 extra_ok = [True]
@@ -78,6 +78,15 @@ def img(path, profile):
     if not path:
         return None
     return IMG + path.replace("{profile}", profile).replace("{format}", "jpg")
+
+
+def provider_audio_languages(offers, provider, url):
+    """Audio evidence for the exact provider and chosen web offer; no inference from locale/title."""
+    return sorted({str(language).lower() for offer in offers or []
+                   if (offer.get("package") or {}).get("shortName") == provider
+                   and offer.get("standardWebURL") == url and url
+                   for language in offer.get("audioLanguages") or []
+                   if isinstance(language, str) and language})
 
 
 def main():
@@ -136,9 +145,10 @@ def main():
                         "c": [x["name"] for x in cr if x.get("role") == "ACTOR"][:3],
                         "dr": [x["name"] for x in cr if x.get("role") == "DIRECTOR"][:2],
                         "u": url,
+                        "audio_languages": provider_audio_languages(node.get("offers"), p["shortName"], url),
                         "s": node.get("totalSeasonCount"),
                         "e": sum((x or {}).get("totalEpisodeCount") or 0 for x in node.get("seasons") or []) or None,
-                    }.items() if v not in (None, [], "")})
+                    }.items() if k == "audio_languages" or v not in (None, [], "")})
                 if not d["pageInfo"]["hasNextPage"]:
                     break
                 after = d["pageInfo"]["endCursor"]
