@@ -70,8 +70,7 @@ jobs:
           export RELEASE_STORE_FILE="$keyfile"
           chmod +x gradlew
           # Disposable, original silent synthetic media for local test only.
-          mkdir -p app/src/androidTest/assets
-          ffmpeg -hide_banner -loglevel error -f lavfi -i color=c=navy:s=320x180:r=25 -t 8 -an -c:v libx264 -pix_fmt yuv420p -movflags +faststart -y app/src/androidTest/assets/fixture-silent.mp4
+          echo '6f854a40c69db8c7d4e45790b10106701a4a782f34f73d0d15824d29e4d8c2d0  app/src/androidTest/assets/fixture-silent.mp4' | sha256sum -c
           ./gradlew --no-daemon --max-workers=2 :app:testFtvDebugUnitTest -PtestApp -PversionCode="$VERSION"
           ./gradlew --no-daemon --max-workers=2 :app:assembleFtvRelease -PtestApp -PversionCode="$VERSION" -PupdateRepo=FatihKoc81/F_TV
           mapfile -t releases < <(find app/build/outputs/apk/ftv/release -maxdepth 1 -name '*.apk')
