@@ -125,3 +125,6 @@ fun List<Channel>.widesAfter(n: Int = 20): List<Channel> {
     for (c in this) if (head.size < n && !NoPoster.isWide(c)) head.add(c) else rest.add(c)
     return head + rest
 }
+
+/** Visible browse rows must contain a verified Turkish card; categories remain searchable. */
+fun List<Channel>.anyTurkishPoster(): Boolean = NoPoster.version >= 0 && any { com.iptvplayer.app.data.TurkishBrowse.verified(it) && NoPoster.ok(it) && !NoPoster.isWide(it) }

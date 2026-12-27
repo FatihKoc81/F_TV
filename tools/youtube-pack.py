@@ -101,6 +101,10 @@ def main():
                 "g": found[v["id"]], "m": dur, "v": int(stat.get("viewCount", 0)),
                 "y": (sn.get("publishedAt") or "")[:4], "img": thumb,
                 "d": (sn.get("description") or "").strip()[:240],
+                # Not defaultLanguage: that only denotes title/description translation.
+                "al": sn.get("defaultAudioLanguage"),
+                "audioTitle": sn.get("title", ""),
+
             })
     films.sort(key=lambda f: -f["v"])
     out = {"v": 1, "built": int(time.time()), "items": films}

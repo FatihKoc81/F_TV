@@ -8,7 +8,7 @@ import java.io.DataOutputStream
  * tür, dil gibi sık yinelenen kısa metinler bellekte tek kopya tutulur. Alan eklenirse [VERSION] artırılır, eski dosya yok sayılır.
  */
 object ChannelCodec {
-    const val VERSION = 1
+    const val VERSION = 2
 
     class Writer(private val o: DataOutputStream) {
         fun text(s: String) {

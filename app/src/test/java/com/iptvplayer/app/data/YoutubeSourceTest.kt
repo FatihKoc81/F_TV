@@ -12,14 +12,25 @@ import org.robolectric.annotation.Config
 class YoutubeSourceTest {
     @Test
     fun parsesPack() {
-        val list = YoutubeSource.parse("""{"v":1,"items":[{"id":"abc123","t":"Hababam Sınıfı","c":"Arzu Film","g":"Yeşilçam","m":95,"v":12000000,"y":"2015","img":"https://i.ytimg.com/vi/abc123/maxresdefault.jpg","d":"Kemal Sunal'lı klasik."}]}""")
+        val list = YoutubeSource.parse("""{"v":1,"items":[{"id":"abc123","t":"Hababam Sınıfı","c":"Arzu Film","g":"Yeşilçam","m":95,"v":12000000,"al":"tr","y":"2015","img":"https://i.ytimg.com/vi/abc123/maxresdefault.jpg","d":"Kemal Sunal'lı klasik."}]}""")
         val c = list.single()
         assertEquals("youtube://abc123", c.url)
         assertEquals("Yeşilçam", c.group)
         assertEquals(12000000L, c.views)
-        assertEquals("tr", c.language)
+        assertEquals("tr-TR", c.language)
+        assertTrue(TurkishBrowse.verified(c))
         assertTrue(c.isVod)
         assertTrue(c.description!!.startsWith("Kanal: Arzu Film · 1 sa 35 dk"))
+    }
+
+    @Test
+    fun oldPackDoesNotClaimUnverifiedTurkishAudio() {
+        val items = YoutubeSource.parse("""{"items":[{"id":"1","t":"Türkçe başlık","g":"Aile"},{"id":"2","t":"Film Türkçe Dublaj","g":"Aile"},{"id":"3","t":"Film","al":"en","g":"Aile"}]}""")
+        assertEquals(null, items[0].language)
+        assertTrue(!TurkishBrowse.verified(items[0]))
+        assertTrue(TurkishBrowse.verified(items[1]))
+        assertEquals("en", items[2].language)
+        assertTrue(!TurkishBrowse.verified(items[2]))
     }
 
     @Test

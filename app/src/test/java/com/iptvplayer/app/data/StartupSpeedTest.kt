@@ -61,7 +61,7 @@ class StartupSpeedTest {
 
     /** 1.0.377 yedek afişi ekledi: eski dosyalar (işaretsiz) aynen okunur, sürüm artmadığı için güncellemeden sonra açılış yavaşlamaz. */
     @Test fun spareLogoSurvivesAndOldRecordsStillRead() {
-        assertEquals(1, ChannelCodec.VERSION)
+        assertEquals(2, ChannelCodec.VERSION)
         val list = listOf(Channel(name = "Bir", url = "u1", logo = "https://k/1.jpg", logoAlt = "http://iptv/1.jpg", views = 5L), Channel(name = "İki", url = "u2", logo = "l"))
         val b = ByteArrayOutputStream(); DataOutputStream(b).use { ChannelCodec.Writer(it).list(list) }
         assertEquals(list, ChannelCodec.Reader(DataInputStream(ByteArrayInputStream(b.toByteArray()))).list())
