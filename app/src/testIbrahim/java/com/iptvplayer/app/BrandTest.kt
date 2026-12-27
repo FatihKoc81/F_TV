@@ -6,8 +6,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BrandTest {
-    private fun f(n: String) = Channel(name=n, url="https://fixture.invalid/movie/$n", kind="movie", logo="https://fixture.invalid/poster.png")
-    private fun series(name: String, id: String) = Channel(name=name, url="xtream-series://$id", kind="series",logo="https://fixture.invalid/poster.png")
+    private fun f(n: String) = Channel(name=n, url="https://fixture.invalid/movie/$n", kind="movie", language="tr", logo="https://fixture.invalid/poster.png")
+    private fun series(name: String, id: String) = Channel(name=name, url="xtream-series://$id", kind="series",language="tr",logo="https://fixture.invalid/poster.png")
     @Test fun absentExactTitleLeavesEveryRowUntouched() {
         val rows=listOf("Aksiyon" to listOf(f("A"),f("Eşref Tek 2"),f("B")),"Dram" to listOf(f("C")))
         assertEquals(rows,Brand.pinRows(rows,listOf(series("Eşref Tek 2","wrong"))))

@@ -1,0 +1,181 @@
+name: F TV Test373 Turkish first 50 isolated gate
+on:
+  push:
+    branches: [candidate/ftv-test-373-turkish-first]
+    paths: ['.github/workflows/ftv-test-373-turkish-first.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ftv-test-373-turkish-first
+  cancel-in-progress: true
+env:
+  VERSION: '373'
+  CERT: 6120e0e237eb3da1b5c872ea2beddff3389e7a2fb7cddd3ae433618034935283
+  BASE: 7feec182733be76a2d7aa86898fbcabe583aff6c
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { flavor: ftv, task: Ftv, apk: F-TV-Test.apk, tag: ftv-test-v1.0.372, pkg: com.fatihkoc.ftvtest, label: 'F TV Test', sha: 8c459318e562fd7c918f66eb6b5b64c7b9d2751f3011a65c661da217d29dca1d }
+    env:
+      FLAVOR: ${{ matrix.flavor }}
+      TASK: ${{ matrix.task }}
+      APK: ${{ matrix.apk }}
+      TAG: ${{ matrix.tag }}
+      PKG: ${{ matrix.pkg }}
+      LABEL: ${{ matrix.label }}
+      PREVIOUS_SHA: ${{ matrix.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: android-actions/setup-android@v3
+        with: { packages: 'platform-tools platforms;android-35 build-tools;35.0.0' }
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Exact previous public APK package and signature
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git diff --quiet "$BASE" HEAD -- app/src/ftv app/build.gradle.kts build.gradle.kts gradle
+          git diff --check "$BASE" HEAD
+          mkdir -p verified/evidence
+          gh release download "$TAG" -p "$APK" -O verified/previous.apk -R "$GITHUB_REPOSITORY"
+          printf '%s  %s\n' "$PREVIOUS_SHA" verified/previous.apk | sha256sum -c
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          "$BT/apksigner" verify --print-certs verified/previous.apk > verified/evidence/previous-certs.txt
+          grep -Fiqx "Signer #1 certificate SHA-256 digest: $CERT" verified/evidence/previous-certs.txt
+          ! grep -Fq 'Signer #2' verified/evidence/previous-certs.txt
+          "$BT/aapt" dump badging verified/previous.apk > verified/evidence/previous-manifest.txt
+          grep -Fq "package: name='$PKG' versionCode='372' versionName='1.0.372'" verified/evidence/previous-manifest.txt
+          grep -Fq "application-label:'$LABEL'" verified/evidence/previous-manifest.txt
+          git rev-parse HEAD > verified/evidence/source.txt
+      - name: Offline source logic tests
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          G() { ./gradlew --no-daemon --max-workers=2 "$@" -PtestApp -PversionCode="$VERSION"; }
+          tests=(--tests 'com.iptvplayer.app.data.TurkishBrowseTest' --tests 'com.iptvplayer.app.data.YoutubeSourceTest' --tests 'com.iptvplayer.app.data.StartupSpeedTest')
+          if [ "$FLAVOR" = ibrahim ]; then tests+=(--tests 'com.iptvplayer.app.BrandTest'); fi
+          G ":app:test${TASK}DebugUnitTest" "${tests[@]}"
+      - name: Sign existing personal package and dedicated native test APKs
+        env:
+          KEYSTORE_BASE64: ${{ secrets.F_TV_TEST_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.F_TV_TEST_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.F_TV_TEST_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.F_TV_TEST_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for key in KEYSTORE_BASE64 RELEASE_STORE_PASSWORD RELEASE_KEY_ALIAS RELEASE_KEY_PASSWORD; do test -n "${!key:-}"; done
+          umask 077
+          keyfile="$(mktemp "$RUNNER_TEMP/ftv-language.XXXXXX")"
+          trap 'rm -f "$keyfile"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$keyfile"
+          unset KEYSTORE_BASE64
+          export RELEASE_STORE_FILE="$keyfile"
+          mkdir -p app/src/androidTest/assets
+          echo "6f854a40c69db8c7d4e45790b10106701a4a782f34f73d0d15824d29e4d8c2d0  app/src/androidTest/assets/fixture-silent.mp4" | sha256sum -c
+          G() { ./gradlew --no-daemon --max-workers=2 "$@" -PtestApp -PversionCode="$VERSION" -PupdateRepo=FatihKoc81/F_TV; }
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          G ":app:assemble${TASK}Release" ":app:assemble${TASK}DebugAndroidTest" -PtestRunner=com.iptvplayer.app.TvPopulatedNavigationFixture
+          mapfile -t releaseapks < <(find "app/build/outputs/apk/$FLAVOR/release" -maxdepth 1 -name '*.apk')
+          test "${#releaseapks[@]}" -eq 1
+          cp "${releaseapks[0]}" "verified/$APK"
+          sign_test() {
+            mapfile -t t < <(find "app/build/outputs/apk/androidTest/$FLAVOR/debug" -maxdepth 1 -name '*.apk')
+            test "${#t[@]}" -eq 1
+            "$BT/apksigner" sign --ks "$keyfile" --ks-key-alias "$RELEASE_KEY_ALIAS" --ks-pass env:RELEASE_STORE_PASSWORD --key-pass env:RELEASE_KEY_PASSWORD --out "verified/$1.apk" "${t[0]}"
+          }
+          sign_test navigation
+          G ":app:assemble${TASK}DebugAndroidTest" -PtestRunner=com.iptvplayer.app.DownJumpProbe
+          sign_test jump
+          for f in "verified/$APK" verified/navigation.apk verified/jump.apk; do
+            "$BT/apksigner" verify --print-certs "$f" > "$RUNNER_TEMP/cert.txt"
+            grep -Fiqx "Signer #1 certificate SHA-256 digest: $CERT" "$RUNNER_TEMP/cert.txt"
+            ! grep -Fq 'Signer #2' "$RUNNER_TEMP/cert.txt"
+          done
+          "$BT/aapt" dump badging "verified/$APK" > verified/evidence/manifest.txt
+          grep -Fq "package: name='$PKG' versionCode='$VERSION' versionName='1.0.$VERSION'" verified/evidence/manifest.txt
+          grep -Fq "application-label:'$LABEL'" verified/evidence/manifest.txt
+          sha256sum "verified/$APK" | tee verified/evidence/sha256.txt
+      - uses: actions/upload-artifact@v4
+        with: { name: '${{ matrix.flavor }}-373-verified-signed', path: verified/, if-no-files-found: error, retention-days: 7 }
+  tv:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        flavor: [ftv]
+        mode: [language, jump]
+    env:
+      PKG: com.fatihkoc.ftvtest
+      APK: F-TV-Test.apk
+      MODE: ${{ matrix.mode }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: '${{ matrix.flavor }}-373-verified-signed', path: verified }
+      - uses: android-actions/setup-android@v3
+        with: { packages: 'platform-tools platforms;android-35 build-tools;35.0.0' }
+      - name: Enable emulator KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+      - name: Android TV exact same-package upgrade and native gate
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 31
+          target: android-tv
+          arch: x86
+          profile: tv_1080p
+          ram-size: 2048M
+          emulator-boot-timeout: 600
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save
+          script: |
+            bash -euo pipefail -c '
+              mkdir -p evidence
+              adb shell wm size 1920x1080
+              adb shell wm density 240
+              adb shell wm dismiss-keyguard
+              sha256sum -c verified/evidence/sha256.txt
+              adb shell cmd connectivity airplane-mode enable
+              adb shell svc wifi disable
+              adb shell svc data disable || true
+              adb install verified/previous.apk > evidence/old-install.txt
+              adb shell am start -W -n "$PKG/com.iptvplayer.app.MainActivity" > evidence/old-launch.txt
+              grep "Status: ok" evidence/old-launch.txt
+              adb shell dumpsys package "$PKG" | grep -m1 firstInstallTime > evidence/first-before.txt
+              adb shell dumpsys package "$PKG" | grep -m1 userId= > evidence/uid-before.txt
+              adb install -r "verified/$APK" > evidence/upgrade.txt
+              grep Success evidence/upgrade.txt
+              adb shell dumpsys package "$PKG" | grep -m1 firstInstallTime > evidence/first-after.txt
+              adb shell dumpsys package "$PKG" | grep -m1 userId= > evidence/uid-after.txt
+              cmp evidence/first-before.txt evidence/first-after.txt
+              cmp evidence/uid-before.txt evidence/uid-after.txt
+              adb shell dumpsys package "$PKG" | grep versionCode=373 > evidence/version.txt
+              adb shell am force-stop "$PKG"
+              adb logcat -c
+              if [ "$MODE" = language ]; then
+                adb install verified/navigation.apk
+                adb shell am instrument -w -e language378 1 "$PKG.test/com.iptvplayer.app.TvPopulatedNavigationFixture" | tee evidence/language.txt
+                grep -F "TURKISH-FIRST50 UI VERIFIED" evidence/language.txt
+                grep -F "Real grid: D-pad across first 50 all Turkish" evidence/language.txt
+              else
+                adb install verified/jump.apk
+                adb shell am instrument -w -e strict 1 "$PKG.test/com.iptvplayer.app.DownJumpProbe" | tee evidence/jump.txt
+                grep -F "ZIPLAMA YOK" evidence/jump.txt
+              fi
+              adb logcat -d -b crash > evidence/crash.txt
+              ! grep -F "Process: $PKG," evidence/crash.txt
+            '
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: '${{ matrix.flavor }}-373-tv-${{ matrix.mode }}', path: evidence/, retention-days: 7 }

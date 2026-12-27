@@ -7,6 +7,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.iptvplayer.app.data.Channel
+import com.iptvplayer.app.data.TurkishBrowse
 import com.iptvplayer.app.data.Country
 import com.iptvplayer.app.data.ArchiveSource
 import com.iptvplayer.app.data.LiveTv
@@ -77,7 +78,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // Oynatıcıda "Önerilen videolar" (sahip 2026-12-16): aynı türden en iyi filmler, yetmezse en yüksek puanlılar.
         // Yalnız uygulama içinde oynayanlar (IPTV ya da YouTube); animasyon kuralı: animasyon filmine yalnız animasyon önerilir
         val suggestFn: (Channel) -> List<Pair<String, List<Channel>>> = { c ->
-            fun playable(x: Channel) = !NoPoster.playbackHidden(x) && !x.isSeries && x.kind != "live" && x.url != c.url &&
+            fun playable(x: Channel) = TurkishBrowse.verified(x) && !NoPoster.playbackHidden(x) && !x.isSeries && x.kind != "live" && x.url != c.url &&
                 (x.url.startsWith("http") || x.url.startsWith("youtube://")) && !com.iptvplayer.app.data.StreamSource.isStream(x.url) &&
                 !com.iptvplayer.app.data.FreeSource.isFree(x.url) && !com.iptvplayer.app.data.Adult.isSteamy(x)
             val anim = "Animasyon" in c.genres
@@ -381,7 +382,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return list.filter { it.score != null && (it.votes ?: 0) >= 10_000 && (it.year ?: MIN_YEAR) >= MIN_YEAR }
             .sortedByDescending { c -> val v = (c.votes ?: 0).toDouble(); v / (v + m) * c.score!! + m / (v + m) * avg }
             .distinctBy { normTitle(it.originalName ?: it.name) + "|" + (it.year ?: 0) }
-            .take(limit)
+            .let(TurkishBrowse::storageOrder).take(limit)
     }
 
     private fun bayesRating(c: Channel): Double {
@@ -534,7 +535,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }.asCoroutineDispatcher()
     private fun homeSnapshotFile() = java.io.File(getApplication<android.app.Application>().filesDir, "home_snapshot.bin")
     /** Hesap listesi değişince kayıtlı ana sayfa kullanılmaz (güncelleme sonrası da kullanılır; okunamazsa silinir). */
-    private fun homeSnapshotKey() = "1|" +
+    private fun homeSnapshotKey() = "turkish-first-50-v1|" +
         playlists.filterNot { it.source.startsWith("archive:") }.map { it.id + ":" + it.updatedAt }.sorted().joinToString(",")
 
     private class HomeSnapshot(
@@ -554,9 +555,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 java.io.DataOutputStream(java.io.BufferedOutputStream(java.io.FileOutputStream(tmp), 1 shl 16)).use { o ->
                     val w = com.iptvplayer.app.data.ChannelCodec.Writer(o)
                     o.writeInt(com.iptvplayer.app.data.ChannelCodec.VERSION); w.text(key)
-                    w.list(h.top.take(1000)); w.list(h.home.take(30)); w.list(h.steamy.take(40)); w.list(h.series.take(30)); w.list(h.freeSeries.take(200))
+                    w.list(TurkishBrowse.storageOrder(h.top).take(1000)); w.list(TurkishBrowse.storageOrder(h.home).take(30)); w.list(TurkishBrowse.storageOrder(h.steamy).take(50)); w.list(TurkishBrowse.storageOrder(h.series).take(50)); w.list(TurkishBrowse.storageOrder(h.freeSeries).take(200))
                     o.writeInt(h.genres.size)
-                    h.genres.forEach { (g, l) -> w.text(g); w.list(l.take(40)) }
+                    h.genres.forEach { (g, l) -> w.text(g); w.list(TurkishBrowse.storageOrder(l).take(50)) }
                 }
                 if (tmp.renameTo(f)) homeSnapshotFile().delete() else tmp.delete()
             }.onFailure { tmp.delete(); f.delete() }
@@ -628,6 +629,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val group = c.group.substringAfterLast('⇒').substringAfterLast("=>").substringAfter("• ").trim().ifBlank { c.group }
         // Sağlayıcının puanı yalnız bilgi olarak (5'lik) tutulur; sıralamaya girmez
         return c.copy(name = name, year = year, rating = c.rating ?: score?.let { it / 2 }, group = group,
+            language = TurkishBrowse.providerLanguage(c.language, c.name, c.group),
             genres = c.genres.ifEmpty { canonicalGenres(group) })
     }
 
@@ -765,7 +767,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val films = com.iptvplayer.app.data.Adult.demoteSteamy(if (iFr.isEmpty()) readyOwn else interleave(iFr, readyOwn))
             val (steamy, clean) = films.partition(com.iptvplayer.app.data.Adult::isSteamy)
             val fS = com.iptvplayer.app.data.Adult.demoteSteamy(sS.filter { recentEnough(it) })
-            Built(sF, sS, films, iS /* klasik arşiv dizileri kaldırıldı (sahip 2026-12-15) */, steamy, topRated(clean), clean.take(30), spreadRows(genreRows(clean)),
+            Built(sF, sS, films, iS /* klasik arşiv dizileri kaldırıldı (sahip 2026-12-15) */, steamy, topRated(clean), TurkishBrowse.storageOrder(clean).take(30), spreadRows(genreRows(clean)),
                 fS, genreRows(fS + iS),
                 (iF.groupBy { it.group } + iS.groupBy { "Dizi • " + it.group }).filterKeys { it.isNotBlank() && it != "Dizi • " }.toList()
                     .sortedBy { (g, _) -> (if (g.startsWith("Dizi • ")) "1" else "0") + g })
@@ -869,10 +871,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val digital = keys.any { it in setOf("netflix", "prime", "hbomax", "disney", "appletv", "exxen", "gain", "tod", "tabii", "tvplus",
                 "puhutv", "blutv", "dsmart", "tivibu", "mubi", "paramount", "viki", "shahid", "crunchyroll", "youtube") } ||
                 Regex("exxen|\\bgain\\b|blu ?tv|puhu|tabii|\\btod\\b|dijital|netflix|amazon|prime|disney|hbo|tv\\+|yabanc|foreign").containsMatchIn(g)
-            val turkish = c.language == "tr" || Regex("yerli|türk|turk").containsMatchIn(g)
+            val turkish = TurkishBrowse.verified(c)
             if (!digital && turkish && (RX_TV_GROUP.containsMatchIn(g) || c.language == "tr")) tv += c
         }
-        return (listOf("En çok izlenen 100 dizi" to series.take(100), "Televizyon dizileri" to tv, "Aksiyon dizileri" to ak,
+        return (listOf("En çok izlenen 100 dizi" to TurkishBrowse.storageOrder(series).take(100), "Televizyon dizileri" to tv, "Aksiyon dizileri" to ak,
             "Netflix dizileri" to nf, "HBO Max dizileri" to hb, "Amazon Prime dizileri" to pr, "Disney+ dizileri" to dn, "Turkcell TV+ dizileri" to tp,
             "Çizgi film dizileri" to cz,
             // geri kalan bütün diziler tek karışık sırada (sahip 2026-12-15); sıra her gün değişir
@@ -881,7 +883,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 series.filterNot { it.url in used }.shuffled(java.util.Random(System.currentTimeMillis() / 86_400_000L))
             },
             // Karışık dizilerin altında (sahip 2026-12-15)
-            "Yeni diziler" to series.filter { (it.year ?: 0) > 0 }.sortedByDescending { it.year ?: 0 }.take(200)) +
+            "Yeni diziler" to series.filter { (it.year ?: 0) > 0 }.sortedByDescending { it.year ?: 0 }.let(TurkishBrowse::storageOrder).take(200)) +
             EXTRA_ORDER.map { it to extra[it].orEmpty() }).filter { it.second.isNotEmpty() }
     }
     private val EXTRA_ROWS = listOf(
@@ -1116,8 +1118,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val shown = HashSet<String>()
         return rows.map { (g, list) ->
             val (fresh, seen) = list.partition { it.url !in shown }
-            val ordered = fresh + seen
-            ordered.take(20).forEach { shown += it.url }
+            val ordered = TurkishBrowse.storageOrder(fresh + seen)
+            TurkishBrowse.verifiedOnly(ordered).take(20).forEach { shown += it.url }
             g to ordered
         }
     }
@@ -1126,7 +1128,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun similarTo(c: Channel): List<Channel> {
         val pool = if (c.isSeries || c.kind == "show") (freeSeries + allSeries) else allFilms
         val g = primaryGenre(c)
-        return pool.asSequence().filter { !NoPoster.playbackHidden(it) && it.url != c.url && primaryGenre(it) == g && !com.iptvplayer.app.data.Adult.isSteamy(it) }
+        return pool.asSequence().filter { TurkishBrowse.verified(it) && !NoPoster.playbackHidden(it) && it.url != c.url && primaryGenre(it) == g && !com.iptvplayer.app.data.Adult.isSteamy(it) }
             .sortedByDescending { (it.score ?: 0.0) * kotlin.math.ln(10.0 + (it.votes ?: 0)) }.distinctBy { it.name }.take(18).toList()
     }
 
@@ -1272,7 +1274,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             runCatching {
                 homeMovieChannels = store.categoryChannels("movies").filterNot { isBroken(it) }
-                    .sortedByDescending { it.language == "tr" || it.name.contains("TR", true) }.take(30)
+                    .let(TurkishBrowse::verifiedOnly).take(30)
             }
             if (builtInCatalog) playlists.firstOrNull { it.source == ArchiveSource.SOURCE_SERIES }?.let { p ->
                 runCatching {

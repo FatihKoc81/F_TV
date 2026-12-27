@@ -192,7 +192,7 @@ object StreamSource {
     }
 
     private fun metaOf(o: Raw, i: Int) = Channel(
-        name = o.text("t") ?: o.s["o"].orEmpty(), url = "meta://$i", kind = "movie",
+        name = o.text("t") ?: o.s["o"].orEmpty(), url = "meta://$i", kind = "movie", language = o.text("original_language") ?: o.text("l"),
         logo = o.text("p"), backdrop = o.text("b"), genres = o.list("g"), year = o.int("y"), description = o.text("d"),
         score = o.n["v"]?.takeIf { it > 0 }, votes = o.int("n"), originalName = o.text("o"), runtime = o.int("r"),
         cast = o.list("c"), directors = o.list("dr"),
@@ -208,6 +208,7 @@ object StreamSource {
             logo = o.text("p"), backdrop = o.text("b"), group = genres.firstOrNull() ?: p.label, genres = genres,
             year = o.int("y"), description = o.text("d"), score = o.n["v"]?.takeIf { it > 0 }, votes = o.int("n"),
             originalName = o.text("o"), runtime = o.int("r"), cast = o.list("c"), directors = o.list("dr"), age = o.text("a"),
+            language = listOfNotNull(o.text("audio_language"), o.text("original_language"), o.text("l")).plus(o.list("audio_languages")).joinToString(",").ifBlank { null },
             kind = if (o.s["k"] == "show") "show" else "movie", platforms = p.label, seasons = o.int("s"), episodes = o.int("e"),
         )
     }

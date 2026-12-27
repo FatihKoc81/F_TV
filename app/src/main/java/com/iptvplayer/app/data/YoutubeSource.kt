@@ -69,7 +69,9 @@ object YoutubeSource {
                 description = listOfNotNull(o.optString("c").ifBlank { null }?.let { "Kanal: $it" },
                     o.optInt("m").takeIf { it > 0 }?.let { "${it / 60} sa ${it % 60} dk" }).joinToString(" · ")
                     .let { meta -> listOf(meta, o.optString("d")).filter { it.isNotBlank() }.joinToString("\n") }.ifBlank { null },
-                language = "tr",
+                language = if (TurkishBrowse.isTurkishLanguage(o.optString("al")) ||
+                    TurkishBrowse.hasAudioLabel(o.optString("t")) || TurkishBrowse.hasAudioLabel(o.optString("audioTitle")))
+                    "tr-TR" else o.optString("al").ifBlank { null },
                 kind = "movie",
             )
         }

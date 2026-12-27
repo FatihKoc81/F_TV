@@ -76,7 +76,7 @@ object M3uParser {
                         rating = current?.attrs?.get("rating")?.toDoubleOrNull(),
                         votes = current?.attrs?.get("votes")?.toIntOrNull(),
                         views = current?.attrs?.get("views")?.toLongOrNull(),
-                        language = current?.attrs?.get("language")?.ifBlank { null },
+                        language = TurkishBrowse.providerLanguage(listOfNotNull(current?.attrs?.get("language"), current?.attrs?.get("audio-language"), current?.attrs?.get("audio_language"), current?.attrs?.get("tvg-language")).filter { it.isNotBlank() }.joinToString(",").ifBlank { null }, name, group),
                         description = current?.attrs?.get("desc")?.ifBlank { null },
                         kind = current?.attrs?.get("kind")?.ifBlank { null },
                     )

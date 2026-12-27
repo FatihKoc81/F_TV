@@ -48,7 +48,7 @@ object Brand {
         if (rows.none { isPinRow(it.first) }) return rows
         // Only the live catalog can attest the old synthetic fallback or a real
         // matching item, not a previous rendered snapshot. Never persist or invent it.
-        val confirmed = matchesIn(all).distinctBy { it.url }.filter(::usable)
+        val confirmed = matchesIn(all).distinctBy { it.url }.filter { usable(it) && com.iptvplayer.app.data.TurkishBrowse.verified(it) }
         val selected = confirmed.minWithOrNull(compareBy<Channel>({ rank(it) }, { it.url }))
         return rows.map { (name, contents) ->
             if (!isPinRow(name)) name to contents

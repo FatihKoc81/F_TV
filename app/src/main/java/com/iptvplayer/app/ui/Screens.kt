@@ -90,6 +90,7 @@ import com.iptvplayer.app.data.ArchiveSource
 import com.iptvplayer.app.update.Updater
 import androidx.compose.material3.ButtonDefaults
 import com.iptvplayer.app.data.Channel
+import com.iptvplayer.app.data.TurkishBrowse
 import com.iptvplayer.app.data.M3uParser
 import androidx.compose.material3.Switch
 import com.iptvplayer.app.data.DubConfig
@@ -398,7 +399,12 @@ internal fun ChannelsScreen(vm: MainViewModel, playlist: Playlist) {
     val groups = remember(vm.channels, vm.broken) { vm.groups() }
     // Afişi olmayan yok; afişi düzgün olmayan ilk 20'de yok, sonra gelir (sahip 2026-12-20)
     val pv = NoPoster.version
-    val visible = remember(vm.channels, vm.selectedGroup, vm.query, vm.favorites, vm.sortMode, vm.recent, vm.broken, pv) { vm.visibleChannels().let{if(vm.query.isNotBlank()||vm.selectedGroup in listOf(MainViewModel.FAVORITES,MainViewModel.RECENT,MainViewModel.BROKEN))it else it.withPosters().widesAfter(20)} }
+    var allLanguages by remember(playlist.id, vm.selectedGroup) { mutableStateOf(false) }
+    val explicitSelection = vm.query.isNotBlank() || vm.selectedGroup in setOf(MainViewModel.FAVORITES, MainViewModel.RECENT, MainViewModel.BROKEN) ||
+        vm.liveCountry?.code?.let { it != "TR" } == true
+    val catalogue = remember(vm.channels, vm.selectedGroup, vm.query, vm.favorites, vm.sortMode, vm.recent, vm.broken, pv, explicitSelection) { vm.visibleChannels().let { if(explicitSelection) it else it.withPosters().widesAfter(20) } }
+    val restricted = !allLanguages && !explicitSelection
+    val visible = remember(catalogue, restricted) { if (restricted) TurkishBrowse.defaultOrder(catalogue) else catalogue }
     var searching by remember { mutableStateOf(false) }
     var menuFor by remember { mutableStateOf<Int?>(null) }
     var pickCountry by remember { mutableStateOf(false) }
@@ -476,6 +482,7 @@ internal fun ChannelsScreen(vm: MainViewModel, playlist: Playlist) {
                         items(groups) { g -> GroupItem(g, g == vm.selectedGroup,
                             if (tvMovie) Modifier.height(TV_MOVIE_FILTER_HEIGHT).then(if (g == MainViewModel.ALL) Modifier.testTag("ftv_tv_movie_filter_all") else Modifier) else Modifier,
                             compact = tvMovie) { vm.selectedGroup = g } }
+                        if (!explicitSelection) item(key = "turkish_browse_switch") { GroupItem(if (allLanguages) "Tüm diller • Türkçe önceliğe dön" else "Türkçe öncelikli • Tüm diller", allLanguages, if (tvMovie) Modifier.height(TV_MOVIE_FILTER_HEIGHT) else Modifier, compact = tvMovie) { allLanguages = !allLanguages } }
                         if (vm.isArchive) {
                             item { Text("Sırala:", color = Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 8.dp)) }
                             items(SortMode.entries) { m -> SortChip(m, vm, tvMovie) }
@@ -507,9 +514,10 @@ internal fun ChannelsScreen(vm: MainViewModel, playlist: Playlist) {
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         items(groups) { g -> GroupItem(g, g == vm.selectedGroup, Modifier.fillMaxWidth()) { vm.selectedGroup = g } }
+                        if (!explicitSelection) item(key = "turkish_browse_switch") { GroupItem(if (allLanguages) "Tüm diller • Türkçe önceliğe dön" else "Türkçe öncelikli • Tüm diller", allLanguages, Modifier.fillMaxWidth()) { allLanguages = !allLanguages } }
                     }
                     androidx.compose.runtime.key(playlist.id) {
-                        ChannelGrid(visible, vm, play, { menuFor = it }, Modifier.weight(1f))
+                        ChannelGrid(visible, vm, play, { menuFor = it }, Modifier.weight(1f), restricted, explicitSelection)
                     }
                 }
             } else {
@@ -518,9 +526,10 @@ internal fun ChannelsScreen(vm: MainViewModel, playlist: Playlist) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     items(groups) { g -> GroupItem(g, g == vm.selectedGroup) { vm.selectedGroup = g } }
+                    if (!explicitSelection) item(key = "turkish_browse_switch") { GroupItem(if (allLanguages) "Tüm diller • Türkçe önceliğe dön" else "Türkçe öncelikli • Tüm diller", allLanguages) { allLanguages = !allLanguages } }
                 }
                 androidx.compose.runtime.key(playlist.id) {
-                        ChannelGrid(visible, vm, play, { menuFor = it }, Modifier.weight(1f))
+                        ChannelGrid(visible, vm, play, { menuFor = it }, Modifier.weight(1f), restricted, explicitSelection)
                     }
             }
         }
@@ -555,11 +564,11 @@ private fun GroupItem(name: String, selected: Boolean, modifier: Modifier = Modi
 }
 
 @Composable
-private fun ChannelGrid(list: List<Channel>, vm: MainViewModel, play: (Int) -> Unit, menu: (Int) -> Unit, modifier: Modifier) {
+private fun ChannelGrid(list: List<Channel>, vm: MainViewModel, play: (Int) -> Unit, menu: (Int) -> Unit, modifier: Modifier, restricted:Boolean, preserve:Boolean) {
     if (list.isEmpty()) {
         Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text(
-                if (vm.selectedGroup == MainViewModel.FAVORITES) "Favori yok. Kanala uzun basıp favorilere ekleyin." else "Kanal bulunamadı",
+                if (vm.selectedGroup == MainViewModel.FAVORITES) "Favori yok. Kanala uzun basıp favorilere ekleyin." else if (restricted) "Türkçe dili doğrulanmış içerik yok. Tüm diller seçilebilir." else "Kanal bulunamadı",
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
             )
         }
@@ -569,8 +578,14 @@ private fun ChannelGrid(list: List<Channel>, vm: MainViewModel, play: (Int) -> U
     // Afişsiz film/dizi kartı yok (sahip 2026-12-19, kalıcı kural; NoPoster)
     // Oynatma sırası değişmesin diye asıl sıra numaraları korunur
     val pv = NoPoster.version
-    val preserve=vm.query.isNotBlank()||vm.selectedGroup in listOf(MainViewModel.FAVORITES,MainViewModel.RECENT,MainViewModel.BROKEN)
-    val keep = remember(list,pv,preserve) { if(preserve||list.all(NoPoster::ok))null else list.indices.filter{NoPoster.ok(list[it])} }
+    val keep = remember(list, pv, preserve, restricted) {
+        val available = if(preserve) list.indices.toList() else list.indices.filter { NoPoster.ok(list[it]) }
+        val filtered = if (restricted) {
+            val position = available.associateBy { list[it].url }
+            TurkishBrowse.defaultOrder(available.map(list::get)).mapNotNull { position[it.url] }
+        } else available
+        if (filtered.size == list.size && filtered.indices.all { filtered[it] == it }) null else filtered
+    }
     val vod = list.firstOrNull()?.isVod == true
     // TV (2026-12-23): kategori/Tümü ekranında 8 sütun, 3 tam sıra.
     // Yükseklik ızgaranın gerçek görünür alanından hesaplanır; üst menü veya
@@ -607,7 +622,7 @@ private fun ChannelGrid(list: List<Channel>, vm: MainViewModel, play: (Int) -> U
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalArrangement = Arrangement.spacedBy(if (tvPosterGrid) tvRowGap else 10.dp),
     ) {
-        items(keep?.size ?: list.size, key = { k -> (keep?.get(k) ?: k).let { i -> "$i|${list[i].url}" } }) { k ->
+        items(keep?.size ?: list.size, key = { k -> (keep?.get(k) ?: k).let { i -> if (restricted) list[i].url else "$i|${list[i].url}" } }) { k ->
             val i = keep?.get(k) ?: k
             val c = list[i]
             val hideFilmTitle = tvPosterGrid && vm.tab == Tab.FILMS && !c.isSeries
