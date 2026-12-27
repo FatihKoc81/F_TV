@@ -1,4 +1,4 @@
-name: F TV Play378 verified first-50 Turkish native gates and protected signing
+name: F TV Play378 Turkish first-50 and saved offline catalogue gate
 on:
   push:
     branches: ['candidate/ftv-play-378-turkish']

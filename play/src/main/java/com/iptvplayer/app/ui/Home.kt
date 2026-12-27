@@ -1104,8 +1104,14 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
                 inList = vm.inMyList(hero), onList = { vm.toggleMyList(hero) },
                 onPlay = { if (hero.isSeries) open(hero) else vm.playQueue(hero).let { (q, qi) -> PlayerActivity.start(context, q, qi, dub = vm.shouldAutoDub(hero)) } },
                 onInfo = { open(hero) })
-            else EmptyPlayHero(wide, heroH, pad, firstFocus, down = if (wide && rowReady.value) rowFocus else FocusRequester.Default, onReady = { heroReady.value = it },
-                onAdd = { vm.selectTab(Tab.LISTS) })
+            else {
+                // A saved catalogue with missing/temporarily unavailable artwork or insufficient Turkish
+                // evidence is not a missing IPTV account. Offer the full catalogue without fake cards.
+                val available = if (kind == Tab.SERIES) vm.allSeries + vm.freeSeries else vm.allFilms.ifEmpty { vm.topFilms }
+                EmptyPlayHero(wide, heroH, pad, firstFocus, down = if (wide && rowReady.value) rowFocus else FocusRequester.Default,
+                    onReady = { heroReady.value = it }, hasCatalogue = available.isNotEmpty(),
+                    onAdd = { if (available.isNotEmpty()) vm.openAll(if(kind==Tab.SERIES) "Diziler" else "Filmler", available, inTab=if(kind==Tab.SERIES) Tab.SERIES else Tab.FILMS) else vm.selectTab(Tab.LISTS) })
+            }
         }
         // En yüksek puanlı 1000 film (puana göre sıralı); hemen altında "İzlemeye devam et"
         if (kind != Tab.SERIES && topDisplay.isNotEmpty()) item(key = "browse_top_films") {
@@ -2719,7 +2725,7 @@ private fun PhoneDetails(vm: MainViewModel, c: Channel) {
 
 @Composable
 private fun EmptyPlayHero(wide: Boolean, height: Dp, pad: Dp, focus: FocusRequester, down: FocusRequester,
-                          onReady: (Boolean) -> Unit, onAdd: () -> Unit) {
+                          onReady: (Boolean) -> Unit, hasCatalogue: Boolean = false, onAdd: () -> Unit) {
     androidx.compose.runtime.DisposableEffect(Unit) { onReady(true); onDispose { onReady(false) } }
     val shape = RoundedCornerShape(if (wide) 24.dp else 18.dp)
     Box((if (wide) Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp) else Modifier.padding(horizontal = pad))
@@ -2729,17 +2735,17 @@ private fun EmptyPlayHero(wide: Boolean, height: Dp, pad: Dp, focus: FocusReques
         .background(Brush.verticalGradient(listOf(Color(0xFF3A171C), Color(0xFF191316), Color(0xFF0C0C0C))))) {
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()
             .padding(start = if (wide) 48.dp else 16.dp, end = 16.dp, bottom = if (wide) 40.dp else 22.dp)) {
-            Text("KENDİ YAYINLARIN", style = if (wide) MaterialTheme.typography.displayMedium else MaterialTheme.typography.headlineMedium,
+            Text(if(hasCatalogue) "TÜRKÇE İÇERİKLER" else "KENDİ YAYINLARIN", style = if (wide) MaterialTheme.typography.displayMedium else MaterialTheme.typography.headlineMedium,
                 color = Color.White, fontWeight = FontWeight.Black, maxLines = 2)
             Spacer(Modifier.height(8.dp))
-            Text("F TV yayın sağlamaz. İzleme hakkın olan bir liste ekle.", style = MaterialTheme.typography.bodyMedium,
+            Text(if(hasCatalogue) "Türkçe sesi ve afişi doğrulanabilen içerikler burada görünür. Kataloğu açıp Tüm diller seçeneğini kullanabilirsin." else "F TV yayın sağlamaz. İzleme hakkın olan bir liste ekle.", style = MaterialTheme.typography.bodyMedium,
                 color = Color.White.copy(alpha = 0.75f))
             Spacer(Modifier.height(10.dp))
             Button(onClick = onAdd, modifier = Modifier.focusRequester(focus).focusProperties { this.down = down },
                 colors = ButtonDefaults.buttonColors(containerColor = Accent1)) {
-                Icon(Icons.Rounded.PlaylistAdd, null)
+                Icon(if(hasCatalogue) Icons.Rounded.ViewList else Icons.Rounded.PlaylistAdd, null)
                 Spacer(Modifier.width(8.dp))
-                Text("M3U / IPTV listesi ekle")
+                Text(if(hasCatalogue) "Tümünü Gör" else "M3U / IPTV listesi ekle")
             }
         }
         Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp),

@@ -137,6 +137,11 @@ class HttpLoginProbe : Instrumentation() {
         SystemClock.sleep(2500)
         // Bilgi listesi yoksa kapalı deneme sunucusunun afişleri yüklenemez; büyük kart o zaman boş kalır
         check((!has("KENDİ YAYINLARIN") || !File(targetContext.filesDir, "stream.json.gz").exists()) && vm.topFilms.size >= 10 && vm.topFilms.map { it.url }.distinct().size == vm.topFilms.size) { "İkinci açılışta ana sayfa bozuk" }
+        check(vm.topFilms.all(com.iptvplayer.app.data.TurkishBrowse::verified)) { "Kayıtlı Türkçe ses kanıtı kayboldu" }
+        if (has("TÜRKÇE İÇERİKLER")) {
+            check(has("Tümünü Gör")) { "Kayıtlı katalog için Tümünü Gör yok" }
+            say("ÇEVRİMDIŞI KATALOG: afişler yoksa kayıtlı Türkçe içerik ve Tümünü Gör erişimi korunuyor")
+        }
         shot("http-ikinci-acilis")
         finish(Activity.RESULT_OK, Bundle().apply { putString("stream", "IKINCI ACILIS TAMAM ($ms ms)\n") })
     }
