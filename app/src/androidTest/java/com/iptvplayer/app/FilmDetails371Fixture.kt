@@ -37,7 +37,7 @@ class FilmDetails371Fixture:Instrumentation(){
     }
     private fun screenshot(name:String,poster:Boolean=false){
         val bitmap=checkNotNull(uiAutomation.takeScreenshot())
-        val out=File(targetContext.filesDir,"ftv371-$name.png")
+        val out=File(requireNotNull(targetContext.getExternalFilesDir(null)), "ftv-evidence").apply { mkdirs() }.let { File(it, "ftv371-$name.png") }
         out.outputStream().use{check(bitmap.compress(Bitmap.CompressFormat.PNG,100,it))}
         if(poster){
             val pixels=IntArray(bitmap.width*bitmap.height);bitmap.getPixels(pixels,0,bitmap.width,0,0,bitmap.width,bitmap.height)
