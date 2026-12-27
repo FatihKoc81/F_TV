@@ -1,0 +1,91 @@
+name: Deliver isolated verified Turkish-first APK candidates
+on:
+  push:
+    branches: [candidate/ftv-turkish-delivery]
+    paths: ['.github/workflows/ftv-turkish-delivery.yml']
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: ftv-turkish-delivery
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NORMAL_RUN: '52108820902'
+      NORMAL_SHA: '8d2e73976673689192ad149a52924f6ac52f06fc'
+      TEST_RUN: '52108828361'
+      TEST_SHA: 'bc6517844eae15fb16f38c22c00f7c934aa5ece6'
+      NORMAL_TAG: candidate-turkish-first-378
+      TEST_TAG: candidate-turkish-test-373
+    steps:
+      - uses: android-actions/setup-android@v3
+        with: { packages: 'build-tools;35.0.0' }
+      - name: Verify immutable successful isolated source and native gates
+        run: |
+          set -euo pipefail
+          for item in "$NORMAL_RUN:$NORMAL_SHA:6" "$TEST_RUN:$TEST_SHA:3"; do
+            IFS=: read -r run sha count <<< "$item"
+            gh run view "$run" -R "$GITHUB_REPOSITORY" --json headSha,status,conclusion,jobs > "run-$run.json"
+            jq -e --arg sha "$sha" --argjson count "$count" '.headSha==$sha and .status=="completed" and .conclusion=="success" and (.jobs|length)==$count and all(.jobs[]; .conclusion=="success")' "run-$run.json"
+          done
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name > before-latest
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq '[.[]|select(.draft|not)|select(.tag_name|startswith("ibrahim-v") or startswith("ftv-test-v"))|.tag_name] | sort | .[]' > before-prefixed
+          ! gh release view "$NORMAL_TAG" -R "$GITHUB_REPOSITORY"
+          ! gh release view "$TEST_TAG" -R "$GITHUB_REPOSITORY"
+      - name: Download and verify exact signed APKs and native gate evidence
+        run: |
+          set -euo pipefail
+          gh run download "$NORMAL_RUN" -R "$GITHUB_REPOSITORY" -n ftv-378-verified-signed -D normal
+          gh run download "$NORMAL_RUN" -R "$GITHUB_REPOSITORY" -n ibrahim-378-verified-signed -D ibrahim
+          gh run download "$TEST_RUN" -R "$GITHUB_REPOSITORY" -n ftv-373-verified-signed -D test
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          for pair in "normal|F-TV.apk|$NORMAL_SHA|67f222c237763bc8fcbd29d5ed3c8714b7ac5b8f67b695258b938d725748b604|com.iptvplayer.app|378" "ibrahim|IBRAHIM.apk|$NORMAL_SHA|67f222c237763bc8fcbd29d5ed3c8714b7ac5b8f67b695258b938d725748b604|com.iptvplayer.ibrahim|378" "test|F-TV-Test.apk|$TEST_SHA|6120e0e237eb3da1b5c872ea2beddff3389e7a2fb7cddd3ae433618034935283|com.fatihkoc.ftvtest|373"; do
+            IFS='|' read -r folder apk sha cert pkg ver <<< "$pair"
+            grep -Fx "$sha" "$folder/evidence/source.txt"
+            case "$folder" in
+              normal) expected=57ac6b8ed5a49a6ac0df2a98e7fbe7d893c835c606c07a7ed1ad02151178e2a4 ;;
+              ibrahim) expected=aed50741ff3ea4f56847fab1f26302998f8279237ad55c525774bb2f4ca92137 ;;
+              test) expected=f3fd18bae692d744176ba7866e7b7f6bcd6c3a17599101243cf1184d18a945e9 ;;
+            esac
+            test "$expected" = "$(cut -d' ' -f1 "$folder/evidence/sha256.txt")"
+            printf '%s  %s\n' "$expected" "$folder/$apk" | sha256sum -c
+            "$BT/apksigner" verify --print-certs "$folder/$apk" > "$folder/certs.txt"
+            grep -Fiqx "Signer #1 certificate SHA-256 digest: $cert" "$folder/certs.txt"
+            ! grep -Fq 'Signer #2' "$folder/certs.txt"
+            "$BT/aapt" dump badging "$folder/$apk" > "$folder/badging.txt"
+            grep -Fq "package: name='$pkg' versionCode='$ver' versionName='1.0.$ver'" "$folder/badging.txt"
+          done
+          for pair in "$NORMAL_RUN|ftv|378" "$NORMAL_RUN|ibrahim|378" "$TEST_RUN|ftv|373"; do
+            IFS='|' read -r run flavor ver <<< "$pair"
+            out="gate-$flavor-$ver"
+            gh run download "$run" -R "$GITHUB_REPOSITORY" -n "$flavor-$ver-tv-language" -D "$out-language"
+            gh run download "$run" -R "$GITHUB_REPOSITORY" -n "$flavor-$ver-tv-jump" -D "$out-jump"
+            grep -F 'TURKISH-FIRST50 UI VERIFIED' "$out-language/language.txt"
+            grep -F 'Real grid: D-pad across first 50 all Turkish' "$out-language/language.txt"
+            grep -F 'ZIPLAMA YOK' "$out-jump/jump.txt"
+            grep Success "$out-language/upgrade.txt"
+            grep Success "$out-jump/upgrade.txt"
+          done
+      - name: Publish only nonlatest direct candidate URLs, not existing automatic update feeds
+        run: |
+          set -euo pipefail
+          sha256sum normal/F-TV.apk ibrahim/IBRAHIM.apk test/F-TV-Test.apk
+          gh release create "$NORMAL_TAG" normal/F-TV.apk ibrahim/IBRAHIM.apk -R "$GITHUB_REPOSITORY" --target "$NORMAL_SHA" --prerelease --latest=false --title 'F TV / İBRAHİM 1.0.378 bağımsız APK adayı' --notes 'Türkçe ses/dublaj veya orijinal dil doğrulanmış ilk 50 önceliği kategori ve raf başına. Yeterli doğrulanmış içerik yoksa yabancı içerikle doldurulmaz. Tüm diller ve arama katalog erişimini korur. Normal otomatik güncelleme ve Google Play değiştirilmedi.'
+          gh release create "$TEST_TAG" test/F-TV-Test.apk -R "$GITHUB_REPOSITORY" --target "$TEST_SHA" --prerelease --latest=false --title 'F TV Test 1.0.373 bağımsız APK adayı' --notes 'Türkçe ilk 50; Test APK mevcut imzası korunur. Test otomatik güncelleme ve Google Play değiştirilmedi.'
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name > after-latest
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq '[.[]|select(.draft|not)|select(.tag_name|startswith("ibrahim-v") or startswith("ftv-test-v"))|.tag_name] | sort | .[]' > after-prefixed
+          cmp before-latest after-latest
+          # The candidate adds list entries, so compare existing newest prefixed release per branch.
+          for prefix in ibrahim-v ftv-test-v; do
+            diff <(grep "^$prefix" before-prefixed | sort -V | tail -1) <(grep "^$prefix" after-prefixed | sort -V | tail -1)
+          done
+          mkdir -p downloaded
+          for pair in "$NORMAL_TAG|normal|F-TV.apk" "$NORMAL_TAG|ibrahim|IBRAHIM.apk" "$TEST_TAG|test|F-TV-Test.apk"; do
+            IFS='|' read -r tag folder apk <<< "$pair"
+            gh release download "$tag" -R "$GITHUB_REPOSITORY" -p "$apk" -O "downloaded/$apk"
+            cmp "$folder/$apk" "downloaded/$apk"
+            echo "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/$apk"
+          done
