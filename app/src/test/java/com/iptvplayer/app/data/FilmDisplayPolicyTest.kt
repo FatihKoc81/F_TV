@@ -1,6 +1,7 @@
 package com.iptvplayer.app.data
 
 import com.iptvplayer.app.ui.ArtworkRetryPolicy
+import com.iptvplayer.app.ui.ArtworkAttempt
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -33,7 +34,7 @@ class FilmDisplayPolicyTest {
     }
     @Test fun artworkRetryPartialRecoveryAndTerminalFailure()=runBlocking{
         var attempts=0
-        assertEquals("ok",ArtworkRetryPolicy.load{attempts++;if(attempts==2)"ok" else null});assertEquals(2,attempts)
-        attempts=0;assertNull(ArtworkRetryPolicy.load<String>{attempts++;null});assertEquals(3,attempts)
+        assertEquals(ArtworkAttempt.Ready("ok"),ArtworkRetryPolicy.load<String>{attempts++;if(attempts==2)ArtworkAttempt.Ready("ok") else ArtworkAttempt.Temporary});assertEquals(2,attempts)
+        attempts=0;assertSame(ArtworkAttempt.Temporary,ArtworkRetryPolicy.load<String>{attempts++;ArtworkAttempt.Temporary});assertEquals(3,attempts)
     }
 }
