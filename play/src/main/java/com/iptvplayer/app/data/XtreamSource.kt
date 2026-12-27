@@ -191,6 +191,11 @@ object XtreamSource {
         return (0 until c.length()).associate { c.getJSONObject(it).let { o -> o.optString("category_id") to o.optString("category_name") } }
     }
 
+    private fun metadataLanguage(o: JSONObject, group: String): String? =
+        TurkishBrowse.providerLanguage(listOf("audio_language", "audio_languages", "language", "original_language")
+            .map { o.optString(it) }.filter { it.isNotBlank() && it != "null" }.joinToString(",").ifBlank { null },
+            o.optString("name"), group)
+
     private fun clean(s: String) = s.replace('"', '\'').replace(',', '‚').replace('\n', ' ').trim()
 
     /** Hesabı doğrular, tüm içeriği tek M3U metnine çevirir (kind="live|movie|series"). */
@@ -237,6 +242,7 @@ object XtreamSource {
                 val rating = o.optString("rating_5based").toDoubleOrNull()?.takeIf { it > 0 }
                 val year = Regex("(19|20)\\d{2}").find(o.optString("name"))?.value
                 val attrs = StringBuilder(" kind=\"movie\" tvg-logo=\"${clean(o.optString("stream_icon"))}\" group-title=\"${clean(g)}\"")
+                metadataLanguage(o, g)?.let { attrs.append(" language=\"${clean(it)}\"") }
                 rating?.let { attrs.append(" rating=\"$it\"") }
                 year?.let { attrs.append(" year=\"$it\"") }
                 sb.append("#EXTINF:-1").append(attrs).append(",").append(clean(o.optString("name"))).append('\n')
@@ -253,6 +259,7 @@ object XtreamSource {
                 val rating = o.optString("rating_5based").toDoubleOrNull()?.takeIf { it > 0 }
                 val year = o.optString("releaseDate").take(4).takeIf { it.length == 4 && it.all(Char::isDigit) }
                 val attrs = StringBuilder(" kind=\"series\" tvg-logo=\"${clean(o.optString("cover"))}\" group-title=\"${clean(g)}\"")
+                metadataLanguage(o, g)?.let { attrs.append(" language=\"${clean(it)}\"") }
                 rating?.let { attrs.append(" rating=\"$it\"") }
                 year?.let { attrs.append(" year=\"$it\"") }
                 o.optString("plot").takeIf { it.length > 10 }?.let { attrs.append(" desc=\"${clean(it).take(240)}\"") }

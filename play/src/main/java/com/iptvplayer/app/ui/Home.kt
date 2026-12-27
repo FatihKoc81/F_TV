@@ -125,6 +125,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.SubcomposeAsyncImage
 import com.iptvplayer.app.data.ArchiveSource
 import com.iptvplayer.app.data.Channel
+import com.iptvplayer.app.data.TurkishBrowse
 import com.iptvplayer.app.data.M3uParser
 import com.iptvplayer.app.data.Playlist
 import com.iptvplayer.app.player.PlayerActivity
@@ -541,12 +542,12 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
     val context = LocalContext.current
     val pad = if (wide) 36.dp else 12.dp
     // Ana sayfa: katalog arkada yenilenince büyük film birden değişmesin (önbellekten açılış, sahip 2026-12-14)
-    val heroKey: Any = if (kind == Tab.HOME) (vm.catalogReady to vm.topFilms.isEmpty()) else (vm.allFilms to vm.allSeries)
+    val heroKey: Any = if (kind == Tab.HOME) Triple(vm.catalogReady, vm.topFilms.any(TurkishBrowse::verified), vm.homeFilms.any(TurkishBrowse::verified)) else (vm.allFilms to vm.allSeries)
     val heroes = remember(heroKey, kind, NoPoster.version) {
         when (kind) {
-            Tab.SERIES -> vm.freeSeries.take(8).ifEmpty { vm.allSeries.take(6) }
-            Tab.FILMS -> vm.allFilms.drop(3).take(6)
-            else -> (vm.topFilms.filter { (it.year ?: 0) >= HERO_MIN_YEAR }.take(20).filter { it.backdrop != null }.shuffled().take(6) + vm.homeFilms.filter { (it.year ?: 0) >= HERO_MIN_YEAR }.take(8).shuffled()).distinctBy { it.url }.take(8).ifEmpty { vm.topFilms.take(8) }
+            Tab.SERIES -> TurkishBrowse.verifiedOnly(vm.freeSeries).take(8).ifEmpty { TurkishBrowse.verifiedOnly(vm.allSeries).take(6) }
+            Tab.FILMS -> TurkishBrowse.verifiedOnly(vm.allFilms).let { it.drop(3).ifEmpty { it } }.take(6)
+            else -> (TurkishBrowse.verifiedOnly(vm.topFilms).filter { (it.year ?: 0) >= HERO_MIN_YEAR }.take(20).filter { it.backdrop != null }.shuffled().take(6) + TurkishBrowse.verifiedOnly(vm.homeFilms).filter { (it.year ?: 0) >= HERO_MIN_YEAR }.take(8).shuffled()).distinctBy { it.url }.take(8).ifEmpty { TurkishBrowse.verifiedOnly(vm.topFilms).take(8) }
         }.let { l -> l.filter { (it.year ?: 0) >= HERO_MIN_YEAR }.ifEmpty { l } } // ön gösterimde 2000 öncesi film yok (sahip 2026-12-15)
             .let { l -> (if (wide) l.filter { it.backdrop != null } else emptyList()).ifEmpty { l.filter { it.logo != null } }.ifEmpty { l } }
             .withPosters() // boş çıkan film büyük ekranda da görünmez (sahip 2026-12-19)
@@ -607,12 +608,12 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
     // Hiç afişi kalmayan sıra (sahip 2026-12-19: afişsiz gösterilmez) başlığıyla birlikte kalkar: boş sırada seçilecek kart olmadığı
     // için aşağı basınca sayfa ona kayıp geri dönüyordu (2026-12-23). Afişler sonradan elendikçe NoPoster.version bunu yeniler.
     val posterVersion = NoPoster.version
-    val topDisplay=remember(vm.topFilms,posterVersion){vm.topFilms.goodPosters()}
-    val shownSeries = remember(pinnedSeries, posterVersion) { pinnedSeries.filter { it.second.anyPoster() } }
-    val newSeries = remember(vm.freeSeries, posterVersion) { vm.freeSeries.filter { (it.year ?: 0) >= 2015 }.takeIf { it.anyPoster() }.orEmpty() }
-    val turkishSeries = remember(vm.freeSeries, posterVersion) { vm.freeSeries.filter { it.language == "tr" }.takeIf { it.size >= 4 && it.anyPoster() }.orEmpty() }
+    val topDisplay=remember(vm.topFilms,posterVersion){TurkishBrowse.verifiedOnly(vm.topFilms).goodPosters()}
+    val shownSeries = remember(pinnedSeries, posterVersion) { pinnedSeries.filter { it.second.anyTurkishPoster() } }
+    val newSeries = remember(vm.freeSeries, posterVersion) { vm.freeSeries.filter { (it.year ?: 0) >= 2015 }.takeIf { it.anyTurkishPoster() }.orEmpty() }
+    val turkishSeries = remember(vm.freeSeries, posterVersion) { vm.freeSeries.filter(TurkishBrowse::verified).takeIf { it.anyPoster() }.orEmpty() }
     val freeSeriesGroups = remember(vm.freeSeries, posterVersion) {
-        vm.freeSeries.groupBy { it.group }.entries.sortedByDescending { it.value.size }.map { it.key to it.value }.filter { it.second.size >= 6 && it.second.anyPoster() }
+        vm.freeSeries.groupBy { it.group }.entries.sortedByDescending { it.value.size }.map { it.key to it.value }.filter { it.second.anyTurkishPoster() }
     }
     val firstSeriesKey = if (kind == Tab.SERIES) when {
         newSeries.isNotEmpty() -> "fs_new"
@@ -621,7 +622,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
         shownSeries.isNotEmpty() -> "ss_" + shownSeries.first().first
         else -> null
     } else null
-    val recentFilms = vm.continueWatching().takeIf { it.anyPoster() }.orEmpty()
+    val recentFilms = TurkishBrowse.verifiedOnly(vm.continueWatching()).takeIf { it.anyTurkishPoster() }.orEmpty()
     val continueKey = "browse_continue_watching"
     // The viewport may show a preceding row while focus is centered on another one.
     // Keep a stable LazyColumn key and use actual focus, not firstVisibleItemIndex.
@@ -877,7 +878,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
     fun handoffPopulatedHero(): Boolean {
         if (!wide || !heroHasFocus.value) return false
         val firstKey = if (kind == Tab.SERIES) (if (vm.update != null) "update_card" else firstSeriesKey ?: return false)
-            else if (topDisplay.size >= 10) "browse_top_films" else return false
+            else if (topDisplay.isNotEmpty()) "browse_top_films" else return false
         userMoved.value = true
         if (verticalJob?.isActive == true && intendedKey == firstKey) return true
         verticalEpoch++
@@ -893,7 +894,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
         }
         return true
     }
-    androidx.compose.runtime.DisposableEffect(listState, wide, kind, firstSeriesKey, topDisplay.size >= 10, vm.update != null) {
+    androidx.compose.runtime.DisposableEffect(listState, wide, kind, firstSeriesKey, topDisplay.isNotEmpty(), vm.update != null) {
         val handler = { handoffPopulatedHero() }
         if (wide) TvFocus.populatedHeroDown = handler
         onDispose { if (TvFocus.populatedHeroDown === handler) TvFocus.populatedHeroDown = null }
@@ -1107,7 +1108,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
                 onAdd = { vm.selectTab(Tab.LISTS) })
         }
         // En yüksek puanlı 1000 film (puana göre sıralı); hemen altında "İzlemeye devam et"
-        if (kind != Tab.SERIES && topDisplay.size >= 10) item(key = "browse_top_films") {
+        if (kind != Tab.SERIES && topDisplay.isNotEmpty()) item(key = "browse_top_films") {
             Box(Modifier.onFocusChanged {
                 firstRowHasFocus.value = it.hasFocus
                 if (it.hasFocus && !userMoved.value && heroReady.value) scope.launch {
@@ -1142,11 +1143,12 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
                 }, onRowFocus = { hasFocus -> if (wide) firstRowHasFocus.value = hasFocus },
                 onAll = { vm.openAll("En yüksek puanlı filmler", vm.topFilms) }, onOpen = open) } }
         }
-        if (kind != Tab.SERIES && topDisplay.size < 10) item {
+        if (kind != Tab.SERIES && topDisplay.isEmpty()) item {
             EmptyPlayTopRow(wide && kind == Tab.HOME, pad,
                 (screenH - 4.dp - (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp - 24.dp) / HERO_RATIO_TV - 2.dp - 4.dp).coerceAtLeast(48.dp),
                 focus = rowFocus, up = firstFocus, onReady = { rowReady.value = it },
-                onAdd = { vm.selectTab(Tab.LISTS) })
+                caption = if (vm.topFilms.isNotEmpty()) "Türkçe içerikler • Tümü" else "IPTV hesabı ekle",
+                onAdd = { if(vm.topFilms.isNotEmpty())vm.openAll("En yüksek puanlı filmler",vm.topFilms) else vm.selectTab(Tab.LISTS) })
         }
         // İzlemeye devam et (sahip 2026-12-19): dizi bölümleri de görünür; açınca kaldığı saniyeden sürer
         if (kind == Tab.HOME && recentFilms.isNotEmpty()) item(key = continueKey) {
@@ -1175,9 +1177,9 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
             // Film türleri: Aksiyon, Dram, Komedi, Aile, Animasyon, Gerilim, Bilim Kurgu, Tarih, Belgesel, Savaş, sonra diğerleri
             // Sevişme ağırlıklı filmler diğer sıralarda yok; hepsi üstten 20. kategoride bir arada (sahip 2026-12-12)
             // İBRAHİM kilidi (sahip 2026-12-15): ekrana çizilen sıralarda da Aksiyon'un ilk kartı Eşref Tek
-            val genreRowsShown = pinnedGenres.filter { it.second.size >= 4 && it.second.anyPoster() }
-            val before = (if (topDisplay.size >= 10) 1 else 0) + (if (kind == Tab.HOME && recentFilms.isNotEmpty()) 1 else 0)
-            val steamyAt = if (vm.steamyFilms.size >= 4 && vm.steamyFilms.anyPoster()) (STEAMY_ROW - 1 - before).coerceIn(0, genreRowsShown.size) else -1
+            val genreRowsShown = pinnedGenres.filter { it.second.anyTurkishPoster() }
+            val before = (if (topDisplay.isNotEmpty()) 1 else 0) + (if (kind == Tab.HOME && recentFilms.isNotEmpty()) 1 else 0)
+            val steamyAt = if (vm.steamyFilms.anyTurkishPoster()) (STEAMY_ROW - 1 - before).coerceIn(0, genreRowsShown.size) else -1
             genreRowsShown.forEachIndexed { gi, (genre, list) ->
                 if (gi == steamyAt) item(key = "steamy") { trackedRow("steamy", STEAMY_TITLE, vm.steamyFilms) { vm.openAll(STEAMY_TITLE, vm.steamyFilms) } }
                 item(key = "g_$genre") {
@@ -1205,10 +1207,10 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
         // YouTube filmleri artık yukarıdaki tür sıralarında (2026-12-03); ayrı "· YouTube" sıraları tekrar olurdu
         // Türkiye'de ücretsiz platformlarda (Filmzie, JustWatch TV, Artiflix…) yasal olarak izlenen filmler
         val recentFree = if (kind != Tab.SERIES) vm.freeFilms.filter { (it.year ?: 0) >= 2000 } else emptyList()
-        if (recentFree.anyPoster()) {
+        if (recentFree.anyTurkishPoster()) {
             // Not aynı öğede: seçilemeyen ayrı bir öğe kumandayla inerken ara durak oluyordu
             item(key = "free_films") { Column {
-                trackedRow("free_films", "Ücretsiz platformlarda yeni filmler", recentFree.take(30)) { vm.openAll("Ücretsiz filmler", recentFree) }
+                trackedRow("free_films", "Ücretsiz platformlarda yeni filmler", recentFree) { vm.openAll("Ücretsiz filmler", recentFree) }
                 if (!wide) Spacer(Modifier.height(16.dp))
                 Text("Ücretsiz platform verileri: TMDB ve JustWatch. Filmler hak sahibi platformda açılır.",
                 style = MaterialTheme.typography.bodySmall, color = Muted, modifier = Modifier.padding(horizontal = pad))
@@ -1218,21 +1220,21 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
         if (vm.freeSeries.isNotEmpty()) {
             if (kind == Tab.HOME) {
                 if (turkishSeries.isNotEmpty()) item(key = "fs_tr_home") {
-                    trackedRow("fs_tr_home", "Türk dizileri", turkishSeries.take(30)) { vm.openAll("Türk dizileri", turkishSeries, inTab = Tab.SERIES) }
+                    trackedRow("fs_tr_home", "Türk dizileri", turkishSeries) { vm.openAll("Türk dizileri", turkishSeries, inTab = Tab.SERIES) }
                 }
             }
             if (kind == Tab.SERIES) {
                 if (newSeries.isNotEmpty()) item(key = "fs_new") {
-                    trackedRow("fs_new", "Yeni diziler", newSeries.take(40)) {
+                    trackedRow("fs_new", "Yeni diziler", newSeries) {
                         vm.openAll("Yeni diziler", newSeries, inTab = Tab.SERIES)
                     }
                 }
                 if (turkishSeries.isNotEmpty()) item(key = "fs_tr") {
-                    trackedRow("fs_tr", "Türk dizileri", turkishSeries.take(40)) { vm.openAll("Türk dizileri", turkishSeries, inTab = Tab.SERIES) }
+                    trackedRow("fs_tr", "Türk dizileri", turkishSeries) { vm.openAll("Türk dizileri", turkishSeries, inTab = Tab.SERIES) }
                 }
                 freeSeriesGroups.forEach { (g, list) ->
                     item(key = "fs_$g") {
-                        trackedRow("fs_$g", "$g dizileri", list.take(40)) { vm.openAll("Diziler", vm.freeSeries, group = g, inTab = Tab.SERIES) }
+                        trackedRow("fs_$g", "$g dizileri", list) { vm.openAll("Diziler", vm.freeSeries, group = g, inTab = Tab.SERIES) }
                     }
                 }
             }
@@ -1241,15 +1243,16 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
         // Sahip 2026-12-15: en çok izlenen 100 dizi, altında Türk TV dizileri, Netflix, Amazon Prime, HBO Max
         if (kind == Tab.SERIES) shownSeries.forEachIndexed { si, (title, list) ->
             item(key = "ss_$title") {
-                trackedRow("ss_$title", title, list.take(if (si == 0) 100 else 40), numbered = si == 0) {
+                trackedRow("ss_$title", title, list, numbered = si == 0) {
                     vm.openAll(title, list, inTab = Tab.SERIES)
                 }
             }
         }
         // Sağlayıcının kategori sıraları kaldırıldı: geri kalan diziler "Karışık diziler" sırasında (sahip 2026-12-15)
-        if (kind == Tab.HOME && vm.homeMovieChannels.isNotEmpty()) item(key = "movie_channels") {
+        val turkishMovieChannels = TurkishBrowse.verifiedOnly(vm.homeMovieChannels)
+        if (kind == Tab.HOME && turkishMovieChannels.isNotEmpty()) item(key = "movie_channels") {
             TrackedBlock("movie_channels") {
-                LiveRow("7/24 film kanalları", vm.homeMovieChannels, wide, pad) { i -> playLive(vm.homeMovieChannels, i) }
+                LiveRow("7/24 film kanalları", turkishMovieChannels, wide, pad) { i -> playLive(turkishMovieChannels, i) }
             }
         }
     }
@@ -1481,7 +1484,7 @@ private fun TopWideRow(list: List<Channel>, pad: Dp, rowHeight: Dp, firstFocus: 
     val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
     val pv = NoPoster.version
     // Yatay resmi olmayan film sağlayıcının afişiyle, sonda: gerçek hesapta şerit boş kalmasın
-    val shown = remember(list, pv) { list.goodPosters().let { l -> l.filter { it.backdrop != null } + l.filter { it.backdrop == null } }.distinctBy { it.url }.take(ROW_LIMIT) }
+    val shown = remember(list, pv) { TurkishBrowse.verifiedOnly(list).goodPosters().let { l -> l.filter { it.backdrop != null } + l.filter { it.backdrop == null } }.distinctBy { it.url }.take(ROW_LIMIT) }
     val geometry = topStripGeometry(screenW)
     val gap = geometry.gap
     val cardW = geometry.cardWidth
@@ -1702,7 +1705,7 @@ private class TvRowFocusHandle(
 @Composable
 private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp, numbered: Boolean = false,
                       firstFocus: FocusRequester? = null, firstReady: androidx.compose.runtime.MutableState<Boolean>? = null,
-                      onAll: (() -> Unit)? = null, showHeader: Boolean = true, topGap: Dp = 0.dp, rowHeight: Dp? = null, verticalEpoch: (() -> Int)? = null, onRowHandle: ((TvRowFocusHandle?) -> Unit)? = null, onRowFocus: ((Boolean) -> Unit)? = null, keepSaved:Boolean=false, onOpen: (Channel) -> Unit) {
+                      onAll: (() -> Unit)? = null, showHeader: Boolean = true, topGap: Dp = 0.dp, rowHeight: Dp? = null, verticalEpoch: (() -> Int)? = null, onRowHandle: ((TvRowFocusHandle?) -> Unit)? = null, onRowFocus: ((Boolean) -> Unit)? = null, keepSaved:Boolean=false, turkishFirst:Boolean=true, onOpen: (Channel) -> Unit) {
     var focused by remember(list) { mutableIntStateOf(-1) }
     // TV: ekranda tam 8 kart; sağda ve solda eşit boşluk, kartlar arası eşit aralık (sahip isteği 2026-11-30)
     val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
@@ -1723,7 +1726,8 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
     val pv = NoPoster.version
     // Sahip 2026-12-20: afişi düzgün olmayan (yatay/kare resimli) hiçbir sırada görünmez
     val previewLimit = if (wide && showHeader) TV_HEADER_ROW_LIMIT else ROW_LIMIT
-    val shown = remember(list, pv, previewLimit, onAll != null,keepSaved) { (if(keepSaved)list else list.goodPosters()).let { if (onAll != null) it.take(previewLimit) else it } }
+    val eligible = remember(list,turkishFirst) { if(turkishFirst) TurkishBrowse.verifiedOnly(list) else list }
+    val shown = remember(eligible, pv, previewLimit, onAll != null,keepSaved) { (if(keepSaved)eligible else eligible.goodPosters()).let { if (onAll != null) it.take(previewLimit) else it } }
     val allFocus = remember { FocusRequester() }
     // Kumanda (sahip videosu 2026-12-12): aşağı inince sıraya hep ilk filmden girilir; sıradan çıkınca sıra başa döner
     val ownFirst = remember { FocusRequester() }
@@ -2463,7 +2467,7 @@ private fun MyListPage(vm: MainViewModel, wide: Boolean) {
         }
         item {
             if (vm.myList.isEmpty()) Text("Listen boş. Bir film ya da dizide \"+ Listem\"e bas.", color = Muted, modifier = Modifier.padding(horizontal = pad, vertical = 8.dp))
-            else ExpandRow("Listem", vm.myList, wide, pad,keepSaved=true) { vm.showDetails(it) }
+            else ExpandRow("Listem", vm.myList, wide, pad,keepSaved=true,turkishFirst=false) { vm.showDetails(it) }
         }
         item {
             Row(Modifier.padding(horizontal = pad), verticalAlignment = Alignment.CenterVertically) {
@@ -2749,7 +2753,7 @@ private fun EmptyPlayHero(wide: Boolean, height: Dp, pad: Dp, focus: FocusReques
 
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
-private fun EmptyPlayTopRow(wide: Boolean, pad: Dp, height: Dp, focus: FocusRequester, up: FocusRequester, onReady: (Boolean) -> Unit, onAdd: () -> Unit) {
+private fun EmptyPlayTopRow(wide: Boolean, pad: Dp, height: Dp, focus: FocusRequester, up: FocusRequester, onReady: (Boolean) -> Unit, caption: String="IPTV hesabı ekle", onAdd: () -> Unit) {
     androidx.compose.runtime.DisposableEffect(wide) { onReady(wide); onDispose { onReady(false) } }
     val shape = RoundedCornerShape(if (wide) 12.dp else 6.dp)
     if (wide) {
@@ -2761,7 +2765,7 @@ private fun EmptyPlayTopRow(wide: Boolean, pad: Dp, height: Dp, focus: FocusRequ
                 if (i == 0) Box(Modifier.width(geometry.cardWidth).fillMaxHeight().focusRequester(focus)
                     .focusProperties { this.up = up }.tvCard(outline = false, shape = shape, focusScale = 1f, focusShadow = 0.dp, onClick = onAdd)
                     .border(1.dp, Accent1, shape).background(SurfaceColor), contentAlignment = Alignment.Center) {
-                    Text("IPTV hesabı ekle", color = Color.White, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                    Text(caption, color = Color.White, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
                 } else Box(Modifier.width(geometry.cardWidth).fillMaxHeight().clip(shape).background(SurfaceColor)
                     .border(1.dp, Color.White.copy(alpha = 0.16f), shape))
             }

@@ -84,7 +84,7 @@ class HttpLoginProbe : Instrumentation() {
                 !line.contains("/player_api.php") -> Triple("404 Not Found", "", ByteArray(0))
                 else -> Triple("200 OK", "Content-Type: application/json\r\n", when {
                     !ok -> """{"user_info":{"auth":0}}"""
-                    line.contains("get_vod_streams") -> (1..12).joinToString(",", "[", "]") { """{"stream_id":"$it","name":"${names[it - 1]}","category_id":"1","container_extension":"wav","stream_icon":"$base/poster$it.png","rating_5based":"4"}""" }
+                    line.contains("get_vod_streams") -> (1..12).joinToString(",", "[", "]") { """{"stream_id":"$it","name":"${names[it - 1]}","category_id":"1","container_extension":"wav","audio_language":"tr","stream_icon":"$base/poster$it.png","rating_5based":"4"}""" }
                     line.contains("get_vod_categories") -> """[{"category_id":"1","category_name":"Aksiyon"}]"""
                     line.contains("action=") -> "[]"
                     else -> """{"user_info":{"auth":1,"status":"Active","active_cons":"0","max_connections":"1"}}"""

@@ -6,8 +6,8 @@ object Lang {
         "tr" to "🇹🇷", "en" to "🇬🇧", "fr" to "🇫🇷", "de" to "🇩🇪", "it" to "🇮🇹", "es" to "🇪🇸", "ru" to "🇷🇺",
         "ja" to "🇯🇵", "zh" to "🇨🇳", "pt" to "🇵🇹", "sv" to "🇸🇪", "nl" to "🇳🇱", "ar" to "🇸🇦", "hi" to "🇮🇳",
     )
-    fun badge(code: String) = "${FLAGS[code] ?: "🌐"} ${code.uppercase(java.util.Locale.forLanguageTag("tr"))}"
-    fun isForeign(code: String?) = code != null && code != "tr"
+    fun badge(code: String): String { val c = if (com.iptvplayer.app.data.TurkishBrowse.isTurkishLanguage(code)) "tr" else code; return "${FLAGS[c] ?: "🌐"} ${c.uppercase(java.util.Locale.forLanguageTag("tr"))}" }
+    fun isForeign(code: String?) = code != null && !com.iptvplayer.app.data.TurkishBrowse.isTurkishLanguage(code)
 }
 
 enum class SortMode(val label: String) {

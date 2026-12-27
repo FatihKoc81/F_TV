@@ -107,7 +107,7 @@ class DownJumpProbe : Instrumentation() {
         val no = id.toString().padStart(6, '0')
         edit(i, Channel(name = "$title ${i + 1}", url = if (kind == "series") "archive-series://probe/$id" else "https://fixture.invalid/probe/$id.mp4",
             logo = "$base/${if (steady) "s" else "p"}$no.png", backdrop = "$base/${if (steady) "sb" else "b"}$no.png", group = "Dram", genres = listOf("Dram"),
-            kind = kind, year = 2024, score = 8.1, votes = 40_000))
+            kind = kind, year = 2024, score = 8.1, votes = 40_000, language = "tr"))
     }
     @Suppress("UNCHECKED_CAST")
     private fun <T> set(vm: MainViewModel, name: String, value: T) {
@@ -148,7 +148,7 @@ class DownJumpProbe : Instrumentation() {
         // Ana sayfanın ve Filmler'in diğer sıraları da ölçülsün
         set(vm, "steamyFilms", cards("Tutkulu film", 12, "movie"))
         set(vm, "freeFilms", cards("Ücretsiz film", 12, "movie"))
-        set(vm, "homeMovieChannels", List(8) { Channel(name = "Film Kanalı ${it + 1}", url = "https://fixture.invalid/live/$it", kind = "live") })
+        set(vm, "homeMovieChannels", List(8) { Channel(name = "Film Kanalı ${it + 1}", url = "https://fixture.invalid/live/$it", kind = "live", language = "tr") })
         set(vm, "browseLoading", false); set(vm, "catalogReady", true)
     }
 

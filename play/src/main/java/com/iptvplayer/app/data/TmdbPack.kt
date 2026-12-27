@@ -17,7 +17,7 @@ object TmdbPack {
 
     data class Meta(
         val title: String?, val poster: String?, val backdrop: String?, val score: Double?,
-        val genres: List<String>, val year: Int?, val overview: String?,
+        val genres: List<String>, val year: Int?, val overview: String?, val language: String? = null,
     )
 
     @Volatile private var cache: Map<String, Meta>? = null
@@ -68,7 +68,7 @@ object TmdbPack {
                 score = o.optDouble("v").takeIf { !it.isNaN() && it > 0 && o.optInt("n") >= 3 },
                 genres = if (g == null) emptyList() else List(g.length()) { g.optString(it) },
                 year = o.optInt("y", 0).takeIf { it > 0 },
-                overview = o.optString("d").ifBlank { null },
+                overview = o.optString("d").ifBlank { null }, language = o.optString("l").ifBlank { null },
             )
         }
         return out
@@ -86,6 +86,7 @@ object TmdbPack {
             score = m.score,
             description = m.overview ?: c.description,
             year = m.year ?: c.year,
+            language = c.language ?: m.language,
             group = if (c.isSeries) c.group else (m.genres.firstOrNull() ?: c.group),
         )
     }

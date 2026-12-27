@@ -36,11 +36,13 @@ class TvPopulatedNavigationFixture : Instrumentation() {
     private var focused365 = false
     private var broad366 = false
     private var edge367 = false
+    private var language378 = false
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         focused365 = arguments?.getString("focused365") == "1"
         broad366 = arguments?.getString("broad366") == "1"
         edge367 = arguments?.getString("edge367") == "1"
+        language378 = arguments?.getString("language378") == "1"
         start()
     }
 
@@ -69,7 +71,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                     name = "Fixture Film ${row + 1}-${index + 1}",
                     url = "https://fixture.invalid/movie/${row + 1}/${index + 1}.mp4",
                     logo = artwork("synthetic-focus-poster-${row + 1}-${index + 1}.png", 144, 216), backdrop = backdrop, group = group, genres = listOf(group),
-                    kind = "movie", year = 2025, score = 8.1, votes = 40_000
+                    kind = "movie", year = 2025, score = 8.1, votes = 40_000, language = "tr"
                 )
             }
         }
@@ -579,6 +581,81 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         check(first.text.any { it.contains("2025") && it.contains("★") }) { "Year and rating metadata removed" }
         runOnMainSync { ViewModelProvider(activity)[MainViewModel::class.java].back() }
         sendStatus(2, Bundle().apply { putString("stream", "TV film grid duplicate titles hidden; accessible titles and year/rating retained.\n") })
+    }
+
+    /** Observe real grid card semantics and physical D-pad past position 50 for both brands. */
+    private fun testTurkishPrefix(activity: MainActivity) {
+        val raw=ArrayList<Channel>()
+        runOnMainSync {
+            val vm = ViewModelProvider(activity)[MainViewModel::class.java]
+            val template=vm.allFilms.first()
+            for (i in 0 until 120) {
+                val tr=i%2==1
+                raw += template.copy(name=if(tr) "TURKISH-SYNTH-$i" else "OTHER-SYNTH-$i",
+                    url="https://fixture.invalid/turkish/$i.mp4", language=if(tr) "tr" else if(i%4==0) "en" else null,
+                    group="Dram", genres=listOf("Dram"), views=(1000-i).toLong())
+            }
+            // Every default shelf is given the same deliberately mixed-language
+            // source; do not let a named category rely on UI translation.
+            state<List<Channel>>(vm,"topFilms").value=raw
+            state<List<Pair<String,List<Channel>>>>(vm,"homeGenresState").value=listOf("Aksiyon" to raw,"Dram" to raw,"Komedi" to raw)
+        }
+        val shelfDeadline=SystemClock.elapsedRealtime()+8000
+        while(tagged().filterKeys { it.startsWith("ftv_top1000_card_") }.values.none { "TURKISH-SYNTH-" in (it.text+it.desc).joinToString(" ") } && SystemClock.elapsedRealtime()<shelfDeadline) SystemClock.sleep(150)
+        val topCards=tagged().filterKeys { it.startsWith("ftv_top1000_card_") }.values
+        check(topCards.isNotEmpty() && topCards.all { "TURKISH-SYNTH-" in (it.text+it.desc).joinToString(" ") }) { "Top shelf leaked an unverified language" }
+        val shelves=linkedSetOf<String>()
+        repeat(5) {
+            sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)
+            SystemClock.sleep(550)
+            val s=scene()
+            check(s.labels.none { "OTHER-SYNTH-" in it }) { "Default shelf revealed foreign content" }
+            for(name in listOf("Aksiyon","Dram","Komedi")) if(s.labels.any { name in it }) shelves+=name
+        }
+        check(shelves.containsAll(listOf("Aksiyon","Dram","Komedi"))) { "Test did not visit all mixed shelves: $shelves" }
+        runOnMainSync { ViewModelProvider(activity)[MainViewModel::class.java].openAll("Dil sınaması",raw,inTab=com.iptvplayer.app.ui.Tab.FILMS) }
+        val seen=linkedSetOf<Int>()
+        fun readPrefix() {
+            val tags=tagged()
+            for ((tag,node) in tags) {
+                if(!tag.startsWith("ftv_tv_vod_card_")) continue
+                val index=tag.removePrefix("ftv_tv_vod_card_").toIntOrNull() ?: continue
+                if(index>=50) continue
+                val text=(node.text+node.desc).joinToString(" ")
+                check("OTHER-SYNTH-" !in text) { "Foreign card leaked at $index: $text" }
+                if("TURKISH-SYNTH-" in text) seen+=index
+            }
+        }
+        val start=SystemClock.elapsedRealtime()+8000
+        while (gridScene().visible.size<24 && SystemClock.elapsedRealtime()<start) SystemClock.sleep(150)
+        runOnMainSync { check(TvFocus.fallbackReady()); requireNotNull(TvFocus.fallback).requestFocus() }
+        readPrefix()
+        repeat(7) {
+            sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)
+            SystemClock.sleep(350)
+            readPrefix()
+        }
+        check(seen==(0 until 50).toSet()) { "Could not observe exact first fifty Turkish rendered cards: $seen" }
+        // Explicitly open an insufficient category; it must show only seven
+        // verified cards rather than use 53 foreign/unknown cards as padding.
+        runOnMainSync {
+            val vm=ViewModelProvider(activity)[MainViewModel::class.java]
+            val under=raw.filter { it.language!="tr" }+raw.filter { it.language=="tr" }.take(7)
+            vm.openAll("Az Türkçe", under, inTab=com.iptvplayer.app.ui.Tab.FILMS)
+        }
+        val limit=SystemClock.elapsedRealtime()+6000
+        while (gridScene().visible.keys!=(0 until 7).toSet() && SystemClock.elapsedRealtime()<limit) SystemClock.sleep(125)
+        check(gridScene().visible.keys==(0 until 7).toSet()) { "Short category padded with foreign cards: "+gridScene().visible.keys }
+        check(tagged().filterKeys { it.startsWith("ftv_tv_vod_card_") }.values.all { "OTHER-SYNTH-" !in (it.text+it.desc).joinToString(" ") })
+        runOnMainSync {
+            val vm=ViewModelProvider(activity)[MainViewModel::class.java]
+            check(vm.channels.size==67) { "Original catalogue was truncated" }
+            vm.query="OTHER-SYNTH"
+        }
+        val searchEnd=SystemClock.elapsedRealtime()+6000
+        while (tagged().filterKeys { it.startsWith("ftv_tv_vod_card_") }.values.none { "OTHER-SYNTH-" in (it.text+it.desc).joinToString(" ") } && SystemClock.elapsedRealtime()<searchEnd) SystemClock.sleep(125)
+        check(tagged().filterKeys { it.startsWith("ftv_tv_vod_card_") }.values.any { "OTHER-SYNTH-" in (it.text+it.desc).joinToString(" ") }) { "Explicit search lost foreign entries" }
+        sendStatus(2,Bundle().apply { putString("stream","Real grid: D-pad across first 50 all Turkish, short category seven only, source unchanged and explicit foreign search passed.\n") })
     }
 
     private fun testLargeCategoryGrid(activity: MainActivity, movie: Boolean = false) {
@@ -1106,7 +1183,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                         else if (isApi) body = when (query["action"]) {
                             null -> """{"user_info":{"auth":1,"status":"Active","active_cons":"0","max_connections":"2"}}"""
                             "get_live_streams" -> """[{"stream_id":"1","name":"Synthetic Fixture","category_id":"1"}]"""
-                            "get_vod_streams" -> """[{"stream_id":"7","name":"Synthetic Film","category_id":"1","container_extension":"mp4"}]"""
+                            "get_vod_streams" -> """[{"stream_id":"7","name":"Synthetic Film","audio_language":"tr","category_id":"1","container_extension":"mp4"}]"""
                             "get_series" -> """[{"series_id":"3","name":"Synthetic Series","category_id":"1"}]"""
                             "get_series_info" -> """{"episodes":{"1":[{"id":"9","episode_num":1,"container_extension":"mp4"}]}}"""
                             else -> "[]"
@@ -1117,7 +1194,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                         } else if (path == "/fixture-a.m3u" || path == "/fixture-b.m3u") {
                             type = "text/plain"
                             val which = if (path.endsWith("a.m3u")) "A" else "B"
-                            body = "#EXTM3U\n#EXTINF:-1 kind=\"movie\",Fixture Stored $which\n$base/movie/fixture%20%2Buser/fixture%20password%2F%2B%3F/7.mp4\n"
+                            body = "#EXTM3U\n#EXTINF:-1 kind=\"movie\" language=\"tr\",Fixture Stored $which\n$base/movie/fixture%20%2Buser/fixture%20password%2F%2B%3F/7.mp4\n"
                         } else code = 404
                         var bytes = payload ?: body.toByteArray(Charsets.UTF_8)
                         var range = ""
@@ -1279,6 +1356,11 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             runningActivity = activity
             catalog(activity)
             until { it.labels.any { label -> label.contains("Oynat") } && it.focus != null }
+            if (language378) {
+                testTurkishPrefix(activity)
+                finish(Activity.RESULT_OK, Bundle().apply { putString("stream","TURKISH-FIRST50 UI VERIFIED.\n") })
+                return
+            }
             if (edge367) {
                 testGenreEndHeader(activity)
                 finish(Activity.RESULT_OK, Bundle().apply { putString("stream","Exact candidate sixteen-card row edges verified.\n") })

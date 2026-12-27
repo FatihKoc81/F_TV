@@ -106,7 +106,7 @@ object StreamSource {
                 val o = m.getJSONObject(i)
                 fun strings(k: String) = o.optJSONArray(k)?.let { a -> List(a.length()) { a.optString(it) } }.orEmpty()
                 Channel(
-                    name = o.optString("t").ifBlank { o.optString("o") }, url = "meta://$i", kind = "movie",
+                    name = o.optString("t").ifBlank { o.optString("o") }, url = "meta://$i", kind = "movie", language=o.optString("original_language").ifBlank { o.optString("l") }.ifBlank { null },
                     logo = o.optString("p").ifBlank { null }, backdrop = o.optString("b").ifBlank { null },
                     genres = strings("g"), year = o.optInt("y", 0).takeIf { it > 0 }, description = o.optString("d").ifBlank { null },
                     score = o.optDouble("v").takeIf { !it.isNaN() && it > 0 }, votes = o.optInt("n", 0).takeIf { it > 0 },
@@ -138,6 +138,7 @@ object StreamSource {
                 runtime = o.optInt("r", 0).takeIf { it > 0 },
                 cast = strings("c"), directors = strings("dr"),
                 age = o.optString("a").ifBlank { null },
+                language = (listOf("audio_language","original_language","l").map { o.optString(it) } + strings("audio_languages")).filter { it.isNotBlank() && it!="null" }.joinToString(",").ifBlank { null },
                 kind = if (show) "show" else "movie",
                 platforms = p.label,
                 seasons = o.optInt("s", 0).takeIf { it > 0 },
