@@ -39,6 +39,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
     private var ibrahim367 = false
     private var details368 = false
     private var language378 = false
+    private var auto381 = false
     private var kiyas = false // yayındaki eski sürümde kıyas: hesap denemesi yeni sınıfları kullandığı için atlanır
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
@@ -48,6 +49,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         ibrahim367 = arguments?.getString("ibrahim367") == "1"
         details368 = arguments?.getString("details368") == "1"
         language378 = arguments?.getString("language378") == "1"
+        auto381 = arguments?.getString("auto381") == "1"
         kiyas = arguments?.getString("kiyas") == "1"
         start()
     }
@@ -1322,8 +1324,108 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         }
     }
 
+    /** Cold stored 1000-film catalogue with no audio fields: no VM injection, provider loopback metadata only. */
+    private fun testAutomatic381() {
+        val server=java.net.ServerSocket(0,50,java.net.InetAddress.getByName("127.0.0.1"))
+        val base="http://127.0.0.1:${server.localPort}"
+        val user="auto-test-user";val pass="auto-test-pass"
+        val count=java.util.concurrent.atomic.AtomicInteger()
+        val media=java.util.concurrent.atomic.AtomicInteger()
+        val enabled=java.util.concurrent.atomic.AtomicBoolean(false)
+        fun art(w:Int,h:Int):ByteArray=java.io.ByteArrayOutputStream().use{out->
+            Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888).apply{eraseColor(Color.rgb(70,34,94));compress(Bitmap.CompressFormat.PNG,100,out);recycle()};out.toByteArray()}
+        val poster=art(144,216);val backdrop=art(256,144)
+        val executor=java.util.concurrent.Executors.newFixedThreadPool(5)
+        val worker=Thread {
+            while(!server.isClosed)try{val socket=server.accept();executor.execute{
+                socket.use{ sock->
+                    try{
+                        val input=sock.getInputStream().bufferedReader();val line=input.readLine()?:""
+                        generateSequence{input.readLine()}.takeWhile{it.isNotEmpty()}.toList()
+                        val path=java.net.URI(line.split(' ').getOrElse(1){"/"})
+                        val query=path.rawQuery.orEmpty()
+                        var type="application/json";var code=200
+                        var bytes=when {
+                            path.path=="/player_api.php" && query.contains("action=get_vod_info") -> {
+                                count.incrementAndGet()
+                                Thread.sleep(800)
+                                if(enabled.get()) """{"info":{"audio_tracks":[{"language":"tur"}],"movie_image":"$base/poster.png","backdrop_path":["$base/backdrop.png"]}}""".toByteArray()
+                                else """{"info":{"original_language":"tr","subtitles":[{"language":"tr"}],"movie_image":"$base/poster.png"}}""".toByteArray()
+                            }
+                            path.path=="/poster.png" -> {type="image/png";poster}
+                            path.path=="/backdrop.png" -> {type="image/png";backdrop}
+                            path.path.startsWith("/movie/") -> {media.incrementAndGet();code=403;ByteArray(0)}
+                            else -> {code=404;ByteArray(0)}
+                        }
+                        sock.getOutputStream().apply{write("HTTP/1.1 $code OK\r\nContent-Type: $type\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray());write(bytes);flush()}
+                    }catch(_:Exception){}
+                }
+            }}catch(_:java.net.SocketException){break}
+        }.apply{isDaemon=true;start()}
+        try{
+            val store=com.iptvplayer.app.data.PlaylistStore(targetContext)
+            val source=com.iptvplayer.app.data.XtreamSource.encode(base,user,pass)
+            val id="auto381-stored";val now=System.currentTimeMillis()
+            targetContext.getSharedPreferences("iptv",0).edit().putString("playlists",
+                org.json.JSONArray().put(org.json.JSONObject().put("id",id).put("name","Fixture 1000").put("source",source).put("updatedAt",now).put("count",1000)).toString()).commit()
+            File(targetContext.filesDir,"playlists").mkdirs()
+            File(targetContext.filesDir,"playlists/$id.m3u").writeText(buildString {
+                append("#EXTM3U\n")
+                for(i in 1..1000){append("#EXTINF:-1 kind=\"movie\" group-title=\"TR Aksiyon\" ,AUTO-381-$i\n$base/movie/$user/$pass/$i.mp4\n")}
+            })
+            val activity=startActivitySync(Intent(targetContext,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+            runningActivity=activity
+            val vm=ViewModelProvider(activity)[MainViewModel::class.java]
+            val limit=SystemClock.elapsedRealtime()+60_000
+            while((count.get()<1||tagged()["ftv_audio_check"]==null)&&SystemClock.elapsedRealtime()<limit)SystemClock.sleep(150)
+            check(count.get()>0){"No automatic provider metadata requests after cold launch"}
+            check(tagged()["ftv_audio_check"]!=null){"No recovery button in zero-verified screen"}
+            check(store.channelsNow(store.playlists().single{it.id==id}).none(com.iptvplayer.app.data.TurkishBrowse::verified)){"Subtitle/original metadata fabricated Turkish audio"}
+            screenshotEvidence("381-automatic-start",scene())
+            if(targetContext.packageManager.hasSystemFeature("android.software.leanback")){
+                // Focus enters the actual visible primary control from navigation; RIGHT selects the second CTA.
+                repeat(4){if(!scene().focus?.label.orEmpty().contains("Tüm diller")&&!scene().focus?.label.orEmpty().contains("Denetim")&&!scene().focus?.label.orEmpty().contains("Ses bilgilerini"))sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)}
+                if(!scene().focus?.label.orEmpty().contains("Denetim")&&!scene().focus?.label.orEmpty().contains("Ses bilgilerini"))sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT)
+                val before=scene()
+                check(before.focus?.label.orEmpty().contains("Denetim")||before.focus?.label.orEmpty().contains("Ses bilgilerini")){"D-pad could not focus actual scan button: ${before.focus}"}
+                sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+                val until=SystemClock.elapsedRealtime()+5000
+                var response=false
+                while(!response&&SystemClock.elapsedRealtime()<until){runOnMainSync{response=vm.audioDiagnostic.contains("zaten çalışıyor")||vm.audioDiagnostic.contains("sınırı")};if(!response)SystemClock.sleep(20)}
+                check(response){"D-pad CENTER did not activate scan button"}
+            }
+            enabled.set(true)
+            // A slow TV can exhaust one window while composing its first view. Simulate the next permitted
+            // window (without asking the user to click), then background/resume the activity to trigger it.
+            if(count.get()>=72){
+                targetContext.getSharedPreferences("iptv",0).edit().remove("audio381-window-$id-$now").remove("audio381-window-$id-$now-count").commit()
+                runOnMainSync{vm.onPause();vm.onResume()}
+            }
+            val deadline=SystemClock.elapsedRealtime()+60_000
+            var verified=0
+            while(SystemClock.elapsedRealtime()<deadline){
+                runOnMainSync{verified=vm.allFilms.count(com.iptvplayer.app.data.TurkishBrowse::verified)}
+                if(verified>=5)break
+                SystemClock.sleep(200)
+            }
+            check(verified>=5){"Verified actual provider details did not progressively reach VM rows: $verified; requests ${count.get()}"}
+            val cardsDeadline=SystemClock.elapsedRealtime()+15000
+            var visible=false
+            while(!visible&&SystemClock.elapsedRealtime()<cardsDeadline){
+                visible=scene().labels.any{it.contains("AUTO-381-")}
+                if(!visible)SystemClock.sleep(250)
+            }
+            check(visible){"No real rendered verified provider fixture films"}
+            check(media.get()==0){"Recovery requested video data"}
+            check(count.get()<=144){"Provider budget exceeded"}
+            screenshotEvidence("381-automatic-films",scene())
+            sendStatus(2,Bundle().apply{putString("stream","AUTO381: 1000 stored unknowns, automatic exact metadata requests, genuine synthetic Turkish tracks and art, physical remote activation, visible catalogue, bounded requests; no media.\n")})
+        }finally{server.close();executor.shutdownNow();worker.join(1000)}
+    }
+
     override fun onStart() {
         try {
+            if(auto381){testAutomatic381();finish(Activity.RESULT_OK,Bundle().apply{putString("stream","AUTO381 PASSED.\n")});return}
             if (!kiyas) testHttpPolicy()
             check(targetContext.packageManager.hasSystemFeature("android.software.leanback"))
             val activity = startActivitySync(Intent(targetContext, MainActivity::class.java)

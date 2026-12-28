@@ -68,7 +68,7 @@ class PlaylistStore(private val context: Context) {
     }
 
     suspend fun channels(p: Playlist): List<Channel> = withContext(Dispatchers.IO) {
-        M3uParser.parse(rawText(p)).filterNot { Adult.isAdult(it) }
+        channelsNow(p)
     }
 
     /** Çağıranın iş parçacığında okur (katalog düşük öncelikli iş parçacığında işlenir). */
@@ -79,8 +79,14 @@ class PlaylistStore(private val context: Context) {
             .filterNot { Adult.isAdult(it) }
         val evidence = readAudioEvidence(p)
         if (evidence.length() == 0) return cached
-        return cached.map { c -> evidence.optString(audioKey(c.url)).takeIf { it.isNotBlank() }
-            ?.let { c.copy(language = it) } ?: c }
+        return cached.map { c ->
+            val entry=evidence.opt(audioKey(c.url))
+            if(entry is JSONObject) c.copy(
+                language=entry.optString("language").takeIf{it.isNotBlank()}?:c.language,
+                logo=entry.optString("poster").takeIf{it.isNotBlank()}?:c.logo,
+                backdrop=entry.optString("backdrop").takeIf{it.isNotBlank()}?:c.backdrop)
+            else (entry as? String)?.takeIf{it.isNotBlank()}?.let{c.copy(language=it)}?:c
+        }
     }
 
     private fun audioKey(url: String): String = java.security.MessageDigest.getInstance("SHA-256")
@@ -91,7 +97,7 @@ class PlaylistStore(private val context: Context) {
     }.getOrElse { JSONObject() }
 
     /** Metadata-only progressive check with a durable per-account, per-exact-stream ledger.
-     * Each session resolves at most 24 unknown VODs (three concurrent queries), each unknown at most
+     * Each 15-minute window resolves at most 72 detail requests (three concurrent), each unknown at most
      * once per seven days; access denial halts the account immediately. No media or secret logging.
      */
     suspend fun recoverAudioEvidence(p: Playlist, onBatch: suspend (Boolean,String)->Unit = {_,_->}) {
@@ -99,14 +105,17 @@ class PlaylistStore(private val context: Context) {
         if (!isXtream && !p.source.startsWith("http://") && !p.source.startsWith("https://")) {
             onBatch(false,"Yerel liste; sağlayıcı ses bilgisi sorgusu yok.");return
         }
-        val attempt = "audio380-attempt-${p.id}-${p.updatedAt}"
+        val attempt = "audio381-window-${p.id}-${p.updatedAt}"
+        val counter = "$attempt-count"
         val now=System.currentTimeMillis()
-        if(now-prefs.getLong(attempt,0)<900_000L){onBatch(false,"Son denetim 15 dakikadan kısa; kayıtlar korunuyor.");return}
-        prefs.edit().putLong(attempt,now).apply()
+        if(now-prefs.getLong(attempt,0)>=900_000L) prefs.edit().putLong(attempt,now).putInt(counter,0).apply()
+        var used=prefs.getInt(counter,0)
+        if(used>=72){onBatch(false,"Denetim sınırı tamamlandı; 15 dakika sonra devam edilebilir.");return}
+        onBatch(false,"Kayıtlı katalog ve sağlayıcı ses bilgisi hazırlanıyor…")
         val cached=withContext(Dispatchers.IO){channelsNow(p)}
-        val candidates=cached.filter { (it.isVod||it.isSeries||it.kind=="movie"||it.url.contains("/movie/")) && !TurkishBrowse.verified(it) }
+        val candidates=cached.filter { (it.isVod||it.isSeries||it.kind=="movie"||it.url.contains("/movie/")) && (!TurkishBrowse.verified(it)||it.logo.isNullOrBlank()&&it.backdrop.isNullOrBlank()) }
         val evidence=readAudioEvidence(p)
-        val ledger=File(dir,"${p.id}-audio380-check-${p.updatedAt}.json")
+        val ledger=File(dir,"${p.id}-audio381-check-${p.updatedAt}.json")
         val checked=runCatching { JSONObject(ledger.readText()) }.getOrElse{JSONObject()}
         var changed=false
         fun alive()=playlists().any{it.id==p.id&&it.updatedAt==p.updatedAt}
@@ -135,35 +144,48 @@ class PlaylistStore(private val context: Context) {
         if(!isXtream){onBatch(changed,bulkStatus+"M3U listesindeki açık ses bilgileri kullanıldı.");return}
         val hints=Regex("(?iu)(?:\\btr\\b|türk|turk|yerli|dublaj)")
         // Language labels only prioritize probes; they are never a verification signal.
-        val remaining=candidates.filter{c->val k=audioKey(c.url);!TurkishBrowse.isTurkishLanguage(evidence.optString(k))&&now-checked.optLong(k,0)>604_800_000L}
-        val groups=remaining.sortedWith(compareByDescending<Channel>{hints.containsMatchIn(it.group)||hints.containsMatchIn(it.name)}.thenByDescending{it.logo!=null}.thenByDescending{it.rating?:0.0})
-            .groupBy{it.group}.values.map{it.iterator()}.toMutableList()
-        val batch=ArrayList<Channel>()
-        while(batch.size<24 && groups.isNotEmpty()){
-            val it=groups.iterator();while(it.hasNext()&&batch.size<24){val g=it.next();if(g.hasNext())batch+=g.next();if(!g.hasNext())it.remove()}
-        }
+        val remaining=candidates.filter{c->now-checked.optLong(audioKey(c.url),0)>604_800_000L}
+        val priority=remaining.sortedWith(compareByDescending<Channel>{hints.containsMatchIn(it.group)||hints.containsMatchIn(it.name)}
+            .thenByDescending{it.logo!=null||it.backdrop!=null}.thenByDescending{it.score?:it.rating?:0.0})
+        val batch=priority.take(72-used)
+
         if(batch.isEmpty()){onBatch(changed,bulkStatus+"Yeni denetlenebilir kayıt yok.");return}
-        var done=0;var known=0;var errors=0;var denied=false
+        var done=0;var known=0;var turkish=0;var artwork=0;var errors=0;var denied=false
+        onBatch(false,"Ses bilgisi: 0/${batch.size} denetleniyor · ${remaining.size} bekleyen aday")
         for(chunk in batch.chunked(3)){
             if(!alive())return
+            used+=chunk.size
+            prefs.edit().putInt(counter,used).apply()
             val result=kotlinx.coroutines.coroutineScope {
                 chunk.map { c -> async(Dispatchers.IO) {
-                    try { Triple(c,XtreamSource.probeAudio(p.source,c),"") }
+                    try { Triple(c,XtreamSource.probeAudioDetail(p.source,c),"") }
                     catch(e:kotlinx.coroutines.CancellationException){throw e}
                     catch(e:XtreamSource.AccessDeniedException){Triple(c,null,"denied")}
                     catch(e:Exception){Triple(c,null,"error")}
                 } }.map{it.await()}
             }
-            for((c,lang,error) in result){
+            for((c,detail,error) in result){
                 done++;val k=audioKey(c.url)
                 if(error=="denied"){denied=true;continue};if(error=="error"){errors++;continue}
                 checked.put(k,now)
-                if(lang!=null){known++;if(evidence.optString(k)!=lang){evidence.put(k,lang);changed=true}}
+                if(detail!=null){
+                    val lang=detail.language
+                    if(lang!=null)known++
+                    if(TurkishBrowse.isTurkishLanguage(lang))turkish++
+                    val prior=evidence.opt(k)
+                    val entry=if(prior is JSONObject)JSONObject(prior.toString()) else JSONObject().put("language",prior as? String ?: "")
+                    if(lang!=null)entry.put("language",lang)
+                    if(!detail.poster.isNullOrBlank())entry.put("poster",detail.poster)
+                    if(!detail.backdrop.isNullOrBlank())entry.put("backdrop",detail.backdrop)
+                    if(!detail.poster.isNullOrBlank()||!detail.backdrop.isNullOrBlank())artwork++
+                    if(entry.toString()!=prior?.toString() && (lang!=null||!detail.poster.isNullOrBlank()||!detail.backdrop.isNullOrBlank())){evidence.put(k,entry);changed=true}
+                }
             }
             val persisted=withContext(Dispatchers.IO){persist()}
-            onBatch(persisted&&changed,bulkStatus+"Ses bilgisi: $done/${batch.size} denetlendi · $known açık bilgi · $errors yanıt hatası"+if(denied)" · erişim reddedildi" else "")
+            onBatch(persisted&&changed,bulkStatus+"Ses bilgisi: $done/${batch.size} denetlendi · $turkish Türkçe · $known açık bilgi · $artwork afiş bilgisi · $errors yanıt hatası"+if(denied)" · erişim reddedildi" else "")
             changed=false
             if(denied||errors>=6)break
+            kotlinx.coroutines.delay(180)
         }
     }
 

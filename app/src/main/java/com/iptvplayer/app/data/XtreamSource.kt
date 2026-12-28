@@ -237,7 +237,9 @@ object XtreamSource {
     }
 
     /** Exact saved account and exact ID; metadata endpoint only. No film URL ever opened. */
-    internal fun probeAudio(source:String,c:Channel):String? {
+    internal data class AudioDetail(val language:String?,val poster:String?,val backdrop:String?)
+    internal fun probeAudio(source:String,c:Channel):String? = probeAudioDetail(source,c)?.language
+    internal fun probeAudioDetail(source:String,c:Channel):AudioDetail? {
         if (!isXtream(source)) return null
         val a=decode(source)
         val series=c.url.startsWith(SERIES_SCHEME)
@@ -270,17 +272,27 @@ object XtreamSource {
             }
             val detail=JSONObject(out.toString("UTF-8"))
             // Only explicit series-level audio or all listed episodes with confirmed Turkish audio.
-            explicitDetailAudio(detail)?.let{return it}
-            if(series) {
-                val episodes=detail.optJSONObject("episodes")?:return null
+            var language=explicitDetailAudio(detail)
+            if(series && language==null) {
+                val episodes=detail.optJSONObject("episodes")?:JSONObject()
                 var total=0;var turkish=0
                 for(key in episodes.keys().asSequence().take(100)) {
                     val season=episodes.optJSONArray(key)?:continue
                     for(i in 0 until season.length()){total++;if(explicitDetailAudio(season.optJSONObject(i)?:continue)=="tr")turkish++}
                 }
-                if(total>0&&total==turkish)return "tr"
+                if(total>0&&total==turkish)language="tr"
             }
-            return null
+            // Exact provider artwork for this stream only. No artwork or stream is requested here.
+            fun artwork(raw:Any?):String? {
+                val value=when(raw){ is String->raw; is JSONArray->raw.optString(0); else->"" }
+                val uri=runCatching{java.net.URI(value)}.getOrNull()?:return null
+                return value.takeIf{it.length<=2048 && uri.host!=null && uri.userInfo==null &&
+                    (uri.scheme.equals("https",true) || (a.base.startsWith("http://",true)&&uri.scheme.equals("http",true)))}
+            }
+            val info=detail.optJSONObject("info")?:detail
+            val poster=listOf("movie_image","cover_big","cover","stream_icon","poster").firstNotNullOfOrNull{artwork(info.opt(it))}
+            val backdrop=listOf("backdrop_path","backdrop","fanart").firstNotNullOfOrNull{artwork(info.opt(it))}
+            return AudioDetail(language,poster,backdrop)
         } finally { conn.disconnect() }
     }
 

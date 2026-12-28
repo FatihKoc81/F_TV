@@ -406,7 +406,7 @@ internal fun ChannelsScreen(vm: MainViewModel, playlist: Playlist) {
     val groups = remember(vm.channels, vm.broken) { vm.groups() }
     // Afişi olmayan yok; afişi düzgün olmayan ilk 20'de yok, sonra gelir (sahip 2026-12-20)
     val pv = NoPoster.version
-    var allLanguages by remember(playlist.id, vm.selectedGroup) { mutableStateOf(false) }
+    var allLanguages by remember(playlist.id, vm.selectedGroup, vm.explicitAllLanguages) { mutableStateOf(vm.explicitAllLanguages) }
     val explicitSelection = vm.query.isNotBlank() || vm.selectedGroup in setOf(MainViewModel.FAVORITES, MainViewModel.RECENT, MainViewModel.BROKEN) ||
         vm.liveCountry?.code?.let { it != "TR" } == true
     val catalogue = remember(vm.channels, vm.selectedGroup, vm.query, vm.favorites, vm.sortMode, vm.recent, vm.broken, pv) { vm.visibleChannels().withPosters().widesAfter(20) }

@@ -58,13 +58,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Uygulama öne geldiğinde: izin ekranından dönüldüyse kuruluma devam et. */
     private var pausedAt = 0L
-    fun onPause() { pausedAt = System.currentTimeMillis() }
+    fun onPause() { pausedAt = System.currentTimeMillis(); audioRecoveryJob?.cancel(); autoAudioKey="" }
 
     fun onResume() {
         // Uygulamadan 5 dk'dan uzun çıkıldıysa Özel Kanal kilitlenir
         if (adultOpen && pausedAt > 0 && System.currentTimeMillis() - pausedAt > 5 * 60_000) lockAdult()
         refreshWatchState()
         if (tab == Tab.HOME) loadHome()
+        scheduleAudioRecovery()
         if (installAfterPermission && Updater.canInstall(getApplication())) {
             installAfterPermission = false
             downloadAndInstall()
@@ -690,6 +691,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         .replace(RX_SEASON_TAIL, "").trim().trimEnd('|', '-', '–', ':', '.', ' ').trim()
 
     private fun reloadIptvCatalog() {
+        scheduleAudioRecovery()
         viewModelScope.launch { runCatching { withContext(Dispatchers.Default) { loadIptvCatalog() } }; composeCatalog() }
     }
 
@@ -1047,36 +1049,61 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 catalogReady = true
                 if (!inTime) { iptv.await(); composeCatalogNow(); saveHomeSnapshot(); catalogTimedOut = false; keepHomeRows = true }
                 composeCatalogNow()
-                startAudioRecovery()
+                scheduleAudioRecovery()
             } catch (e: Exception) {
                 message = "Katalog yüklenemedi: ${e.message}"
             } finally {
                 if (homeSnapshotShown) { homeSnapshotShown = false; runCatching { composeCatalogNow() } }
                 browseLoading = false
                 catalogReady = true
+                scheduleAudioRecovery()
             }
         }
     }
 
-    var audioDiagnostic by mutableStateOf("Ses bilgisi henüz denetlenmedi."); private set
+    var audioDiagnostic by mutableStateOf("Otomatik ses denetimi hazırlanıyor…"); private set
     var audioChecking by mutableStateOf(false); private set
     private var audioRecoveryJob: kotlinx.coroutines.Job? = null
+    private var autoAudioKey=""
+    private fun scheduleAudioRecovery() {
+        val key=iptvLists().joinToString("|"){it.id+":"+it.updatedAt}
+        if(key.isEmpty()||key==autoAudioKey||audioRecoveryJob?.isActive==true)return
+        autoAudioKey=key
+        startAudioRecovery()
+    }
     fun startAudioRecovery() {
-        if(audioRecoveryJob?.isActive==true || playlists.isEmpty()) return
+        if(audioRecoveryJob?.isActive==true) {
+            audioDiagnostic="Ses denetimi zaten çalışıyor; sonuçlar otomatik gösterilecek."
+            return
+        }
         val recovery=iptvLists().toList()
+        if(recovery.isEmpty()){audioDiagnostic="Ses denetimi için kayıtlı IPTV hesabı yok.";return}
+        audioChecking=true
+        audioDiagnostic="Sağlayıcı ses bilgisi denetleniyor…"
         audioRecoveryJob=viewModelScope.launch {
-            audioChecking=true
             try {
                 for(p in recovery) {
+                    var lastRefresh=0L
+                    var dirty=false
                     withContext(Dispatchers.IO) {
                         store.recoverAudioEvidence(p){changed,status->
                             withContext(Dispatchers.Main) {
+                                dirty=dirty||changed
                                 audioDiagnostic=status+" · "+java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date())
-                                if(changed&&playlists.any{it.id==p.id&&it.updatedAt==p.updatedAt}){
+                                val now=android.os.SystemClock.elapsedRealtime()
+                                if(dirty&&!browseLoading&&!composing&&now-lastRefresh>=3_000&&playlists.any{it.id==p.id&&it.updatedAt==p.updatedAt}){
+                                    // Never cancel the initial catalogue or synchronously wait for a job we own.
+                                    keepHomeRows=false;homeSnapshotShown=false
                                     withContext(lowPrio){loadIptvCatalog()};composeCatalogNow();saveHomeSnapshot()
+                                    lastRefresh=now;dirty=false
                                 }
                             }
                         }
+                    }
+                    if(dirty&&playlists.any{it.id==p.id&&it.updatedAt==p.updatedAt}){
+                        kotlinx.coroutines.withTimeoutOrNull(90_000){while(browseLoading||composing)kotlinx.coroutines.delay(100)}
+                                    keepHomeRows=false;homeSnapshotShown=false
+                                    withContext(lowPrio){loadIptvCatalog()};composeCatalogNow();saveHomeSnapshot()
                     }
                 }
             } catch(e:kotlinx.coroutines.CancellationException){throw e}
@@ -1100,7 +1127,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Tür kutusuna basınca: Filmler ızgarası o türle açılır. */
     /** "Tümü": bir kategorinin tamamını izlenme sırasına göre ızgarada açar. */
+    var explicitAllLanguages by mutableStateOf(false); private set
+    fun openUnrestrictedCatalogue(title:String,list:List<Channel>,inTab:Tab){ openAll(title,list,inTab=inTab);explicitAllLanguages=true }
     fun openAll(title: String, list: List<Channel>, group: String = ALL, inTab: Tab = Tab.FILMS) {
+        explicitAllLanguages=false
         tab = inTab
         channels = list
         sortMode = SortMode.POPULAR
@@ -1287,6 +1317,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Ana sayfa sıraları: önbellekteki canlı TV, filmler, diziler. */
     fun loadHome() {
+        scheduleAudioRecovery()
         recentChannels = store.recentChannels().filterNot { com.iptvplayer.app.data.FreeSource.isFree(it.url) || hiddenStream(it) }
         if (allFilms.isEmpty() || allSeries.isEmpty()) loadCatalog()
         viewModelScope.launch {
@@ -1342,6 +1373,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun close() {
+        explicitAllLanguages=false
         openPlaylist = null
         channels = emptyList()
     }

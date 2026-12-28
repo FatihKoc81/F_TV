@@ -24,7 +24,12 @@ cmp evidence/uid-before.txt evidence/uid-after.txt
 adb shell dumpsys package "$PKG" | grep versionCode=${VERSION} > evidence/version.txt
 adb shell am force-stop "$PKG"
 adb logcat -c
-if [ "$MODE" = language ]; then
+if [ "$MODE" = auto ]; then
+  adb install verified/navigation.apk
+  adb shell am instrument -w -e auto381 1 "$PKG.test/com.iptvplayer.app.TvPopulatedNavigationFixture" | tee evidence/auto.txt
+  for shot in automatic-start automatic-films; do adb pull /sdcard/Android/data/$PKG/files/ftv-evidence/ftv-fixture-381-$shot.png evidence/381-$shot.png; test -s evidence/381-$shot.png; done
+  grep -F "AUTO381 PASSED" evidence/auto.txt
+elif [ "$MODE" = language ]; then
   adb install verified/navigation.apk
   adb shell am instrument -w -e language378 1 "$PKG.test/com.iptvplayer.app.TvPopulatedNavigationFixture" | tee evidence/language.txt
   adb pull /sdcard/Android/data/$PKG/files/ftv-evidence/ftv-fixture-380-verified-language-home.png evidence/380-home.png
