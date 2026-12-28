@@ -150,3 +150,5 @@ jobs:
         with: { name: '${{ matrix.flavor }}-379-tv-${{ matrix.mode }}', path: evidence/, retention-days: 7 }
 
 # Exact 379 manifest verification.
+
+# Verified upright poster fallback gate.
