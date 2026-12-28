@@ -29,6 +29,8 @@ import com.iptvplayer.app.data.Channel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import okhttp3.Call
 import okhttp3.Dispatcher
 import okhttp3.Dns
@@ -102,6 +104,11 @@ internal object PosterNet {
     @Volatile private var clients: List<OkHttpClient> = emptyList()
     /** Sunucu başına yoklanacak son adres. */
     private val lastUrl = java.util.concurrent.ConcurrentHashMap<String, String>()
+    // Separate host lanes: waiting behind visible cards is not an attempted request.
+    private val catalogueSlots=Semaphore(4)
+    private val sourceSlots=Semaphore(4)
+    internal suspend fun <T> withArtworkSlot(catalogue:Boolean,waitMs:Long,fetch:suspend()->T?):T? =
+        (if(catalogue)catalogueSlots else sourceSlots).withPermit{withTimeoutOrNull(waitMs){fetch()}}
 
     /** Kapalı sunucuya sırada bekleyen istek gönderilmez. */
     private class Resting : IOException("afiş sunucusu cevap vermiyor")
@@ -135,20 +142,18 @@ internal object PosterNet {
                 // Afiş adresleri değişmez: cihazda kayıtlı afiş, süresi geçti diye sunucudan yeniden sorulmaz
                 .respectCacheHeaders(false).build()
         })
-        // Son açılışta kapalı olan sunucu bu açılışta da kapalı başlar ve hemen yoklanır: kartlar boş yere beklemez
-        val saved = prefs(ctx).getString("kapali", null) ?: return
-        val (origin, url, at) = saved.split('\n').let { Triple(it.getOrNull(0), it.getOrNull(1), it.getOrNull(2)?.toLongOrNull() ?: 0L) }
-        if (origin == null || url == null || System.currentTimeMillis() - at !in 0..REMEMBER_MS) { prefs(ctx).edit().remove("kapali").apply(); return }
-        lastUrl[origin] = url; health.startDown(origin); probeLater(4_000)
+        // A previous offline TV/network session is not evidence that the CDN is down now.
+        // Clear only the obsolete temporary host-quarantine marker; retain downloaded posters,
+        // playlists, account settings and all other cache data.
+        prefs(ctx).edit().remove("kapali").apply()
     }
-    private const val REMEMBER_MS = 3 * 86_400_000L
     private fun prefs(c: Context) = c.getSharedPreferences("poster_net", Context.MODE_PRIVATE)
 
     /** Cihazın interneti yoksa suç sunucunun değildir: kart elenmez, bağlantı beklenir. */
     fun online(context: Context): Boolean = runCatching {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
         if (android.os.Build.VERSION.SDK_INT < 23) @Suppress("DEPRECATION") cm.activeNetworkInfo?.isConnected == true
-        else cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+        else cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
     }.getOrDefault(true)
 
     /** Bu açılışta bir sunucudan afiş geldi mi. Hiçbirinden gelmediyse sorun sunucuda değil bağlantıdadır: kartlar elenmez. */
@@ -187,11 +192,16 @@ internal object PosterNet {
     fun cached(context: Context, url: String, w: Int): Bitmap? = coil.Coil.imageLoader(context).memoryCache?.get(key(url, w))?.bitmap
 
     suspend fun fetch(context: Context, url: String, w: Int, h: Int, waitMs: Long): Got {
+        // A real already-decoded image stays visible during a network outage.
+        cached(context,url,w)?.let{return Got.Ok(it,it.width,it.height)}
         if (resting(url)) return Got.Busy
         val origin = HostHealth.origin(url)
         val request = coil.request.ImageRequest.Builder(context).data(url).size(w, h).scale(coil.size.Scale.FIT).precision(coil.size.Precision.INEXACT)
-            .memoryCacheKey(key(url, w)).crossfade(false).build()
-        val result = withTimeoutOrNull(waitMs) { coil.Coil.imageLoader(context).execute(request) }
+            .memoryCacheKey(key(url, w)).allowHardware(false).crossfade(false).build()
+        val result = withArtworkSlot(origin?.contains(CATALOG_HOST)==true,waitMs){
+            // Host may have become temporarily unavailable while this image was queued.
+            if(resting(url))null else coil.Coil.imageLoader(context).execute(request)
+        }
         if (result is coil.request.SuccessResult) {
             if (origin != null && !health.isDown(url)) {
                 if (result.dataSource == coil.decode.DataSource.NETWORK) up(origin)
@@ -207,7 +217,9 @@ internal object PosterNet {
         val gone = if (code != null) code in 400..499 && code != 403 && code != 408 && code != 429 else error != null && error !is IOException
         if (gone) { if (origin != null) up(origin); return Got.Gone }
         // Kapanan sunucunun iptal edilen istekleri ayrıca sayılmaz
-        if (origin != null && !health.isDown(url) && online(context)) failed(origin, url, error)
+        // A timeout/cancellation without a completed transport error is not host evidence:
+        // it may be an OS/Coil queue or the card scrolling away.
+        if (origin != null && error != null && !health.isDown(url) && online(context)) failed(origin, url, error)
         return Got.Busy
     }
 
@@ -223,10 +235,9 @@ internal object PosterNet {
         if (!health.fail(origin)) return
         val catalog = CATALOG_HOST in origin
         android.util.Log.i("FTV-afis", "${if (catalog) "katalog" else "liste"} afiş sunucusu cevap vermiyor: ${error?.javaClass?.simpleName ?: "zaman aşımı"}")
-        // Takılı kalan istekler bırakılır: yedek afişler hemen gelsin
-        clients.forEach { c -> (c.dispatcher.runningCalls() + c.dispatcher.queuedCalls()).filter { it.request().url.toString().startsWith(origin) }.forEach { it.cancel() } }
-        clients.firstOrNull()?.connectionPool?.evictAll()
-        if (catalog) app?.let { prefs(it).edit().putString("kapali", "$origin\n$url\n${System.currentTimeMillis()}").apply() }
+        // In-flight requests are bounded by their own deadline. Do not cancel healthy
+        // provider requests / shared connection pools or persist a temporary host verdict.
+
         main.post { NoPoster.hostsChanged(); scanDisk() }
         probeLater(HostHealth.FIRST_REST)
     }
@@ -258,12 +269,12 @@ internal object PosterNet {
 @Composable
 internal fun PosterArt(
     c: Channel, sources: List<String?>, title: String?, modifier: Modifier = Modifier, scale: ContentScale = ContentScale.Fit, fill: Boolean = false,
-    widthPx: Int = POSTER_W, heightPx: Int = POSTER_H, wideFirst: Boolean = false,
+    widthPx: Int = POSTER_W, heightPx: Int = POSTER_H, wideFirst: Boolean = false, alignment: Alignment = Alignment.Center, wideSource: String? = if(wideFirst)sources.firstOrNull()else null,
 ) {
     val context = LocalContext.current
     val urls = remember(sources) { sources.mapNotNull { it?.takeIf(String::isNotBlank) }.distinct() }
-    var art by remember(urls) {
-        mutableStateOf(urls.firstNotNullOfOrNull { u -> if (NoPoster.artOk(u)) PosterNet.cached(context, u, widthPx)?.let { u to it.asImageBitmap() } else null })
+    var art by remember(c.url,widthPx,heightPx) {
+        mutableStateOf(urls.firstNotNullOfOrNull { u -> PosterNet.cached(context,u,widthPx)?.let { u to it.asImageBitmap() } })
     }
     var late by remember(urls) { mutableStateOf(false) }
     if (art == null) {
@@ -272,14 +283,14 @@ internal fun PosterArt(
             var round = 0
             while (true) {
                 for ((i, u) in urls.withIndex()) {
-                    if (!NoPoster.artOk(u)) continue
+                    if (!NoPoster.artOk(u) && PosterNet.cached(context,u,widthPx)==null) continue
                     // Yedeği olan afiş uzun beklenmez
                     val spare = urls.drop(i + 1).any(NoPoster::artOk)
                     val got = try { PosterNet.fetch(context, u, widthPx, heightPx, if (spare) SPARE_WAIT_MS else FULL_WAIT_MS) }
                         catch (e: CancellationException) { throw e } catch (_: Exception) { PosterNet.Got.Busy }
                     when (got) {
                         is PosterNet.Got.Ok -> {
-                            val upright = !(wideFirst && i == 0)
+                            val upright = !(wideFirst && u==wideSource)
                             if (upright && u == c.logo) NoPoster.measured(c, got.width, got.height)
                             // Yedek afiş yataysa kart gösterilmez (sahip 2026-12-20); kalıcı yazılmaz, asıl afiş dönünce kart da döner
                             else if (upright && NoPoster.isWideArt(got.width, got.height)) { NoPoster.artFailed(u, forGood = true); continue }
@@ -294,17 +305,20 @@ internal fun PosterArt(
                 late = true
                 // İnternet yoksa film elenmez: bağlantı gelince afiş de gelir
                 if (!PosterNet.alive || !PosterNet.online(context)) { delay(4_000); continue }
-                if (++round >= ROUNDS) { urls.filter(NoPoster::artOk).forEach { NoPoster.artFailed(it, forGood = false) }; NoPoster.artGone(c); return@LaunchedEffect }
-                delay(round * 1_500L)
+                if (++round >= ROUNDS) {
+                    // All visible URLs were temporarily unavailable. A later successful
+                    // connection must restore the same cards without restarting the TV.
+                    round=0;delay(15_000L)
+                }else delay(round * 1_500L)
             }
         }
     }
     val shown = art
     Box(modifier) {
         if (shown != null) {
-            val photo = wideFirst && shown.first == urls.firstOrNull()
+            val photo = wideFirst && shown.first == wideSource
             if (fill || (wideFirst && !photo)) Image(shown.second, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alpha = 0.35f)
-            Image(shown.second, null, Modifier.fillMaxSize(), contentScale = if (wideFirst && !photo) ContentScale.Fit else scale)
+            Image(shown.second, null, Modifier.fillMaxSize(), contentScale = if (wideFirst && !photo) ContentScale.Fit else scale, alignment = if (wideFirst && !photo) Alignment.Center else alignment)
         } else if (late && title != null) Box(Modifier.fillMaxSize().padding(8.dp), contentAlignment = Alignment.Center) {
             Text(title, color = Color.White.copy(alpha = 0.85f), fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 5, overflow = TextOverflow.Ellipsis,
                 fontSize = 12.sp, lineHeight = 15.sp)

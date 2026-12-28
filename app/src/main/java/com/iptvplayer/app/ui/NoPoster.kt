@@ -81,7 +81,7 @@ object NoPoster {
     private val badArt = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
 
     /** Bu afiş adresi gösterilebilir mi: bozuk değil; sunucusu kapalıysa cihazda kayıtlı olmalı. */
-    fun artOk(url: String?): Boolean = !url.isNullOrBlank() && !badArt.containsKey(url) && !PosterNet.unreachable(url)
+    fun artOk(url: String?): Boolean = !url.isNullOrBlank() && badArt[url] != true
 
     fun ok(c: Channel): Boolean = c.url !in empty && (!(c.isVod || c.kind == "show") || (c.url !in failed && (artOk(c.logo) || artOk(c.logoAlt))))
     /** İzlemeye devam et: sunucusu geçici kapalı diye kaldığı film listeden düşmez, afişi gelene kadar adı yazar. */
@@ -103,7 +103,10 @@ object NoPoster {
         version++; hostEpoch++
     }
     /** İlk gösterilebilir resim; ekranda okunur, sunucu kapanınca sıradakine geçer. */
-    fun best(vararg urls: String?): String? { if (version < 0) return null; return urls.firstOrNull(::artOk) }
+    fun best(vararg urls: String?): String? {
+        if(version<0)return null
+        return urls.firstOrNull{artOk(it)&&it!=null&&!PosterNet.unreachable(it)}?:urls.firstOrNull(::artOk)
+    }
 
     fun mark(c: Channel) { if (c.isVod && failed.add(c.url)) version++ }
 }

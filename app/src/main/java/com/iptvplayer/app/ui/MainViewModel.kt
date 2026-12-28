@@ -770,6 +770,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val kept = if (spare.isEmpty()) old else old.map { c -> if (c.logoAlt == null) spare[c.url]?.let { c.copy(logoAlt = it) } ?: c else c }
                 return (kept + new).distinctBy { it.url }
             }
+            // Repair missing original provider artwork in old saved hero/TOP1000 cards
+            // in-place by exact playlist URL. Do not append, reorder or replace card identity.
+            val currentSpare=HashMap<String,String>()
+            b.allFilms.forEach{c->c.logoAlt?.let{currentSpare[c.url]=it}}
+            fun repairArtwork(old:List<Channel>)=old.map{c->if(c.logoAlt==null)currentSpare[c.url]?.let{c.copy(logoAlt=it)}?:c else c}
+            topFilms=repairArtwork(topFilms);homeFilms=repairArtwork(homeFilms)
             val byName = genres.toMap()
             homeGenres = homeGenres.map { (g, l) ->
                 // Prior İBRAHİM builds put a synthetic fallback in the cached action row,

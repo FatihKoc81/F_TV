@@ -1,5 +1,6 @@
 package com.iptvplayer.app
 
+import kotlinx.coroutines.async
 import android.app.Activity
 import android.app.Instrumentation
 import android.content.Intent
@@ -36,6 +37,9 @@ class TvPopulatedNavigationFixture : Instrumentation() {
     private var focused365 = false
     private var broad366 = false
     private var edge367 = false
+    private var poster383 = false
+    private var observeBroken382 = false
+    private var posterQueue383 = false
     private var seed382 = false
     private var rollback382 = false
     private var player382 = false
@@ -48,6 +52,9 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         focused365 = arguments?.getString("focused365") == "1"
         broad366 = arguments?.getString("broad366") == "1"
         edge367 = arguments?.getString("edge367") == "1"
+        poster383=arguments?.getString("poster383")=="1"
+        observeBroken382=arguments?.getString("observeBroken382")=="1"
+        posterQueue383=arguments?.getString("posterQueue383")=="1"
         seed382 = arguments?.getString("seed382") == "1"
         rollback382 = arguments?.getString("rollback382") == "1"
         player382=arguments?.getString("player382")=="1"
@@ -1284,7 +1291,8 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         // No real content, provider accounts or URLs in test files.
         val meta=org.json.JSONArray()
         for(i in 1..1000)meta.put(org.json.JSONObject().put("t",rollbackName(i)).put("o",rollbackName(i))
-            .put("p","$rollbackBase/poster.png?id=$i").put("b","$rollbackBase/backdrop.png?id=$i")
+            .put("p",if(poster383)"http://localhost:18632/cdn-poster.png?id=$i"else "$rollbackBase/poster.png?id=$i")
+            .put("b",if(poster383)"http://localhost:18632/cdn-backdrop.png?id=$i"else "$rollbackBase/backdrop.png?id=$i")
             .put("g",org.json.JSONArray().put(if(i%2==0)"Dram"else "Aksiyon"))
             .put("y",2025).put("v",9.0-i/1000.0).put("n",40000).put("r",100))
         val dummy=org.json.JSONObject().put("pf","netflix").put("id","test-only").put("t","Fixture metadata index")
@@ -1293,6 +1301,12 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         java.util.zip.GZIPOutputStream(pack.outputStream()).use{it.write(org.json.JSONObject()
             .put("items",org.json.JSONArray().put(dummy)).put("meta",meta).toString().toByteArray())}
         pack.setLastModified(System.currentTimeMillis()+3_600_000)
+        if(poster383){
+            // Test-only local equivalent of old persisted CDN quarantine: the old probe
+            // stays unavailable while valid original provider posters are reachable.
+            check(targetContext.getSharedPreferences("poster_net",0).edit().putString("kapali",
+                "$rollbackBase/\n$rollbackBase/cdn-probe-fail.png\n${System.currentTimeMillis()}").commit())
+        }
         // Prevent old Turkish-specific cached layout from becoming the source of the rollback.
         android.util.Log.i("FTV-fixture","Seeded synthetic 1000-film account, favorites, progress and cache on 381")
         sendStatus(2,Bundle().apply{putString("stream","ROLLBACK382 SEED: actual saved config, 1000 cached films, favorite, list and playback position.\n")})
@@ -1305,6 +1319,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         check(kotlin.math.abs((store.watchedFraction(rollbackUrl(1))?:0f)-0.3f)<0.01f)
         val server=java.net.ServerSocket(18632,50,java.net.InetAddress.getByName("127.0.0.1"))
         val artRequests=java.util.concurrent.atomic.AtomicInteger()
+        val cdnRequests=java.util.concurrent.atomic.AtomicInteger()
         val media=java.util.concurrent.atomic.AtomicInteger()
         val audioRequests=java.util.concurrent.atomic.AtomicInteger()
         fun art(w:Int,h:Int)=java.io.ByteArrayOutputStream().use{out->
@@ -1319,6 +1334,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                     val path=java.net.URI(line.split(' ').getOrElse(1){"/"})
                     var type="image/png"
                     val bytes=when(path.path){
+                        "/cdn-poster.png","/cdn-backdrop.png","/cdn-probe-fail.png"->{cdnRequests.incrementAndGet();Thread.sleep(450);ByteArray(0)}
                         "/poster.png"->{artRequests.incrementAndGet();poster}
                         "/backdrop.png"->{artRequests.incrementAndGet();backdrop}
                         "/player_api.php"->{
@@ -1333,7 +1349,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                         }
                         else->{if(path.path.startsWith("/movie/"))media.incrementAndGet();ByteArray(0)}
                     }
-                    val code=if(bytes.isEmpty())404 else 200
+                    val code=if(path.path.startsWith("/cdn-"))503 else if(bytes.isEmpty())404 else 200
                     sock.getOutputStream().apply{write("HTTP/1.1 $code OK\r\nContent-Type: $type\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray());write(bytes);flush()}
                 }catch(_:Exception){}}
             }}catch(_:java.net.SocketException){break}
@@ -1374,6 +1390,49 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                 val bitmap=requireNotNull(uiAutomation.takeScreenshot())
                 try{File(requireNotNull(targetContext.getExternalFilesDir("ftv-evidence")),"ftv-fixture-$name.png").outputStream().use{check(bitmap.compress(Bitmap.CompressFormat.PNG,100,it))}}
                 finally{bitmap.recycle()}
+            }
+            fun paintedRankCards():Int{
+                val tags=tagged()
+                val bm=uiAutomation.takeScreenshot()?:return 0
+                try{
+                    return (0 until 8).count{i->
+                        val r=tags["ftv_top1000_card_$i"]?.bounds?:return@count false
+                        var magenta=0
+                        for(y in (r.top+r.height()/8).coerceAtLeast(0) until (r.bottom-r.height()/8).coerceAtMost(bm.height) step 4)
+                            for(x in (r.left+r.width()/8).coerceAtLeast(0) until (r.right-r.width()/8).coerceAtMost(bm.width) step 4){
+                                val color=bm.getPixel(x,y)
+                                if(Color.red(color)>110&&Color.blue(color)>90&&Color.red(color)>Color.green(color)+45&&Color.blue(color)>Color.green(color)+40)magenta++
+                            }
+                        magenta>=8
+                    }
+                }finally{bm.recycle()}
+            }
+            val actualTv=targetContext.packageManager.hasSystemFeature("android.software.leanback")
+            if(poster383){
+                check(ranked.first().logo?.contains("/cdn-poster.png")==true){"The existing enriched CDN preference was not retained"}
+                if(observeBroken382){
+                    check(actualTv)
+                    val deadline=SystemClock.elapsedRealtime()+15_000
+                    while(cdnRequests.get()<4&&SystemClock.elapsedRealtime()<deadline)SystemClock.sleep(100)
+                    SystemClock.sleep(1200)
+                    val visible=paintedRankCards()
+                    save("383-before")
+                    check(cdnRequests.get()>=4&&visible==0){"Old native failure not reproduced: CDN=${cdnRequests.get()}, painted=$visible"}
+                    sendStatus(2,Bundle().apply{putString("stream","POSTER383 BASELINE REPRODUCED: existing enriched CDN failed, none of eight rank cards painted; original provider URL remains in saved M3U.\n")})
+                    return
+                }
+                if(actualTv){
+                    val deadline=SystemClock.elapsedRealtime()+60_000
+                    var count=0
+                    while(SystemClock.elapsedRealtime()<deadline){
+                        count=paintedRankCards()
+                        if(count==8)break
+                        SystemClock.sleep(200)
+                    }
+                    save("383-eight-recovered")
+                    check(count==8&&cdnRequests.get()>0&&artRequests.get()>0){"Native fallback did not paint all eight real rank cards: $count, CDN=${cdnRequests.get()} provider=${artRequests.get()}"}
+                    sendStatus(2,Bundle().apply{putString("stream","POSTER383 EIGHT NATIVE CARDS PAINTED via original provider fallback; CDN failures ${cdnRequests.get()}, provider image requests ${artRequests.get()}.\n")})
+                }
             }
             fun dismissLauncherAnr(){
                 if(targetContext.packageManager.hasSystemFeature("android.software.leanback"))return
@@ -1477,6 +1536,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             check(mixed){"Old category first 50 mixed-language browsing not restored"}
             save("382-restored-category")
             check(media.get()==0&&audioRequests.get() in 1..24){"Unexpected media request or unbounded audio metadata scan"}
+            if(poster383)check(cdnRequests.get()>0&&artRequests.get()>0){"No genuine CDN failure / provider fallback observed"}
             sendStatus(2,Bundle().apply{putString("stream","ROLLBACK382 PASSED: actual preserved 381 config and history, 1000 saved films, mixed languages in first 50 home/category, native artwork pixels $painted, ${artRequests.get()} image requests, tiny verified no-TR badge only with unchanged rank; ${audioRequests.get()} bounded metadata-only queries, zero media.\n")})
         }finally{server.close();executor.shutdownNow();worker.join(1000)}
     }
@@ -1692,6 +1752,16 @@ class TvPopulatedNavigationFixture : Instrumentation() {
 
     override fun onStart() {
         try {
+            if(posterQueue383){
+                val start=SystemClock.elapsedRealtime()
+                val done=kotlinx.coroutines.runBlocking{
+                    (0 until 24).map{i->async(kotlinx.coroutines.Dispatchers.Default){
+                        com.iptvplayer.app.ui.PosterNet.withArtworkSlot(false,8000){kotlinx.coroutines.delay(5500);i}
+                    }}.map{it.await()}
+                }
+                check(done.all{it!=null}&&SystemClock.elapsedRealtime()-start>=30_000){"Queued visible art expired before real network attempt"}
+                finish(Activity.RESULT_OK,Bundle().apply{putString("stream","POSTER383 QUEUE PASSED: 24 requests, only 4 concurrent, queued beyond 30s, all completed.\n")});return
+            }
             if(player382){testPlayer382();finish(Activity.RESULT_OK,Bundle().apply{putString("stream","PLAYER382 ALL GATES PASSED.\n")});return}
             if(reportPersist382){reportPersistence382();finish(Activity.RESULT_OK,Bundle().apply{putString("stream","REPORT382 RESTART PASSED.\n")});return}
             if(seed382){seedRollback382();finish(Activity.RESULT_OK,Bundle().apply{putString("stream","SEED382 PASSED.\n")});return}

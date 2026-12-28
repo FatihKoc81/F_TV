@@ -1343,12 +1343,12 @@ private fun HeroCard(c: Channel, wide: Boolean, height: Dp, pad: Dp, focus: Focu
         .then(if (wide) Modifier.testTag("ftv_tv_hero_frame") else Modifier)
         .shadow(24.dp, shape, ambientColor = Accent1, spotColor = Accent1)
         .clip(shape).border(if (wide) 2.5.dp else 2.dp, neon, shape)) {
-        androidx.compose.animation.Crossfade(targetState = if (wide) c.wideArt() else NoPoster.best(c.logo, c.logoAlt, c.backdrop), label = "hero") { img ->
-            val spare = wide && c.spareFor(img)
-            SubcomposeAsyncImage(model = img, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
-                alignment = androidx.compose.ui.BiasAlignment(0.3f, -0.4f), alpha = if (spare) SPARE_DIM else 1f,
-                error = { Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF3A3A3A), Color(0xFF111111))))) })
-            if (spare) SpareArt(img)
+        // Use the same recoverable provider-art loader as actual film cards; the hero's
+        // frame, crop alignment, gradients, buttons and fallback portrait treatment stay unchanged.
+        Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF3A3A3A), Color(0xFF111111))))) {
+            PosterArt(c,if(wide)listOf(c.backdrop,c.logo,c.logoAlt)else listOf(c.logo,c.logoAlt,c.backdrop),
+                null,Modifier.fillMaxSize(),scale=ContentScale.Crop,widthPx=1280,heightPx=720,wideFirst=wide,
+                alignment=androidx.compose.ui.BiasAlignment(0.3f,-0.4f))
         }
         if (wide) {
             Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Background.copy(alpha = 0.92f), 0.3f to Background.copy(alpha = 0.55f), 0.6f to Color.Transparent)))
