@@ -208,3 +208,5 @@ jobs:
           sha256sum signed/F-TV-1.0.380-PLAY.aab | tee signed/sha256.txt
       - uses: actions/upload-artifact@v4
         with: {name: ftv-play-380-signed, path: signed/, if-no-files-found: error, retention-days: 14}
+
+# Detail-first bounded recovery, explicit audio track evidence.
