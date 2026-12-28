@@ -123,3 +123,5 @@ jobs:
         with: {name: 'ftv384-poster-normal-${{ matrix.flavor }}-${{ matrix.device }}-evidence', path: evidence/, if-no-files-found: warn}
 
 # Native phone system immersive tutorial is pre-acknowledged in isolated fixture.
+
+# Final actual-hero fallback and truthful missing metadata labels.
