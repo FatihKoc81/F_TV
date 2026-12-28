@@ -70,8 +70,9 @@ jobs:
           adb install old.apk
           adb shell am start -W -n "$PKG/com.iptvplayer.app.MainActivity" | grep 'Status: ok'
           adb shell am force-stop "$PKG"
-          adb exec-in run-as "$PKG" sh -c 'mkdir -p shared_prefs files/playlists; cat > shared_prefs/iptv.xml' < seed.xml
-          adb exec-in run-as "$PKG" sh -c 'cat > files/playlists/upgrade-fixture.m3u' < seed.m3u
+          adb shell "run-as $PKG mkdir -p shared_prefs files/playlists"
+          adb exec-in "run-as $PKG sh -c 'cat > shared_prefs/iptv.xml'" < seed.xml
+          adb exec-in "run-as $PKG sh -c 'cat > files/playlists/upgrade-fixture.m3u'" < seed.m3u
           adb shell dumpsys package "$PKG" | grep -m1 userId= > before-uid
           adb exec-out run-as "$PKG" cat shared_prefs/iptv.xml > before.xml
           cmp seed.xml before.xml
