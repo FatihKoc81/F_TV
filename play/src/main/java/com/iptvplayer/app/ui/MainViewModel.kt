@@ -59,13 +59,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Uygulama öne geldiğinde: izin ekranından dönüldüyse kuruluma devam et. */
     private var pausedAt = 0L
-    fun onPause() { pausedAt = System.currentTimeMillis() }
+    fun onPause() { pausedAt = System.currentTimeMillis(); audioRecoveryJob?.cancel(); autoAudioKey="" }
 
     fun onResume() {
         // Uygulamadan 5 dk'dan uzun çıkıldıysa Özel Kanal kilitlenir
         if (adultOpen && pausedAt > 0 && System.currentTimeMillis() - pausedAt > 5 * 60_000) lockAdult()
         refreshWatchState()
         if (tab == Tab.HOME) loadHome()
+        scheduleAudioRecovery()
         if (installAfterPermission && Updater.canInstall(getApplication())) {
             installAfterPermission = false
             downloadAndInstall()
@@ -639,16 +640,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var catalogJob: kotlinx.coroutines.Job? = null
 
     private fun reloadIptvCatalog() {
+        scheduleAudioRecovery()
         val before = catalogJob
         browseLoading = true // liste eklenince ana sayfa "liste ekle" yerine yükleniyor gösterir
         catalogJob = viewModelScope.launch {
             before?.cancelAndJoin() // eski listelerle hesaplanan ana sayfa yenisinin üstüne yazılmasın
             // Listeler değişti: kayıtlı ana sayfa ve yerinde tutulan eski kartlar bırakılır
             homeSnapshotShown = false; keepHomeRows = false; catalogTimedOut = false; browseLoading = true
-            try { withContext(lowPrio) { loadIptvCatalog() }; composeCatalogNow(); saveHomeSnapshot(); startAudioRecovery() }
+            try { withContext(lowPrio) { loadIptvCatalog() }; composeCatalogNow(); saveHomeSnapshot(); scheduleAudioRecovery() }
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (_: Exception) { message = "Listelerin içeriği hazırlanamadı." }
-            finally { browseLoading = false; catalogReady = true }
+            finally { browseLoading = false; catalogReady = true; scheduleAudioRecovery() }
         }
     }
 
@@ -950,33 +952,55 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 ensureActive()
                 homeSnapshotShown = false
                 composeCatalogNow(); saveHomeSnapshot(); keepHomeRows = true
-                startAudioRecovery()
+                scheduleAudioRecovery()
                 if (failed) message = "Listelerin içeriği hazırlanamadı."
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
               catch (_: Exception) { message = "Listelerin içeriği hazırlanamadı." }
-            finally { homeSnapshotShown = false; catalogTimedOut = false; browseLoading = false; catalogReady = true }
+            finally { homeSnapshotShown = false; catalogTimedOut = false; browseLoading = false; catalogReady = true; scheduleAudioRecovery() }
         }
     }
 
-    var audioDiagnostic by mutableStateOf("Ses bilgisi henüz denetlenmedi."); private set
+    var audioDiagnostic by mutableStateOf("Otomatik ses denetimi hazırlanıyor…"); private set
     var audioChecking by mutableStateOf(false); private set
     private var audioRecoveryJob: kotlinx.coroutines.Job? = null
+    private var autoAudioKey=""
+    private fun scheduleAudioRecovery() {
+        val key=playlists.filterNot{it.source.startsWith("archive:")||it.source.startsWith(LiveTv.PREFIX)}.joinToString("|"){it.id+":"+it.updatedAt}
+        if(key.isEmpty()||key==autoAudioKey||audioRecoveryJob?.isActive==true)return
+        autoAudioKey=key
+        startAudioRecovery()
+    }
     fun startAudioRecovery() {
-        if(audioRecoveryJob?.isActive==true || playlists.isEmpty()) return
-        val recovery=playlists.toList()
+        if(audioRecoveryJob?.isActive==true) {
+            audioDiagnostic="Ses denetimi zaten çalışıyor; sonuçlar otomatik gösterilecek."
+            return
+        }
+        val recovery=playlists.filterNot{it.source.startsWith("archive:")||it.source.startsWith(LiveTv.PREFIX)}.toList()
+        if(recovery.isEmpty()){audioDiagnostic="Ses denetimi için kayıtlı IPTV hesabı yok.";return}
+        audioChecking=true
+        audioDiagnostic="Sağlayıcı ses bilgisi denetleniyor…"
         audioRecoveryJob=viewModelScope.launch {
-            audioChecking=true
             try {
                 for(p in recovery) {
+                    var lastRefresh=0L
+                    var dirty=false
                     withContext(Dispatchers.IO) {
                         store.recoverAudioEvidence(p){changed,status->
                             withContext(Dispatchers.Main) {
+                                dirty=dirty||changed
                                 audioDiagnostic=status+" · "+java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date())
-                                if(changed&&playlists.any{it.id==p.id&&it.updatedAt==p.updatedAt}){
+                                val now=android.os.SystemClock.elapsedRealtime()
+                                if(dirty&&!browseLoading&&!composing&&now-lastRefresh>=3_000&&playlists.any{it.id==p.id&&it.updatedAt==p.updatedAt}){
+                                    // Never cancel the initial catalogue or synchronously wait for a job we own.
                                     reloadIptvCatalog();catalogJob?.join()
+                                    lastRefresh=now;dirty=false
                                 }
                             }
                         }
+                    }
+                    if(dirty&&playlists.any{it.id==p.id&&it.updatedAt==p.updatedAt}){
+                        kotlinx.coroutines.withTimeoutOrNull(90_000){while(browseLoading||composing)kotlinx.coroutines.delay(100)}
+                                    reloadIptvCatalog();catalogJob?.join()
                     }
                 }
             } catch(e:kotlinx.coroutines.CancellationException){throw e}
@@ -987,7 +1011,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Tür kutusuna basınca: Filmler ızgarası o türle açılır. */
     /** "Tümü": bir kategorinin tamamını izlenme sırasına göre ızgarada açar. */
+    var explicitAllLanguages by mutableStateOf(false); private set
+    fun openUnrestrictedCatalogue(title:String,list:List<Channel>,inTab:Tab){ openAll(title,list,inTab=inTab);explicitAllLanguages=true }
     fun openAll(title: String, list: List<Channel>, group: String = ALL, inTab: Tab = Tab.FILMS) {
+        explicitAllLanguages=false
         tab = inTab
         channels = list
         sortMode = SortMode.POPULAR
@@ -1175,6 +1202,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Ana sayfa sıraları: önbellekteki canlı TV, filmler, diziler. */
     fun loadHome() {
+        scheduleAudioRecovery()
         refreshWatchState()
         if (playlists.isNotEmpty() && (allFilms.isEmpty() || allSeries.isEmpty())) loadCatalog()
         if (playlists.isEmpty()) catalogReady = true
@@ -1212,6 +1240,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun close() {
+        explicitAllLanguages=false
         openPlaylist = null
         channels = emptyList()
     }

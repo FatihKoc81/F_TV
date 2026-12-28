@@ -1118,10 +1118,11 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
                         val verified=available.count(TurkishBrowse::verified)
                         val xtream=vm.playlists.count{com.iptvplayer.app.data.XtreamSource.isXtream(it.source)}
                         val unknown=available.count{!TurkishBrowse.verified(it)&&it.language.isNullOrBlank()}
-                        "F TV 1.0.380 · $xtream Xtream / ${vm.playlists.size-xtream} M3U · ${available.size} içerik · $verified Türkçe · $unknown belirsiz · ${available.count{TurkishBrowse.verified(it)&&NoPoster.ok(it)}} uygun afiş"
+                        "F TV 1.0.381 · $xtream Xtream / ${vm.playlists.size-xtream} M3U · ${available.size} içerik · $verified Türkçe · $unknown belirsiz · ${available.count{TurkishBrowse.verified(it)&&NoPoster.ok(it)}} uygun afiş"
                     } else "",
                     status=vm.audioDiagnostic, checking=vm.audioChecking, onCheck=vm::startAudioRecovery,
-                    onAdd = { if (available.isNotEmpty()) vm.openAll(if(kind==Tab.SERIES) "Diziler" else "Filmler", available, inTab=if(kind==Tab.SERIES) Tab.SERIES else Tab.FILMS) else vm.selectTab(Tab.LISTS) })
+                    onFocused={heroHasFocus.value=it},
+                    onAdd = { if (available.isNotEmpty()) vm.openUnrestrictedCatalogue(if(kind==Tab.SERIES) "Diziler · Tüm diller" else "Filmler · Tüm diller", available, inTab=if(kind==Tab.SERIES) Tab.SERIES else Tab.FILMS) else vm.selectTab(Tab.LISTS) })
             }
         }
         // En yüksek puanlı 1000 film (puana göre sıralı); hemen altında "İzlemeye devam et"
@@ -1297,7 +1298,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
             listState.firstVisibleItemScrollOffset + listState.firstVisibleItemIndex > 0)
             runCatching { listState.scrollToItem(0) }
     }
-    LaunchedEffect(heroes.isNotEmpty(), kind) { if (heroes.isNotEmpty()) focusHero() }
+    LaunchedEffect(heroes.isNotEmpty(), kind, vm.catalogReady) { if (heroes.isNotEmpty() || vm.catalogReady) focusHero() }
     val owner = androidx.compose.ui.platform.LocalLifecycleOwner.current
     androidx.compose.runtime.DisposableEffect(owner, heroes.isNotEmpty()) {
         val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
@@ -2736,8 +2737,9 @@ private fun PhoneDetails(vm: MainViewModel, c: Channel) {
 
 @Composable
 private fun EmptyPlayHero(wide: Boolean, height: Dp, pad: Dp, focus: FocusRequester, down: FocusRequester,
-                          onReady: (Boolean) -> Unit, hasCatalogue: Boolean = false, diagnostic:String="", status:String="", checking:Boolean=false, onCheck:()->Unit={}, onAdd: () -> Unit) {
+                          onReady: (Boolean) -> Unit, hasCatalogue: Boolean = false, diagnostic:String="", status:String="", checking:Boolean=false, onCheck:()->Unit={}, onFocused:(Boolean)->Unit={}, onAdd: () -> Unit) {
     androidx.compose.runtime.DisposableEffect(Unit) { onReady(true); onDispose { onReady(false) } }
+    val checkFocus=remember{FocusRequester()}
     val shape = RoundedCornerShape(if (wide) 24.dp else 18.dp)
     Box((if (wide) Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp) else Modifier.padding(horizontal = pad))
         .fillMaxWidth().then(if (wide) Modifier.aspectRatio(HERO_RATIO_TV) else Modifier.height(height))
@@ -2757,13 +2759,19 @@ private fun EmptyPlayHero(wide: Boolean, height: Dp, pad: Dp, focus: FocusReques
             }
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-            Button(onClick = onAdd, modifier = Modifier.focusRequester(focus).focusProperties { this.down = down },
+            Button(onClick = onAdd, modifier = Modifier.focusRequester(focus).onFocusChanged{onFocused(it.hasFocus)}.focusProperties { this.down = down; if(hasCatalogue) right=checkFocus },
                 colors = ButtonDefaults.buttonColors(containerColor = Accent1)) {
                 Icon(if(hasCatalogue) Icons.Rounded.ViewList else Icons.Rounded.PlaylistAdd, null)
                 Spacer(Modifier.width(8.dp))
-                Text(if(hasCatalogue) "Tümünü Gör" else "M3U / IPTV listesi ekle")
+                Text(if(hasCatalogue) "Tüm diller · Katalog" else "M3U / IPTV listesi ekle")
             }
-            if(hasCatalogue) Button(onClick=onCheck,enabled=!checking,modifier=Modifier.focusProperties{this.down=down}){Text("Ses bilgilerini denetle")}
+            if(hasCatalogue) Button(onClick=onCheck,modifier=Modifier.focusRequester(checkFocus).onFocusChanged{onFocused(it.hasFocus)}.focusProperties{this.down=down;left=focus}
+                .testTag("ftv_audio_check").onPreviewKeyEvent{event->
+                    if(event.nativeKeyEvent.keyCode in setOf(android.view.KeyEvent.KEYCODE_DPAD_CENTER,android.view.KeyEvent.KEYCODE_ENTER,android.view.KeyEvent.KEYCODE_NUMPAD_ENTER)){
+                        if(event.type==androidx.compose.ui.input.key.KeyEventType.KeyUp)onCheck()
+                        true
+                    }else false
+                }){Text(if(checking) "Denetim sürüyor" else "Ses bilgilerini denetle")}
             }
         }
 
