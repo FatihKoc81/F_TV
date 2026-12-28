@@ -538,15 +538,19 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
     val context = LocalContext.current
     val pad = if (wide) 36.dp else 12.dp
     // Ana sayfa: katalog arkada yenilenince büyük film birden değişmesin (önbellekten açılış, sahip 2026-12-14)
-    val heroKey: Any = if (kind == Tab.HOME) Triple(vm.catalogReady, vm.topFilms, vm.homeFilms) else (vm.allFilms to vm.allSeries)
+    val heroKey: Any = if (kind == Tab.HOME) listOf(vm.catalogReady, vm.topFilms, vm.homeFilms, vm.allFilms) else (vm.allFilms to vm.allSeries)
     val heroes = remember(heroKey, kind, NoPoster.version) {
-        when (kind) {
-            Tab.SERIES -> TurkishBrowse.verifiedOnly(vm.freeSeries).take(8).ifEmpty { TurkishBrowse.verifiedOnly(vm.allSeries).take(6) }
-            Tab.FILMS -> TurkishBrowse.verifiedOnly(vm.allFilms).let { it.drop(3).ifEmpty { it } }.take(6)
-            else -> (TurkishBrowse.verifiedOnly(vm.topFilms).filter { (it.year ?: 0) >= HERO_MIN_YEAR }.take(20).filter { it.backdrop != null }.shuffled().take(6) + TurkishBrowse.verifiedOnly(vm.homeFilms).filter { (it.year ?: 0) >= HERO_MIN_YEAR }.take(8).shuffled()).distinctBy { it.url }.take(8)
-        }.let { l -> l.filter { (it.year ?: 0) >= HERO_MIN_YEAR }.ifEmpty { l } } // ön gösterimde 2000 öncesi film yok (sahip 2026-12-15)
-            .let { l -> (if (wide) l.filter { it.backdrop != null } else emptyList()).ifEmpty { l.filter { it.logo != null } }.ifEmpty { l } }
-            .withPosters() // boş çıkan film büyük ekranda da görünmez (sahip 2026-12-19)
+        val pool=when(kind){
+            Tab.SERIES -> vm.freeSeries+vm.allSeries
+            Tab.FILMS -> vm.allFilms
+            else -> vm.topFilms+vm.homeFilms+vm.allFilms
+        }
+        val verified=TurkishBrowse.verifiedOnly(pool).withPosters()
+        val preferred=verified.filter{(it.year?:0)>=HERO_MIN_YEAR}
+        val usable=preferred.ifEmpty{verified}
+        val widePreferred=if(wide)usable.filter{!it.backdrop.isNullOrBlank()}else usable
+        (widePreferred+usable).distinctBy{it.url}.take(8)
+
     }
     var heroIndex by remember(heroes) { mutableIntStateOf(0) }
     LaunchedEffect(heroes) { while (heroes.size > 1) { delay(10000); heroIndex = (heroIndex + 1) % heroes.size } }
@@ -1124,12 +1128,20 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
                 inList = vm.inMyList(hero), onList = { vm.toggleMyList(hero) },
                 onPlay = { if (hero.isSeries) open(hero) else vm.playQueue(hero).let { (q, qi) -> PlayerActivity.start(context, q, qi, dub = vm.shouldAutoDub(hero)) } },
                 onInfo = { open(hero) })
-            else if (wide) EmptyPersonalHero(wide, heroH, pad, firstFocus,
-                down = if (rowReady.value) rowFocus else FocusRequester.Default, onReady = { heroReady.value = it },
-                loading = vm.browseLoading, onAdd = { if (!vm.browseLoading) vm.loadCatalog() })
-            else Box(Modifier.padding(horizontal = pad).fillMaxWidth().height(heroH).clip(RoundedCornerShape(16.dp)).background(SurfaceColor), contentAlignment = Alignment.Center) {
-                if (vm.browseLoading) CircularProgressIndicator(color = Accent1)
-                else TextButton(onClick = { vm.loadCatalog() }) { Text("Filmleri ve dizileri yükle", color = Color.White) }
+            else {
+                // A saved catalogue with missing/temporarily unavailable artwork or insufficient Turkish
+                // evidence is not a missing IPTV account. Offer the full catalogue without fake cards.
+                val available = if (kind == Tab.SERIES) vm.allSeries + vm.freeSeries else vm.allFilms.ifEmpty { vm.topFilms }
+                EmptyPersonalHero(wide, heroH, pad, firstFocus, down = if (wide && rowReady.value) rowFocus else FocusRequester.Default,
+                    onReady = { heroReady.value = it }, hasCatalogue = available.isNotEmpty(),
+                    diagnostic = if(vm.playlists.isNotEmpty()) {
+                        val verified=available.count(TurkishBrowse::verified)
+                        val xtream=vm.playlists.count{com.iptvplayer.app.data.XtreamSource.isXtream(it.source)}
+                        val unknown=available.count{!TurkishBrowse.verified(it)&&it.language.isNullOrBlank()}
+                        "F TV 1.0.380 · $xtream Xtream / ${vm.playlists.size-xtream} M3U · ${available.size} içerik · $verified Türkçe · $unknown belirsiz · ${available.count{TurkishBrowse.verified(it)&&NoPoster.ok(it)}} uygun afiş"
+                    } else "",
+                    status=vm.audioDiagnostic, checking=vm.audioChecking, onCheck=vm::startAudioRecovery,
+                    onAdd = { if (available.isNotEmpty()) vm.openAll(if(kind==Tab.SERIES) "Diziler" else "Filmler", available, inTab=if(kind==Tab.SERIES) Tab.SERIES else Tab.FILMS) else vm.selectTab(Tab.LISTS) })
             }
         }
         // En yüksek puanlı 1000 film (puana göre sıralı); hemen altında "İzlemeye devam et"
@@ -2832,7 +2844,7 @@ private fun PhoneDetails(vm: MainViewModel, c: Channel) {
 
 @Composable
 private fun EmptyPersonalHero(wide: Boolean, height: Dp, pad: Dp, focus: FocusRequester, down: FocusRequester,
-                          onReady: (Boolean) -> Unit, loading: Boolean, onAdd: () -> Unit) {
+                          onReady: (Boolean) -> Unit, hasCatalogue: Boolean = false, diagnostic:String="", status:String="", checking:Boolean=false, onCheck:()->Unit={}, onAdd: () -> Unit) {
     androidx.compose.runtime.DisposableEffect(Unit) { onReady(true); onDispose { onReady(false) } }
     val shape = RoundedCornerShape(if (wide) 24.dp else 18.dp)
     Box((if (wide) Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp) else Modifier.padding(horizontal = pad))
@@ -2842,17 +2854,24 @@ private fun EmptyPersonalHero(wide: Boolean, height: Dp, pad: Dp, focus: FocusRe
         .background(Brush.verticalGradient(listOf(Color(0xFF3A171C), Color(0xFF191316), Color(0xFF0C0C0C))))) {
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()
             .padding(start = if (wide) 48.dp else 16.dp, end = 16.dp, bottom = if (wide) 40.dp else 22.dp)) {
-            Text(if (loading) "İçerikler yükleniyor" else "Türkçe sesli içerik bulunamadı", style = if (wide) MaterialTheme.typography.displayMedium else MaterialTheme.typography.headlineMedium,
+            Text(if(hasCatalogue) (if(checking) "Türkçe ses bilgisi denetleniyor" else "Türkçe ses veya afiş doğrulanamadı") else "KENDİ YAYINLARIN", style = if (wide) MaterialTheme.typography.displayMedium else MaterialTheme.typography.headlineMedium,
                 color = Color.White, fontWeight = FontWeight.Black, maxLines = 2)
             Spacer(Modifier.height(8.dp))
-            Text(if (loading) "İçerikler yükleniyor…" else "Filmleri ve dizileri yükle.", style = MaterialTheme.typography.bodyMedium,
+            Text(if(hasCatalogue) "Türkçe ses doğrulanmadan ilk 50’ye yabancı içerik eklenmez." else "F TV yayın sağlamaz. İzleme hakkın olan bir liste ekle.", style = MaterialTheme.typography.bodyMedium,
                 color = Color.White.copy(alpha = 0.75f))
+            if(diagnostic.isNotBlank()){
+                Spacer(Modifier.height(8.dp));Text(diagnostic,color=Color.White,style=MaterialTheme.typography.bodyMedium)
+                Text(status,color=Color.White.copy(alpha=0.8f),style=MaterialTheme.typography.bodySmall,maxLines=2)
+            }
             Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
             Button(onClick = onAdd, modifier = Modifier.focusRequester(focus).focusProperties { this.down = down },
                 colors = ButtonDefaults.buttonColors(containerColor = Accent1)) {
-                Icon(Icons.Rounded.PlaylistAdd, null)
+                Icon(if(hasCatalogue) Icons.Rounded.ViewList else Icons.Rounded.PlaylistAdd, null)
                 Spacer(Modifier.width(8.dp))
-                Text(if (loading) "Yükleniyor…" else "Filmleri ve dizileri yükle")
+                Text(if(hasCatalogue) "Tümünü Gör" else "M3U / IPTV listesi ekle")
+            }
+            if(hasCatalogue) Button(onClick=onCheck,enabled=!checking,modifier=Modifier.focusProperties{this.down=down}){Text("Ses bilgilerini denetle")}
             }
         }
 
