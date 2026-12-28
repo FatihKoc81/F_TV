@@ -1754,10 +1754,18 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         try {
             if(posterQueue383){
                 val start=SystemClock.elapsedRealtime()
+                // Kotlin internal methods are JVM-mangled differently between the debug
+                // instrumentation compiler and exact signed release. Call the actual production
+                // lane via its reflected method, not a test-only substitute or debug app.
+                val backend=com.iptvplayer.app.ui.PosterNet
+                val slot=backend.javaClass.methods.single{it.name.startsWith("withArtworkSlot")}
+                suspend fun request(i:Int):Int?=kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn{continuation->
+                    val fetch:suspend ()->Int?={kotlinx.coroutines.delay(5500);i}
+                    try{slot.invoke(backend,false,8000L,fetch,continuation)}
+                    catch(e:java.lang.reflect.InvocationTargetException){throw (e.cause?:e)}
+                }
                 val done=kotlinx.coroutines.runBlocking{
-                    (0 until 24).map{i->async(kotlinx.coroutines.Dispatchers.Default){
-                        com.iptvplayer.app.ui.PosterNet.withArtworkSlot(false,8000){kotlinx.coroutines.delay(5500);i}
-                    }}.map{it.await()}
+                    (0 until 24).map{i->async(kotlinx.coroutines.Dispatchers.Default){request(i)}}.map{it.await()}
                 }
                 check(done.all{it!=null}&&SystemClock.elapsedRealtime()-start>=30_000){"Queued visible art expired before real network attempt"}
                 finish(Activity.RESULT_OK,Bundle().apply{putString("stream","POSTER383 QUEUE PASSED: 24 requests, only 4 concurrent, queued beyond 30s, all completed.\n")});return
