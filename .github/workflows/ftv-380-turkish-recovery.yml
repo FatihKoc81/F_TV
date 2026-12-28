@@ -1,0 +1,154 @@
+name: F TV and IBRAHIM 380 Turkish first 50 isolated gate
+on:
+  push:
+    branches: [candidate/ftv-380-turkish-recovery]
+    paths: ['.github/workflows/ftv-380-turkish-recovery.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ftv-380-turkish-recovery
+  cancel-in-progress: true
+env:
+  VERSION: '380'
+  CERT: 67f222c237763bc8fcbd29d5ed3c8714b7ac5b8f67b695258b938d725748b604
+  BASE: be8bbe9fe116b8cb506d0bf185474a84d64d92fc
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { flavor: ftv, task: Ftv, apk: F-TV.apk, tag: candidate-turkish-recovery-379, pkg: com.iptvplayer.app, label: 'F TV', sha: 7d466b53485aa56a9d2961f72aebf772d2e8d26903859f8bbb6266e39fc6bae2 }
+          - { flavor: ibrahim, task: Ibrahim, apk: IBRAHIM.apk, tag: candidate-turkish-recovery-379, pkg: com.iptvplayer.ibrahim, label: 'İBRAHİM', sha: 080338fbc3bc034bb65106e4fa5ce62c87847b4bbd9a56281b1cec1de05974df }
+    env:
+      FLAVOR: ${{ matrix.flavor }}
+      TASK: ${{ matrix.task }}
+      APK: ${{ matrix.apk }}
+      TAG: ${{ matrix.tag }}
+      PKG: ${{ matrix.pkg }}
+      LABEL: ${{ matrix.label }}
+      PREVIOUS_SHA: ${{ matrix.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: android-actions/setup-android@v3
+        with: { packages: 'platform-tools platforms;android-35 build-tools;35.0.0' }
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Exact previous public APK package and signature
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git diff --quiet "$BASE" HEAD -- app/src/ftv app/build.gradle.kts build.gradle.kts gradle
+          git diff --check "$BASE" HEAD
+          mkdir -p verified/evidence
+          gh release download "$TAG" -p "$APK" -O verified/previous.apk -R "$GITHUB_REPOSITORY"
+          printf '%s  %s\n' "$PREVIOUS_SHA" verified/previous.apk | sha256sum -c
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          "$BT/apksigner" verify --print-certs verified/previous.apk > verified/evidence/previous-certs.txt
+          grep -Fiqx "Signer #1 certificate SHA-256 digest: $CERT" verified/evidence/previous-certs.txt
+          ! grep -Fq 'Signer #2' verified/evidence/previous-certs.txt
+          "$BT/aapt" dump badging verified/previous.apk > verified/evidence/previous-manifest.txt
+          grep -Fq "package: name='$PKG' versionCode='379' versionName='1.0.379'" verified/evidence/previous-manifest.txt
+          grep -Fq "application-label:'$LABEL'" verified/evidence/previous-manifest.txt
+          git rev-parse HEAD > verified/evidence/source.txt
+      - name: Offline source logic tests
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          G() { ./gradlew --no-daemon --max-workers=2 "$@" -PversionCode="$VERSION"; }
+          tests=(--tests 'com.iptvplayer.app.data.TurkishBrowseTest' --tests 'com.iptvplayer.app.data.YoutubeSourceTest' --tests 'com.iptvplayer.app.data.StartupSpeedTest')
+          if [ "$FLAVOR" = ibrahim ]; then tests+=(--tests 'com.iptvplayer.app.BrandTest'); fi
+          G ":app:test${TASK}DebugUnitTest" "${tests[@]}"
+      - name: Sign existing personal package and dedicated native test APKs
+        env:
+          KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for key in KEYSTORE_BASE64 RELEASE_STORE_PASSWORD RELEASE_KEY_ALIAS RELEASE_KEY_PASSWORD; do test -n "${!key:-}"; done
+          umask 077
+          keyfile="$(mktemp "$RUNNER_TEMP/ftv-language.XXXXXX")"
+          trap 'rm -f "$keyfile"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$keyfile"
+          unset KEYSTORE_BASE64
+          export RELEASE_STORE_FILE="$keyfile"
+          mkdir -p app/src/androidTest/assets
+          git show 7feec182733be76a2d7aa86898fbcabe583aff6c:app/src/androidTest/assets/fixture-silent.mp4 > app/src/androidTest/assets/fixture-silent.mp4
+          echo "6f854a40c69db8c7d4e45790b10106701a4a782f34f73d0d15824d29e4d8c2d0  app/src/androidTest/assets/fixture-silent.mp4" | sha256sum -c
+          G() { ./gradlew --no-daemon --max-workers=2 "$@" -PversionCode="$VERSION" -PupdateRepo=FatihKoc81/F_TV; }
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          G ":app:assemble${TASK}Release" ":app:assemble${TASK}DebugAndroidTest" -PtestRunner=com.iptvplayer.app.TvPopulatedNavigationFixture
+          mapfile -t releaseapks < <(find "app/build/outputs/apk/$FLAVOR/release" -maxdepth 1 -name '*.apk')
+          test "${#releaseapks[@]}" -eq 1
+          cp "${releaseapks[0]}" "verified/$APK"
+          sign_test() {
+            mapfile -t t < <(find "app/build/outputs/apk/androidTest/$FLAVOR/debug" -maxdepth 1 -name '*.apk')
+            test "${#t[@]}" -eq 1
+            "$BT/apksigner" sign --ks "$keyfile" --ks-key-alias "$RELEASE_KEY_ALIAS" --ks-pass env:RELEASE_STORE_PASSWORD --key-pass env:RELEASE_KEY_PASSWORD --out "verified/$1.apk" "${t[0]}"
+          }
+          sign_test navigation
+          G ":app:assemble${TASK}DebugAndroidTest" -PtestRunner=com.iptvplayer.app.DownJumpProbe
+          sign_test jump
+          for f in "verified/$APK" verified/navigation.apk verified/jump.apk; do
+            "$BT/apksigner" verify --print-certs "$f" > "$RUNNER_TEMP/cert.txt"
+            grep -Fiqx "Signer #1 certificate SHA-256 digest: $CERT" "$RUNNER_TEMP/cert.txt"
+            ! grep -Fq 'Signer #2' "$RUNNER_TEMP/cert.txt"
+          done
+          "$BT/aapt" dump badging "verified/$APK" > verified/evidence/manifest.txt
+          grep -Fq "package: name='$PKG' versionCode='$VERSION' versionName='1.0.$VERSION'" verified/evidence/manifest.txt
+          grep -Fq "application-label:'$LABEL'" verified/evidence/manifest.txt
+          sha256sum "verified/$APK" | tee verified/evidence/sha256.txt
+      - uses: actions/upload-artifact@v4
+        with: { name: '${{ matrix.flavor }}-380-verified-signed', path: verified/, if-no-files-found: error, retention-days: 7 }
+  tv:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        flavor: [ftv, ibrahim]
+        mode: [language, jump]
+    env:
+      PKG: ${{ matrix.flavor == 'ftv' && 'com.iptvplayer.app' || 'com.iptvplayer.ibrahim' }}
+      APK: ${{ matrix.flavor == 'ftv' && 'F-TV.apk' || 'IBRAHIM.apk' }}
+      MODE: ${{ matrix.mode }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        with: { name: '${{ matrix.flavor }}-380-verified-signed', path: verified }
+      - uses: android-actions/setup-android@v3
+        with: { packages: 'platform-tools platforms;android-35 build-tools;35.0.0' }
+      - name: Enable emulator KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+      - name: Android TV exact same-package upgrade and native gate
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 31
+          target: android-tv
+          arch: x86
+          profile: tv_1080p
+          ram-size: 2048M
+          emulator-boot-timeout: 600
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save
+          script: |
+            bash tools/ftv-turkish-tv-gate.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: '${{ matrix.flavor }}-380-tv-${{ matrix.mode }}', path: evidence/, retention-days: 7 }
+
+# Exact 380 manifest verification.
+
+# Verified upright poster fallback gate.
