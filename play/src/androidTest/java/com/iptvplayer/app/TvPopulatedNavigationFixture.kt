@@ -1468,13 +1468,33 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                 SystemClock.sleep(200)
             }
             check(verified>=5){"Verified actual provider details did not progressively reach VM rows: $verified; requests ${count.get()}"}
+            // Phone touch mode deliberately has no input focus. Inspect actual laid-out Compose
+            // node semantics without imposing the separate TV hardware-focus oracle.
+            fun visibleLabels():Set<String>{
+                if(targetContext.packageManager.hasSystemFeature("android.software.leanback"))return scene().labels
+                val labels=linkedSetOf<String>()
+                runOnMainSync{
+                    val (_,root)=composeRoot(activity.window.decorView)?:return@runOnMainSync
+                    fun visit(n:SemanticsNode){
+                        val bounds=n.boundsInWindow
+                        if(bounds.width>0&&bounds.height>0){
+                            labels+=n.config.getOrNull(SemanticsProperties.Text).orEmpty().map{it.text}
+                            labels+=n.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+                        }
+                        n.children.forEach(::visit)
+                    }
+                    visit(root.semanticsOwner.rootSemanticsNode)
+                }
+                return labels
+            }
             val cardsDeadline=SystemClock.elapsedRealtime()+15000
             var visible=false
             while(!visible&&SystemClock.elapsedRealtime()<cardsDeadline){
-                visible=scene().labels.any{it.contains("AUTO-381-")}
+                visible=visibleLabels().any{it.contains("AUTO-381-")}
                 if(!visible)SystemClock.sleep(250)
             }
-            check(visible){"No real rendered verified provider fixture films"}
+            if(!visible)saveShot("381-automatic-failure")
+            check(visible){"No real rendered verified provider fixture films: ${visibleLabels().take(25)}"}
             if(pixels381){
                 val artDeadline=SystemClock.elapsedRealtime()+35_000
                 var painted=0
