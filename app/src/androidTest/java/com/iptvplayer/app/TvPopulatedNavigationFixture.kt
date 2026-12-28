@@ -1548,6 +1548,9 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             }
             check(ok){"Actual ordered player source did not become ready: $title"}
             activePlayer=player
+            // Android phone's first immersive playback may show its own full-screen
+            // instruction; acknowledge it via the actual visible system button.
+            if(!tv && nativeFind("Got it")!=null){tap("Got it");SystemClock.sleep(350)}
             // Keep the actual control view visible for observation; this exercises real rendered controls,
             // not a synthetic scene. Hardware actions below still enter through real keys.
             runOnMainSync{

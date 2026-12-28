@@ -123,3 +123,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: 'ftv382-remote-normal-${{ matrix.flavor }}-${{ matrix.device }}-evidence', path: evidence/, if-no-files-found: warn}
+
+# Native phone system immersive tutorial is pre-acknowledged in isolated fixture.
