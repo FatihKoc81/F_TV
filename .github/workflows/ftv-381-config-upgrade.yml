@@ -1,0 +1,102 @@
+name: F TV 381 Android TV actual saved config upgrade
+on:
+  push:
+    branches: ['candidate/ftv-play-381-auto-audio']
+    paths: ['.github/workflows/ftv-381-config-upgrade.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  upgrade:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - name: Require exact 380 and 381 compiled artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git diff --exit-code 86b10b5a480ec9a968cb285073121c53d88ae46f HEAD -- play/src play/build.gradle.kts
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/52265512301 --jq .head_sha)" = 882de18bf37f4eda26aa4fb3fe389659d68ad4a1
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/52290986977 --jq .head_sha)" = 86b10b5a480ec9a968cb285073121c53d88ae46f
+          for i in $(seq 1 80); do
+            status="$(gh api repos/$GITHUB_REPOSITORY/actions/runs/52290986977/jobs --jq '.jobs[] | select(.name=="derle") | .conclusion')"
+            if [ "$status" = success ]; then break; fi
+            [ "$status" != failure ] && [ "$status" != cancelled ] && [ "$i" -lt 80 ]; sleep 10
+          done
+      - uses: actions/download-artifact@v4
+        with: {name: play-test-apk, path: old, github-token: "${{ github.token }}", run-id: 52265512301}
+      - uses: actions/download-artifact@v4
+        with: {name: play-test-apk, path: new, github-token: "${{ github.token }}", run-id: 52290986977}
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: 17}
+      - uses: android-actions/setup-android@v3
+        with: {packages: 'platform-tools build-tools;35.0.0'}
+      - name: Use same isolated temporary signer on both debug packages only
+        run: |
+          set -euo pipefail
+          keytool -genkeypair -storetype PKCS12 -keystore /tmp/fixture-only.p12 -storepass fixture-only -keypass fixture-only -alias fixture -dname CN=ConfigFixture -keyalg RSA -keysize 2048 -validity 2
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          for version in old new; do
+            mapfile -t apks < <(find "$version/debug" -maxdepth 1 -name '*.apk')
+            test "${#apks[@]}" = 1
+            "$BT/apksigner" sign --ks /tmp/fixture-only.p12 --ks-pass pass:fixture-only --key-pass pass:fixture-only --out "$version.apk" "${apks[0]}"
+            "$BT/apksigner" verify "$version.apk"
+          done
+          "$BT/aapt" dump badging old.apk | grep -F "package: name='com.fatihkoc.ftvplayer' versionCode='380'"
+          "$BT/aapt" dump badging new.apk | grep -F "package: name='com.fatihkoc.ftvplayer' versionCode='381'"
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+      - name: Prepare saved config fixture (no real provider or media)
+        run: |
+          cat > seed.xml <<'EOF'
+          <?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+          <map><string name="playlists">[{"id":"upgrade-fixture","name":"Fixture saved catalogue","source":"https://fixture.invalid/catalog.m3u","updatedAt":1700000000000,"count":1}]</string><set name="favorites"><string>https://fixture.invalid/movie/test/7.mp4</string></set></map>
+          EOF
+          cat > seed.m3u <<'EOF'
+          #EXTM3U
+          #EXTINF:-1 kind="movie" language="tr" group-title="Fixture",Fixture saved film
+          https://fixture.invalid/movie/test/7.mp4
+          EOF
+          cat > upgrade.sh <<'EOF'
+          set -euo pipefail
+          PKG=com.fatihkoc.ftvplayer
+          adb shell cmd connectivity airplane-mode enable || true
+          adb shell svc wifi disable || true
+          adb install old.apk
+          adb shell am start -W -n "$PKG/com.iptvplayer.app.MainActivity" | grep 'Status: ok'
+          adb shell am force-stop "$PKG"
+          adb shell "run-as $PKG mkdir -p shared_prefs files/playlists"
+          adb exec-in "run-as $PKG sh -c 'cat > shared_prefs/iptv.xml'" < seed.xml
+          adb exec-in "run-as $PKG sh -c 'cat > files/playlists/upgrade-fixture.m3u'" < seed.m3u
+          adb shell dumpsys package "$PKG" | grep -m1 userId= > before-uid
+          adb exec-out run-as "$PKG" cat shared_prefs/iptv.xml > before.xml
+          cmp seed.xml before.xml
+          adb install -r new.apk | grep Success
+          adb shell dumpsys package "$PKG" | grep -m1 userId= > after-uid
+          cmp before-uid after-uid
+          adb exec-out run-as "$PKG" cat shared_prefs/iptv.xml > after.xml
+          adb exec-out run-as "$PKG" cat files/playlists/upgrade-fixture.m3u > after.m3u
+          cmp before.xml after.xml
+          cmp seed.m3u after.m3u
+          adb shell am start -W -n "$PKG/com.iptvplayer.app.MainActivity" | grep 'Status: ok'
+          adb shell dumpsys package "$PKG" | grep 'versionCode=381'
+          adb logcat -d -b crash > crashes.txt
+          ! grep "Process: $PKG," crashes.txt
+          echo '380 to 381 native upgrade retained exact IPTV list, cache, favorites, UID and launched.'
+          EOF
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 31
+          target: android-tv
+          arch: x86
+          profile: tv_1080p
+          ram-size: 2048M
+          emulator-boot-timeout: 600
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save
+          script: bash upgrade.sh
