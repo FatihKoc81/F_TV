@@ -614,6 +614,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         while(tagged().filterKeys { it.startsWith("ftv_top1000_card_") }.values.none { "TURKISH-SYNTH-" in (it.text+it.desc).joinToString(" ") } && SystemClock.elapsedRealtime()<shelfDeadline) SystemClock.sleep(150)
         val topCards=tagged().filterKeys { it.startsWith("ftv_top1000_card_") }.values
         check(topCards.isNotEmpty() && topCards.all { "TURKISH-SYNTH-" in (it.text+it.desc).joinToString(" ") }) { "Top shelf leaked an unverified language" }
+        screenshotEvidence("380-verified-language-home", scene())
         val shelves=linkedSetOf<String>()
         repeat(5) {
             sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)
@@ -1195,7 +1196,8 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                             "get_live_streams" -> """[{"stream_id":"1","name":"Synthetic Fixture","category_id":"1"}]"""
                             "get_vod_streams" -> """[{"stream_id":"7","name":"Synthetic Film","audio_language":"tr","category_id":"1","container_extension":"mp4"}]"""
                             "get_series" -> """[{"series_id":"3","name":"Synthetic Series","category_id":"1"}]"""
-                            "get_series_info" -> """{"episodes":{"1":[{"id":"9","episode_num":1,"container_extension":"mp4"}]}}"""
+                            "get_series_info" -> """{"episodes":{"1":[{"id":"9","episode_num":1,"container_extension":"mp4","info":{"audio_tracks":[{"language":"tur"}]}}]}}"""
+                            "get_vod_info" -> """{"info":{"original_language":"en","subtitles":[{"language":"tr"}],"audio":{"0":{"tags":{"language":"eng"}},"1":{"tags":{"language":"tur"}}}}}"""
                             else -> "[]"
                         } else if (isMedia) {
                             if (path.endsWith("/fallback.mp4")) { fallbackMedia.incrementAndGet(); code = 401 }
@@ -1249,7 +1251,15 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             val film = list.single { it.name == "Synthetic Film" }
             check(film.url == provider.base + "/movie/fixture%20%2Buser/fixture%20password%2F%2B%3F/7.mp4")
             check(list.single { it.name == "Synthetic Fixture" }.url.contains("/live/fixture%20%2Buser/"))
+            val mediaBefore=provider.acceptedMedia.get()+provider.deniedMedia.get()+provider.fallbackMedia.get()
+            check(xtream.probeAudio(source,film.copy(language=null))=="tr") { "Explicit audio detail tracks were not recovered" }
+            check(xtream.probeAudio(source,film.copy(url=film.url.replace("fixture%20%2Buser","wrong")))==null) { "Foreign account probe attempted" }
+            check(xtream.explicitDetailAudio(org.json.JSONObject("""{"info":{"original_language":"tr","subtitles":[{"language":"tr"}],"streams":[{"codec_type":"subtitle","tags":{"language":"tur"}},{"codec_type":"audio","tags":{"language":"eng"}}]}}"""))=="eng")
+            check(xtream.explicitDetailAudio(org.json.JSONObject("""{"info":{"original_language":"tr","subtitles":[{"language":"tr"}]}}"""))==null)
+            check(provider.acceptedMedia.get()+provider.deniedMedia.get()+provider.fallbackMedia.get()==mediaBefore) { "Metadata probe requested media!" }
             val series = list.single { it.name == "Synthetic Series" }
+            check(xtream.probeAudio(source,series)=="tr") { "Series episode metadata was not recovered" }
+            sendStatus(2,Bundle().apply{putString("stream","Audio recovery: explicit nested Turkish tracks, subtitle/original-only exclusion, exact account, series evidence and zero media requests verified.\n")})
             check(xtream.episodes(series.url, series.name).single().url.contains("/series/fixture%20%2Buser/"))
             check(xtream.accountInfo(film.url)?.let { it.accepted && it.active == 0 && it.max == 2 && !it.full } == true)
             val before = provider.requests.get()
