@@ -1375,8 +1375,22 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                 try{File(requireNotNull(targetContext.getExternalFilesDir("ftv-evidence")),"ftv-fixture-$name.png").outputStream().use{check(bitmap.compress(Bitmap.CompressFormat.PNG,100,it))}}
                 finally{bitmap.recycle()}
             }
+            fun dismissLauncherAnr(){
+                if(targetContext.packageManager.hasSystemFeature("android.software.leanback"))return
+                val root=uiAutomation.rootInActiveWindow?:return
+                fun findExact(n:AccessibilityNodeInfo,label:String):AccessibilityNodeInfo?{
+                    if(n.text?.toString()==label)return n
+                    for(i in 0 until n.childCount)n.getChild(i)?.let{findExact(it,label)}?.let{return it}
+                    return null
+                }
+                if(findExact(root,"Pixel Launcher isn't responding")!=null){
+                    findExact(root,"Close app")?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    SystemClock.sleep(300)
+                }
+            }
             val paintLimit=SystemClock.elapsedRealtime()+40_000;var painted=0
             while(SystemClock.elapsedRealtime()<paintLimit&&painted<150){
+                dismissLauncherAnr()
                 val bitmap=uiAutomation.takeScreenshot()
                 if(bitmap!=null)try{
                     painted=0

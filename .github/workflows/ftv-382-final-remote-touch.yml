@@ -1,0 +1,127 @@
+name: F TV normal382 exact 377 order with verified badge and approved real player controls
+on:
+  push:
+    branches: ['candidate/ftv-382-exact-377']
+    paths: ['.github/workflows/ftv-382-final-remote-touch.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ftv-382-touch
+  cancel-in-progress: true
+env:
+  CERT: 67f222c237763bc8fcbd29d5ed3c8714b7ac5b8f67b695258b938d725748b604
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {flavor: ftv, task: Ftv, apk: F-TV.apk, pkg: com.iptvplayer.app, sha: 2bb40498c5191be3e739e5a1922eed1e60f7e61a997ba26f0408d647d6840cf3}
+          - {flavor: ibrahim, task: Ibrahim, apk: IBRAHIM.apk, pkg: com.iptvplayer.ibrahim, sha: bdc6ffdc44eee0afb04147ba60cccfae6016d2d86e5c5f6123ef4633c0d6d46b}
+    env:
+      FLAVOR: ${{ matrix.flavor }}
+      TASK: ${{ matrix.task }}
+      APK: ${{ matrix.apk }}
+      PKG: ${{ matrix.pkg }}
+      PREVIOUS_SHA: ${{ matrix.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin,java-version: 17}
+      - uses: android-actions/setup-android@v3
+        with: {packages: 'platform-tools platforms;android-35 build-tools;35.0.0'}
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Exact 377 production baseline and previous signed 381
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git diff --check be8bbe9fe116b8cb506d0bf185474a84d64d92fc HEAD
+          git diff --name-only be8bbe9fe116b8cb506d0bf185474a84d64d92fc HEAD -- app/src/main app/src/ftv app/src/ibrahim app/build.gradle.kts | tee changed-production.txt
+          test "$(wc -l < changed-production.txt)" = 7
+          ! grep -vE '^app/src/main/java/com/iptvplayer/app/(data/AudioBadgeEvidence.kt|ui/(AudioBadgeUi|Home|MainViewModel|Screens).kt|player/(PlayerControls|PlayerActivity).kt)$' changed-production.txt
+          mkdir candidate
+          gh release download candidate-turkish-recovery-381 -p "$APK" -O candidate/old.apk -R "$GITHUB_REPOSITORY"
+          echo "$PREVIOUS_SHA  candidate/old.apk" | sha256sum -c
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs candidate/old.apk | grep -Fi "Signer #1 certificate SHA-256 digest: $CERT"
+      - name: Original normal release signer, regular F TV package only
+        env:
+          KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          keyfile="$(mktemp "$RUNNER_TEMP/ftv382.XXXXXX")"
+          trap 'rm -f "$keyfile"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$keyfile"
+          unset KEYSTORE_BASE64
+          export RELEASE_STORE_FILE="$keyfile"
+          chmod +x gradlew
+          bash app/generate-player-fixture.sh app
+          ./gradlew --no-daemon --max-workers=2 ":app:assemble${TASK}Release" ":app:assemble${TASK}DebugAndroidTest" -PversionCode=382 -PupdateRepo=FatihKoc81/F_TV -PtestRunner=com.iptvplayer.app.TvPopulatedNavigationFixture
+          mapfile -t releaseapks < <(find "app/build/outputs/apk/$FLAVOR/release" -maxdepth 1 -name '*.apk')
+          test "${#releaseapks[@]}" = 1
+          cp "${releaseapks[0]}" candidate/new.apk
+          mapfile -t tests < <(find "app/build/outputs/apk/androidTest/$FLAVOR/debug" -maxdepth 1 -name '*.apk')
+          test "${#tests[@]}" = 1
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          "$BT/apksigner" sign --ks "$keyfile" --ks-key-alias "$RELEASE_KEY_ALIAS" --ks-pass env:RELEASE_STORE_PASSWORD --key-pass env:RELEASE_KEY_PASSWORD --out candidate/test.apk "${tests[0]}"
+          for apk in candidate/old.apk candidate/new.apk candidate/test.apk;do "$BT/apksigner" verify --print-certs "$apk" | grep -Fi "Signer #1 certificate SHA-256 digest: $CERT";done
+          "$BT/aapt" dump badging candidate/new.apk | grep -F "package: name='$PKG' versionCode='382' versionName='1.0.382'"
+          sha256sum candidate/new.apk | tee candidate/sha256.txt
+      - uses: actions/upload-artifact@v4
+        with: {name: 'ftv382-touch-normal-native-${{ matrix.flavor }}', path: candidate/, if-no-files-found: error}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 'ftv382-touch-normal-signed-${{ matrix.flavor }}'
+          path: |
+            candidate/new.apk
+            candidate/sha256.txt
+          if-no-files-found: error
+  test:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {flavor: ftv, pkg: com.iptvplayer.app, device: tv-240, api: 31, target: android-tv, arch: x86, profile: tv_1080p, density: '240'}
+          - {flavor: ftv, pkg: com.iptvplayer.app, device: tv-320, api: 31, target: android-tv, arch: x86, profile: tv_1080p, density: '320'}
+          - {flavor: ftv, pkg: com.iptvplayer.app, device: phone, api: 34, target: google_apis, arch: x86_64, profile: pixel_6, density: 'phone'}
+          - {flavor: ibrahim, pkg: com.iptvplayer.ibrahim, device: tv-240, api: 31, target: android-tv, arch: x86, profile: tv_1080p, density: '240'}
+          - {flavor: ibrahim, pkg: com.iptvplayer.ibrahim, device: tv-320, api: 31, target: android-tv, arch: x86, profile: tv_1080p, density: '320'}
+          - {flavor: ibrahim, pkg: com.iptvplayer.ibrahim, device: phone, api: 34, target: google_apis, arch: x86_64, profile: pixel_6, density: 'phone'}
+    env:
+      PKG: ${{ matrix.pkg }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/download-artifact@v4
+        with: {name: 'ftv382-touch-normal-native-${{ matrix.flavor }}', path: candidate}
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.target }}
+          arch: ${{ matrix.arch }}
+          profile: ${{ matrix.profile }}
+          emulator-boot-timeout: 600
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save
+          script: bash tools/smoke-rollback382.sh ${{ matrix.density }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: 'ftv382-touch-normal-${{ matrix.flavor }}-${{ matrix.device }}-evidence', path: evidence/, if-no-files-found: warn}
+
+# Native phone system immersive tutorial is pre-acknowledged in isolated fixture.
