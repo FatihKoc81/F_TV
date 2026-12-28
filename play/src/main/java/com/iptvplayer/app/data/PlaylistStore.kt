@@ -3,6 +3,7 @@ package com.iptvplayer.app.data
 import android.content.Context
 import android.net.Uri
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -90,31 +91,81 @@ class PlaylistStore(private val context: Context) {
         JSONObject(audioFile(p).readText())
     }.getOrElse { JSONObject() }
 
-    /** Upgrade old M3U metadata without replacing the account/list or downloading media.
-     * One successful or failed attempt per day per exact playlist. Only exact URL matches.
+    /** Metadata-only progressive check with a durable per-account, per-exact-stream ledger.
+     * Each session resolves at most 24 unknown VODs (three concurrent queries), each unknown at most
+     * once per seven days; access denial halts the account immediately. No media or secret logging.
      */
-    fun recoverAudioEvidence(p: Playlist): Boolean {
-        if (!XtreamSource.isXtream(p.source) && !p.source.startsWith("http://") && !p.source.startsWith("https://")) return false
-        val attempt = "audio379-attempt-${p.id}-${p.updatedAt}"
-        if (System.currentTimeMillis() - prefs.getLong(attempt, 0) < 86_400_000L) return false
-        val cached = channelsNow(p)
-        if (cached.none { (it.isVod || it.isSeries || it.kind == "movie") && !TurkishBrowse.verified(it) }) return false
-        prefs.edit().putLong(attempt, System.currentTimeMillis()).apply()
-        val urls = cached.mapTo(HashSet()) { it.url }
-        val fresh = M3uParser.parse(fetch(p.source)).mapNotNull { permittedChannel(it, allowsHttp(p.source)) }
-        val evidence = readAudioEvidence(p)
-        var changed = false
-        for (c in fresh) {
-            if (c.url !in urls) continue
-            val lang = c.language?.takeIf { it.isNotBlank() } ?: continue
-            val key = audioKey(c.url)
-            if (evidence.optString(key) != lang) { evidence.put(key, lang); changed = true }
+    suspend fun recoverAudioEvidence(p: Playlist, onBatch: suspend (Boolean,String)->Unit = {_,_->}) {
+        val isXtream = XtreamSource.isXtream(p.source)
+        if (!isXtream && !p.source.startsWith("http://") && !p.source.startsWith("https://")) {
+            onBatch(false,"Yerel liste; sağlayıcı ses bilgisi sorgusu yok.");return
         }
-        if (!changed || playlists().none { it.id == p.id && it.updatedAt == p.updatedAt }) return false
-        val target = audioFile(p); val temp = File(target.path + ".tmp")
-        temp.writeText(evidence.toString())
-        if (!temp.renameTo(target)) { temp.delete(); return false }
-        return true
+        val attempt = "audio380-attempt-${p.id}-${p.updatedAt}"
+        val now=System.currentTimeMillis()
+        if(now-prefs.getLong(attempt,0)<900_000L){onBatch(false,"Son denetim 15 dakikadan kısa; kayıtlar korunuyor.");return}
+        prefs.edit().putLong(attempt,now).apply()
+        val cached=withContext(Dispatchers.IO){channelsNow(p)}
+        val candidates=cached.filter { (it.isVod||it.isSeries||it.kind=="movie"||it.url.contains("/movie/")) && !TurkishBrowse.verified(it) && it.language.isNullOrBlank() }
+        val evidence=readAudioEvidence(p)
+        val ledger=File(dir,"${p.id}-audio380-check-${p.updatedAt}.json")
+        val checked=runCatching { JSONObject(ledger.readText()) }.getOrElse{JSONObject()}
+        var changed=false
+        fun alive()=playlists().any{it.id==p.id&&it.updatedAt==p.updatedAt}
+        fun persist():Boolean {
+            if(!alive())return false
+            val target=audioFile(p);val temp=File(target.path+".tmp")
+            temp.writeText(evidence.toString());if(!temp.renameTo(target)){temp.delete();return false}
+            val lt=File(ledger.path+".tmp");lt.writeText(checked.toString());if(!lt.renameTo(ledger))lt.delete()
+            return true
+        }
+        // Existing cached metadata is shown immediately. Refresh M3U metadata only once daily.
+        val bulk="audio380-bulk-${p.id}-${p.updatedAt}"
+        var bulkStatus=""
+        if(candidates.isNotEmpty() && now-prefs.getLong(bulk,0)>86_400_000L) {
+            prefs.edit().putLong(bulk,now).apply()
+            try {
+                val fresh=withContext(Dispatchers.IO){M3uParser.parse(fetch(p.source)).mapNotNull{permittedChannel(it,allowsHttp(p.source))}}
+                val urls=cached.mapTo(HashSet()){it.url}
+                for(c in fresh){if(c.url !in urls)continue;val lang=c.language?.takeIf{it.isNotBlank()}?:continue
+                    val k=audioKey(c.url);if(evidence.optString(k)!=lang){evidence.put(k,lang);changed=true}}
+                if(changed&&persist()){onBatch(true,"Liste ses bilgisi güncellendi.");changed=false}
+            } catch(e:kotlinx.coroutines.CancellationException){throw e}
+              catch(e:XtreamSource.AccessDeniedException){onBatch(false,"Sağlayıcı erişimi reddetti; kayıtlar korundu.");return}
+              catch(e:Exception){bulkStatus="Liste yenilenemedi; eski kayıtlar korundu. "}
+        }
+        if(!isXtream){onBatch(changed,bulkStatus+"M3U listesindeki açık ses bilgileri kullanıldı.");return}
+        val hints=Regex("(?iu)(?:\\btr\\b|türk|turk|yerli|dublaj)")
+        // Language labels only prioritize probes; they are never a verification signal.
+        val remaining=candidates.filter{c->val k=audioKey(c.url);evidence.optString(k).isBlank()&&now-checked.optLong(k,0)>604_800_000L}
+        val groups=remaining.sortedWith(compareByDescending<Channel>{hints.containsMatchIn(it.group)||hints.containsMatchIn(it.name)}.thenByDescending{it.logo!=null}.thenByDescending{it.rating?:0.0})
+            .groupBy{it.group}.values.map{it.iterator()}.toMutableList()
+        val batch=ArrayList<Channel>()
+        while(batch.size<24 && groups.isNotEmpty()){
+            val it=groups.iterator();while(it.hasNext()&&batch.size<24){val g=it.next();if(g.hasNext())batch+=g.next();if(!g.hasNext())it.remove()}
+        }
+        if(batch.isEmpty()){onBatch(changed,bulkStatus+"Yeni denetlenebilir kayıt yok.");return}
+        var done=0;var known=0;var errors=0;var denied=false
+        for(chunk in batch.chunked(3)){
+            if(!alive())return
+            val result=kotlinx.coroutines.coroutineScope {
+                chunk.map { c -> async(Dispatchers.IO) {
+                    try { Triple(c,XtreamSource.probeAudio(p.source,c),"") }
+                    catch(e:kotlinx.coroutines.CancellationException){throw e}
+                    catch(e:XtreamSource.AccessDeniedException){Triple(c,null,"denied")}
+                    catch(e:Exception){Triple(c,null,"error")}
+                } }.map{it.await()}
+            }
+            for((c,lang,error) in result){
+                done++;val k=audioKey(c.url)
+                if(error=="denied"){denied=true;continue};if(error=="error"){errors++;continue}
+                checked.put(k,now)
+                if(lang!=null){known++;if(evidence.optString(k)!=lang){evidence.put(k,lang);changed=true}}
+            }
+            val persisted=withContext(Dispatchers.IO){persist()}
+            onBatch(persisted&&changed,bulkStatus+"Ses bilgisi: $done/${batch.size} denetlendi · $known açık bilgi · $errors yanıt hatası"+if(denied)" · erişim reddedildi" else "")
+            changed=false
+            if(denied||errors>=6)break
+        }
     }
 
     /** HTTP yayın ve afiş (sahip 2026-12-23): HTTP ile girişi seçilen hesapta ve kullanıcının eklediği M3U listelerinde. HTTPS hesapta yalnız HTTPS. */
