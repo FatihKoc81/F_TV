@@ -27,6 +27,8 @@ adb logcat -c
 if [ "$MODE" = language ]; then
   adb install verified/navigation.apk
   adb shell am instrument -w -e language378 1 "$PKG.test/com.iptvplayer.app.TvPopulatedNavigationFixture" | tee evidence/language.txt
+  adb pull /sdcard/Android/data/$PKG/files/ftv-evidence/ftv-fixture-380-verified-language-home.png evidence/380-home.png
+  test -s evidence/380-home.png
   grep -F "TURKISH-FIRST50 UI VERIFIED" evidence/language.txt
   grep -F "Real grid: D-pad across first 50 all Turkish" evidence/language.txt
 else
