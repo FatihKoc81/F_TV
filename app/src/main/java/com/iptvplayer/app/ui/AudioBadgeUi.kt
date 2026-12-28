@@ -34,4 +34,3 @@ internal fun BoxScope.NoTurkishAudioBadge(c:Channel,extraEnd:Int=0){
             .testTag("ftv_no_tr_"+key.take(12)).semantics{contentDescription="Türkçe ses desteği yok"}
             .clip(RoundedCornerShape(3.dp)).background(Color(0xFF414145)).padding(horizontal=3.dp,vertical=1.dp))
 }
-

@@ -115,7 +115,7 @@ object AudioBadgeEvidence {
         val endpoint=URL("${a.base}/player_api.php?username=${enc(a.user)}&password=${enc(a.pass)}&action=get_vod_info&vod_id=${enc(id)}")
         val conn=endpoint.openConnection() as HttpURLConnection
         try{
-            
+
             conn.instanceFollowRedirects=false;conn.connectTimeout=3500;conn.readTimeout=4500
             conn.setRequestProperty("User-Agent",XtreamSource.USER_AGENT);conn.setRequestProperty("Accept","application/json")
             val status=conn.responseCode
