@@ -949,6 +949,7 @@ internal fun PosterCard(c: Channel, favorite: Boolean, onClick: () -> Unit, onLo
         }
         if (favorite) Icon(Icons.Default.Favorite, "Favori", tint = Accent1,
             modifier = Modifier.align(Alignment.TopEnd).padding(5.dp).size(16.dp))
+        NoTurkishAudioBadge(c,extraEnd=if(favorite)18 else 0)
         if (showTitle) Column(Modifier.align(Alignment.BottomStart).padding(8.dp)) {
             if (!hideFilmTitle) Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis, color = Color.White,
                 style = if (tvPosterHeight != null) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall,

@@ -1607,6 +1607,7 @@ private fun TopWideRow(list: List<Channel>, pad: Dp, rowHeight: Dp, firstFocus: 
                     Text("${i + 1}", color = Color.White, fontWeight = FontWeight.Black, style = MaterialTheme.typography.labelMedium,
                         modifier = Modifier.align(Alignment.TopStart).clip(RoundedCornerShape(topStart = 12.dp, bottomEnd = 10.dp))
                             .background(Accent1).padding(horizontal = 8.dp, vertical = 1.dp))
+                    NoTurkishAudioBadge(c)
                 }
 
             }
@@ -1984,6 +1985,7 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
                                 .clip(RoundedCornerShape(topStart = if (wide) 12.dp else 6.dp, bottomEnd = 10.dp))
                                 .background(Accent1).padding(horizontal = 9.dp, vertical = 2.dp))
                         else if (Lang.isForeign(c.language) && !com.iptvplayer.app.data.FreeSource.isFree(c.url)) Text("🎙", modifier = Modifier.align(Alignment.TopEnd).padding(6.dp))
+                        NoTurkishAudioBadge(c,extraEnd=if(!numbered&&Lang.isForeign(c.language)&&!com.iptvplayer.app.data.FreeSource.isFree(c.url))18 else 0)
                         }
                     }
                 }
