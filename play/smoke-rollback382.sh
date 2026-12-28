@@ -9,6 +9,8 @@ for i in $(seq 1 30); do
 done
 if [ "$1" != phone ]; then adb shell wm size 1920x1080; adb shell wm density "$1"; fi
 adb shell wm dismiss-keyguard
+# Fresh emulator, system-only onboarding confirmation (no app behavior changed).
+if [ "$1" = phone ]; then adb shell settings put secure immersive_mode_confirmations confirmed; fi
 adb shell cmd connectivity airplane-mode disable || true
 adb shell svc wifi enable || true
 PKG=com.fatihkoc.ftvplayer
