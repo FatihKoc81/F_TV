@@ -317,17 +317,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      */
     private fun topRated(list: List<Channel>, limit: Int = 1000): List<Channel> {
         val m = 25_000.0; val avg = 6.9
-        return list.filter { it.score != null && (it.votes ?: 0) >= 10_000 && (it.year ?: MIN_YEAR) >= MIN_YEAR }
+        fun identity(c: Channel) = normTitle(c.originalName ?: c.name) + "|" + (c.year ?: 0)
+        val eligible = list.filter { (it.year ?: MIN_YEAR) >= MIN_YEAR }
+        val best = eligible.filter { it.score != null && (it.votes ?: 0) >= 10_000 }
             .sortedByDescending { c -> val v = (c.votes ?: 0).toDouble(); v / (v + m) * c.score!! + m / (v + m) * avg }
-            .distinctBy { normTitle(it.originalName ?: it.name) + "|" + (it.year ?: 0) }
-            .take(limit).let { best -> if (best.size >= 10) best else best + byProvider(list, best, limit - best.size) }
-    }
-
-    /** Bilgi listesinde eşleşme azsa sıra boş kalmaz: sağlayıcının puanına göre, puansızlar en sonda. */
-    private fun byProvider(list: List<Channel>, best: List<Channel>, limit: Int): List<Channel> {
-        val have = best.mapTo(HashSet()) { it.url }
-        return list.filter { it.url !in have && !it.logo.isNullOrBlank() }.distinctBy { normTitle(it.name) + "|" + (it.year ?: 0) }
-            .sortedWith(compareByDescending<Channel> { it.rating ?: 0.0 }.thenByDescending { it.year ?: 0 }).take(limit)
+            .distinctBy(::identity)
+        // Missing IMDb or audio metadata is not evidence that an actual provider film is absent.
+        // Preserve the verified ranking, then fill with genuine catalogue entries (no invented scores).
+        val seen = best.mapTo(HashSet(), ::identity)
+        val remainder = eligible.filter { identity(it) !in seen && (!it.logo.isNullOrBlank() || !it.backdrop.isNullOrBlank()) }
+            .distinctBy(::identity)
+            .sortedWith(compareByDescending<Channel> { it.rating ?: 0.0 }.thenByDescending { it.year ?: 0 })
+        val all = best + remainder
+        // Use actual verified audio evidence; unknown remains unknown and may always be displayed.
+        // Keep this ordering stable for the session rather than moving a focused card after a probe.
+        val verdicts = com.iptvplayer.app.data.AudioBadgeEvidence.states.value
+        val confirmed = if (verdicts.isEmpty()) emptyList() else all.filter {
+            verdicts[com.iptvplayer.app.data.AudioBadgeEvidence.key(it.url)] == com.iptvplayer.app.data.AudioBadgeEvidence.PRESENT
+        }.take(50)
+        val chosen = confirmed.mapTo(HashSet(), ::identity)
+        return (confirmed + all.filter { identity(it) !in chosen }).take(limit)
     }
 
     private fun bayesRating(c: Channel): Double {
@@ -472,7 +481,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }.asCoroutineDispatcher()
     private fun homeSnapshotFile() = java.io.File(getApplication<android.app.Application>().filesDir, "home_snapshot.bin")
     /** Hesap listesi değişince kayıtlı ana sayfa kullanılmaz (güncelleme sonrası da kullanılır; okunamazsa silinir). */
-    private fun homeSnapshotKey() = "1|" +
+    private fun homeSnapshotKey() = "2|" +
         playlists.filterNot { it.source.startsWith("archive:") }.map { it.id + ":" + it.updatedAt }.sorted().joinToString(",")
 
     private class HomeSnapshot(
@@ -726,6 +735,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             // Kayıtlı ana sayfa açıkken (sahip 2026-12-14: "donuyor", sıralar yenilenince en başa atlıyordu) görünen kartlar
             // değişmez: her sıranın kayıtlı kartları önde kalır, yeni gelenler arkaya eklenir ("Tümü" tam listeyi açar)
             fun keep(old: List<Channel>, new: List<Channel>) = (old + new).distinctBy { it.url }
+            topFilms = keep(topFilms, b.top).take(1000); homeFilms = keep(homeFilms, b.home).take(30)
             val byName = genres.toMap()
             homeGenres = homeGenres.map { (g, l) -> g to keep(l, byName[g].orEmpty()) } + genres.filter { (g, _) -> homeGenres.none { it.first == g } }
             steamyFilms = keep(steamyFilms, steamyBase + adultVod); freeSeries = keep(freeSeries, b.freeSeries)
