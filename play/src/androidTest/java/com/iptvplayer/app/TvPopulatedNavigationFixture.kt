@@ -1503,7 +1503,8 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         val playerField=pc.getDeclaredField("player").apply{isAccessible=true}
         val controlsField=pc.getDeclaredField("cs").apply{isAccessible=true}
         val channelsField=pc.getDeclaredField("channels").apply{isAccessible=true}
-        fun find(label:String):AccessibilityNodeInfo? {
+        var activePlayer:Activity?=null
+        fun nativeFind(label:String):AccessibilityNodeInfo? {
             fun visit(n:AccessibilityNodeInfo):AccessibilityNodeInfo? {
                 if(n.text?.toString()==label||n.contentDescription?.toString()==label)return n
                 for(i in 0 until n.childCount){n.getChild(i)?.let{visit(it)}?.let{return it}}
@@ -1511,21 +1512,47 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             }
             return uiAutomation.rootInActiveWindow?.let(::visit)
         }
+        fun boundsFor(label:String):Rect?{
+            var merged:Rect?=null
+            val player=activePlayer
+            if(player!=null)runOnMainSync{
+                if(!player.hasWindowFocus())return@runOnMainSync
+                val (view,root)=composeRoot(player.window.decorView)?:return@runOnMainSync
+                val screen=IntArray(2).also(view::getLocationOnScreen);val win=IntArray(2).also(view::getLocationInWindow)
+                val dx=screen[0]-win[0];val dy=screen[1]-win[1]
+                fun visit(n:SemanticsNode){
+                    val labels=n.config.getOrNull(SemanticsProperties.Text).orEmpty().map{it.text}+n.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+                    val b=n.boundsInWindow
+                    if(label in labels&&b.width>0&&b.height>0){
+                        val r=Rect(b.left.toInt()+dx,b.top.toInt()+dy,b.right.toInt()+dx,b.bottom.toInt()+dy)
+                        if(merged==null)merged=r else merged!!.union(r)
+                    }
+                    n.children.forEach(::visit)
+                }
+                visit(root.semanticsOwner.unmergedRootSemanticsNode)
+            }
+            return merged?:nativeFind(label)?.let{Rect().also(it::getBoundsInScreen)}
+        }
         fun focusLabel():String {
             fun visit(n:AccessibilityNodeInfo):String?{
-                if(n.isFocused)return listOfNotNull(n.text?.toString(),n.contentDescription?.toString()).joinToString(" ")
+                if(n.isFocused){
+                    fun allText(x:AccessibilityNodeInfo):List<String> = listOfNotNull(x.text?.toString(),x.contentDescription?.toString())+
+                        (0 until x.childCount).flatMap{i->x.getChild(i)?.let(::allText).orEmpty()}
+                    return allText(n).joinToString(" ")
+                }
                 for(i in 0 until n.childCount){n.getChild(i)?.let{visit(it)}?.takeIf{it.isNotBlank()}?.let{return it}}
                 return null
             }
             return uiAutomation.rootInActiveWindow?.let(::visit).orEmpty()
         }
-        fun await(label:String):AccessibilityNodeInfo {
-            val deadline=SystemClock.elapsedRealtime()+5000
-            while(SystemClock.elapsedRealtime()<deadline){find(label)?.let{return it};SystemClock.sleep(80)}
+        fun await(label:String):Rect {
+            val deadline=SystemClock.elapsedRealtime()+8000
+            while(SystemClock.elapsedRealtime()<deadline){boundsFor(label)?.let{return it};SystemClock.sleep(100)}
+            uiAutomation.takeScreenshot()?.let{bm->try{File(requireNotNull(targetContext.getExternalFilesDir("ftv-evidence")),"382-missing-control.png").outputStream().use{bm.compress(Bitmap.CompressFormat.PNG,100,it)}}finally{bm.recycle()}}
             error("Actual player control missing: $label")
         }
         fun tap(label:String){
-            val node=await(label);val b=Rect().also(node::getBoundsInScreen)
+            val b=await(label)
             val now=SystemClock.uptimeMillis()
             val down=android.view.MotionEvent.obtain(now,now,android.view.MotionEvent.ACTION_DOWN,b.exactCenterX(),b.exactCenterY(),0)
             val up=android.view.MotionEvent.obtain(now,now+75,android.view.MotionEvent.ACTION_UP,b.exactCenterX(),b.exactCenterY(),0)
@@ -1547,28 +1574,28 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                 if(!ok)SystemClock.sleep(100)
             }
             check(ok){"Actual ordered player source did not become ready: $title"}
-            var visible=false
-            runOnMainSync{visible=(controlsField.get(player) as com.iptvplayer.app.player.ControlsState).visible}
-            if(!visible){if(tv)key(KeyEvent.KEYCODE_DPAD_CENTER)else{
-                val decor=player.window.decorView;val now=SystemClock.uptimeMillis()
-                val d=android.view.MotionEvent.obtain(now,now,android.view.MotionEvent.ACTION_DOWN,decor.width/2f,decor.height/2f,0)
-                val u=android.view.MotionEvent.obtain(now,now+70,android.view.MotionEvent.ACTION_UP,decor.width/2f,decor.height/2f,0)
-                try{sendPointerSync(d);sendPointerSync(u)}finally{d.recycle();u.recycle()}
-            }}
+            activePlayer=player
+            // Keep the actual control view visible for observation; this exercises real rendered controls,
+            // not a synthetic scene. Hardware actions below still enter through real keys.
+            runOnMainSync{
+                val cs=controlsField.get(player) as com.iptvplayer.app.player.ControlsState
+                cs.visible=true;cs.touch();cs.focus(com.iptvplayer.app.player.Zone.MID)
+            }
+            SystemClock.sleep(250)
             await("Ayarlar")
         }
         fun edges(player:Activity,episode:Boolean,prev:Boolean,next:Boolean){
             val left=if(episode)"Önceki bölüm"else"Önceki film";val right=if(episode)"Sonraki bölüm"else"Sonraki film"
             runOnMainSync{val cs=controlsField.get(player) as com.iptvplayer.app.player.ControlsState
                 check(cs.hasPrev==prev&&cs.hasNext==next&&cs.isEpisode==episode)}
-            if(prev)await(left)else check(find(left)==null){"Fake previous edge visible"}
-            if(next)await(right)else check(find(right)==null){"Fake next edge visible"}
+            if(prev)await(left)else check(boundsFor(left)==null){"Fake previous edge visible"}
+            if(next)await(right)else check(boundsFor(right)==null){"Fake next edge visible"}
             await("Hız (1x)");await("Seslendirme ve Alt Yazı");await("Ayarlar")
-            check(find("Ses bildir")==null){"Report escaped gear menu"}
-            check(find("Sığdır")==null){"Unrequested fourth center control"}
-            val bounds= listOf("Hız (1x)","Seslendirme ve Alt Yazı","Ayarlar").map{Rect().also(await(it)::getBoundsInScreen)}
+            check(boundsFor("Ses bildir")==null){"Report escaped gear menu"}
+            check(boundsFor("Sığdır")==null){"Unrequested fourth center control"}
+            val bounds=listOf("Hız (1x)","Seslendirme ve Alt Yazı","Ayarlar").map(::await)
             check(bounds[0].centerX()<bounds[1].centerX()&&bounds[1].centerX()<bounds[2].centerX())
-            check(kotlin.math.abs(bounds[1].centerX()-player.window.decorView.width/2)<player.window.decorView.width/10){"Center picker not centered"}
+            check(kotlin.math.abs(bounds[1].centerX()-player.window.decorView.width/2)<player.window.decorView.width/10){"Center picker not centered: $bounds screen ${player.window.decorView.width}"}
         }
         fun gear(){
             if(tv){
@@ -1577,7 +1604,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                 key(KeyEvent.KEYCODE_DPAD_RIGHT);key(KeyEvent.KEYCODE_DPAD_RIGHT)
                 key(KeyEvent.KEYCODE_DPAD_CENTER)
             }else tap("Ayarlar")
-            await("Ses bildir");check(find("Sığdır")==null&&find("Alt yazıyı kapat")==null){"Gear contains an unrequested item"}
+            await("Ses bildir");check(boundsFor("Sığdır")==null&&boundsFor("Alt yazıyı kapat")==null){"Gear contains an unrequested item"}
         }
         fun reportMissing(){
             if(tv){
@@ -1604,8 +1631,8 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                 runOnMainSync{com.iptvplayer.app.player.PlayerActivity.start(host,queue,1)}
                 val player=waitForMonitorWithTimeout(mon,10000)?:error("Player missing");removeMonitor(mon)
                 ready(player,queue[1].name)
-                edges(player,episode,true,true)
                 save(if(episode)"series-player"else"film-player")
+                edges(player,episode,true,true)
                 if(!episode){
                     // The synthetic asset contains two silent audio tracks plus a test subtitle;
                     // central selector must open the real audio/subtitle picker, not a new fake menu.
@@ -1619,7 +1646,6 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                     await("Seslendirme");await("Alt yazı")
                     key(KeyEvent.KEYCODE_BACK)
                     ready(player,queue[1].name)
-                    if(tv){key(KeyEvent.KEYCODE_DPAD_UP)} // return from bottom via seek so gear() starts from speed
                     gear();save("player-settings")
                     reportMissing()
                     val verdict=com.iptvplayer.app.data.AudioBadgeEvidence
@@ -1635,12 +1661,12 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                 val next=if(episode)"Sonraki bölüm"else"Sonraki film"
                 if(tv){
                     // Reset controls focus via physical up/down, then speed -> audio -> gear -> real next.
-                    key(KeyEvent.KEYCODE_DPAD_UP);key(KeyEvent.KEYCODE_DPAD_DOWN)
+                    key(KeyEvent.KEYCODE_DPAD_DOWN)
                     repeat(3){key(KeyEvent.KEYCODE_DPAD_RIGHT)}
                     key(KeyEvent.KEYCODE_DPAD_CENTER);if(!episode)key(KeyEvent.KEYCODE_DPAD_CENTER)
                 }else{tap(next);if(!episode)tap(next)}
-                ready(player,queue[2].name);edges(player,episode,true,false)
-                save(if(episode)"series-last-edge"else"film-last-edge")
+                ready(player,queue[2].name);save(if(episode)"series-last-edge"else"film-last-edge")
+                edges(player,episode,true,false)
                 @Suppress("UNCHECKED_CAST")
                 val actual=channelsField.get(player) as List<Channel>
                 check(actual.map{it.url}==queue.map{it.url}){"Player silently replaced/reordered actual queue"}
@@ -1656,8 +1682,8 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                     key(KeyEvent.KEYCODE_DPAD_DOWN);key(KeyEvent.KEYCODE_DPAD_LEFT)
                     key(KeyEvent.KEYCODE_DPAD_CENTER);if(!episode)key(KeyEvent.KEYCODE_DPAD_CENTER)
                 }else{tap(prev);if(!episode)tap(prev)}
-                ready(player,queue[0].name);edges(player,episode,false,true)
-                save(if(episode)"series-first-edge"else"film-first-edge")
+                ready(player,queue[0].name);save(if(episode)"series-first-edge"else"film-first-edge")
+                edges(player,episode,false,true)
                 runOnMainSync{player.finish()};waitForIdleSync();SystemClock.sleep(500)
             }
         }

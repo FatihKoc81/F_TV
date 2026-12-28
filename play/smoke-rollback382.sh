@@ -33,7 +33,7 @@ adb logcat -d -b crash > evidence/crash.txt
 ! grep -F "Process: $PKG," evidence/crash.txt
 adb shell am force-stop "$PKG"
 adb shell am instrument -w -e player382 1 "$PKG.test/com.iptvplayer.app.TvPopulatedNavigationFixture" | tee evidence/player.txt
-for shot in film-player series-player player-settings film-first-edge film-last-edge series-first-edge series-last-edge; do adb pull /sdcard/Android/data/$PKG/files/ftv-evidence/382-$shot.png evidence/382-$shot.png || true; done
+for shot in film-player series-player player-settings film-first-edge film-last-edge series-first-edge series-last-edge missing-control; do adb pull /sdcard/Android/data/$PKG/files/ftv-evidence/382-$shot.png evidence/382-$shot.png || true; done
 grep -F 'PLAYER382 ALL GATES PASSED' evidence/player.txt
 for shot in film-player series-player player-settings; do test -s evidence/382-$shot.png; done
 adb shell am force-stop "$PKG"
