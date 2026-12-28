@@ -1,4 +1,4 @@
-name: F TV Play381 Turkish first-50 and saved offline catalogue gate
+name: F TV Play381 native remote recovery and verified audio gate
 on:
   push:
     branches: ['candidate/ftv-play-381-auto-audio']

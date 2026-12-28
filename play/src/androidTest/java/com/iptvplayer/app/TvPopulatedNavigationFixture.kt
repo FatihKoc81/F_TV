@@ -1432,8 +1432,8 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             saveShot("381-automatic-start")
             if(targetContext.packageManager.hasSystemFeature("android.software.leanback")){
                 // Focus enters the actual visible primary control from navigation; RIGHT selects the second CTA.
-                repeat(4){if(!scene().focus?.label.orEmpty().contains("Tüm diller")&&!scene().focus?.label.orEmpty().contains("Denetim")&&!scene().focus?.label.orEmpty().contains("Ses bilgilerini"))sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)}
-                if(!scene().focus?.label.orEmpty().contains("Denetim")&&!scene().focus?.label.orEmpty().contains("Ses bilgilerini"))sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT)
+                repeat(4){if(!scene().focus?.label.orEmpty().contains("Tüm diller")&&!scene().focus?.label.orEmpty().contains("Denetim")&&!scene().focus?.label.orEmpty().contains("Ses bilgilerini")){sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN);SystemClock.sleep(350)}}
+                if(!scene().focus?.label.orEmpty().contains("Denetim")&&!scene().focus?.label.orEmpty().contains("Ses bilgilerini")){sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT);SystemClock.sleep(350)}
                 val before=scene()
                 check(before.focus?.label.orEmpty().contains("Denetim")||before.focus?.label.orEmpty().contains("Ses bilgilerini")){"D-pad could not focus actual scan button: ${before.focus}"}
                 sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
@@ -1441,6 +1441,14 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                 var response=false
                 while(!response&&SystemClock.elapsedRealtime()<until){runOnMainSync{response=vm.audioDiagnostic.contains("zaten çalışıyor")||vm.audioDiagnostic.contains("sınırı")};if(!response)SystemClock.sleep(20)}
                 check(response){"D-pad CENTER did not activate scan button"}
+                sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT);SystemClock.sleep(350)
+                check(scene().focus?.label.orEmpty().contains("Tüm diller")){"D-pad LEFT did not return to catalogue CTA: ${scene().focus}"}
+                sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+                var opened=false;val openLimit=SystemClock.elapsedRealtime()+5000
+                while(!opened&&SystemClock.elapsedRealtime()<openLimit){runOnMainSync{opened=vm.explicitAllLanguages&&vm.channels.size==1000};if(!opened)SystemClock.sleep(80)}
+                check(opened){"Catalog CTA did not open explicitly labelled complete catalogue"}
+                screenshotEvidence("381-all-languages-catalogue",scene())
+                sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);SystemClock.sleep(500)
             }
             enabled.set(true)
             // A slow TV can exhaust one window while composing its first view. Simulate the next permitted

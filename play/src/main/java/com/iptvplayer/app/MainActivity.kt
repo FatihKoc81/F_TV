@@ -40,6 +40,10 @@ class MainActivity : ComponentActivity() {
             }
             return true
         }
+        // An empty hero is a real remote focus destination even when no movie card exists.
+        // Handle its CTA before the generic lazy-row recovery can redirect to the top menu.
+        if(!vm.searchOpen&&!vm.settingsOpen&&vm.details==null&&!vm.showStudio&&vm.message==null&&vm.updateMessage==null&&
+            com.iptvplayer.app.ui.TvFocus.emptyHeroKey?.invoke(event)==true)return true
         if (event.action == android.view.KeyEvent.ACTION_DOWN &&
             (event.keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN || event.keyCode == android.view.KeyEvent.KEYCODE_DPAD_UP) &&
             (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK) ==

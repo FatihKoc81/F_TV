@@ -295,7 +295,7 @@ object TvFocus {
     fun reset() {
         anyFocus = false; navFocused = false
         hero = null; firstRow = null; firstRowReady = { false }; revealHero = null; recoverVisible = null; repairBrowseLeaf = null
-        fallback = null; fallbackReady = { false }; debugBrowseState = null; populatedHeroDown = null
+        fallback = null; fallbackReady = { false }; debugBrowseState = null; populatedHeroDown = null; emptyHeroKey = null
     }
 
     /** Uygulama içinde seçili bir öğe var mı. */
@@ -310,6 +310,7 @@ object TvFocus {
     var repairBrowseLeaf: ((Boolean) -> Boolean)? = null
     var debugBrowseState: (() -> String)? = null
     var populatedHeroDown: (() -> Boolean)? = null
+    var emptyHeroKey: ((android.view.KeyEvent)->Boolean)? = null
 
     fun recoverAfterVertical(down: Boolean) {
         // ComposeView may retain native focus when no Compose leaf is focused.
@@ -376,7 +377,7 @@ private fun TopNav(vm: MainViewModel, wide: Boolean, onSettings: () -> Unit, onH
     Row(
         Modifier.fillMaxWidth()
             .then(if (wide) Modifier.testTag("ftv_tv_nav_frame").onGloballyPositioned { onMeasured(it.size.height) } else Modifier.background(Background))
-            .onFocusChanged { TvFocus.navFocused = it.hasFocus }.then(navDown)
+            .onFocusChanged { TvFocus.navFocused = it.hasFocus }.then(navDown).then(if(wide)Modifier.focusGroup()else Modifier)
             .padding(start = if (wide) tvW * 0.036f else 8.dp, end = if (wide) tvW * 0.041f else 8.dp, top = if (wide) 18.dp else 8.dp, bottom = if (wide) 4.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1121,7 +1122,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
                         "F TV 1.0.381 · $xtream Xtream / ${vm.playlists.size-xtream} M3U · ${available.size} içerik · $verified Türkçe · $unknown belirsiz · ${available.count{TurkishBrowse.verified(it)&&NoPoster.ok(it)}} uygun afiş"
                     } else "",
                     status=vm.audioDiagnostic, checking=vm.audioChecking, onCheck=vm::startAudioRecovery,
-                    onFocused={heroHasFocus.value=it},
+                    onFocused={heroHasFocus.value=it}, forceEmptyNavigation=available.none(TurkishBrowse::verified),
                     onAdd = { if (available.isNotEmpty()) vm.openUnrestrictedCatalogue(if(kind==Tab.SERIES) "Diziler · Tüm diller" else "Filmler · Tüm diller", available, inTab=if(kind==Tab.SERIES) Tab.SERIES else Tab.FILMS) else vm.selectTab(Tab.LISTS) })
             }
         }
@@ -1161,7 +1162,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
                 }, onRowFocus = { hasFocus -> if (wide) firstRowHasFocus.value = hasFocus },
                 onAll = { vm.openAll("En yüksek puanlı filmler", vm.topFilms) }, onOpen = open) } }
         }
-        if (kind != Tab.SERIES && topDisplay.isEmpty()) item {
+        if (kind != Tab.SERIES && topDisplay.isEmpty() && vm.playlists.isEmpty()) item {
             EmptyPlayTopRow(wide && kind == Tab.HOME, pad,
                 (screenH - 4.dp - (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp - 24.dp) / HERO_RATIO_TV - 2.dp - 4.dp).coerceAtLeast(48.dp),
                 focus = rowFocus, up = firstFocus, onReady = { rowReady.value = it },
@@ -2737,9 +2738,34 @@ private fun PhoneDetails(vm: MainViewModel, c: Channel) {
 
 @Composable
 private fun EmptyPlayHero(wide: Boolean, height: Dp, pad: Dp, focus: FocusRequester, down: FocusRequester,
-                          onReady: (Boolean) -> Unit, hasCatalogue: Boolean = false, diagnostic:String="", status:String="", checking:Boolean=false, onCheck:()->Unit={}, onFocused:(Boolean)->Unit={}, onAdd: () -> Unit) {
+                          onReady: (Boolean) -> Unit, hasCatalogue: Boolean = false, diagnostic:String="", status:String="", checking:Boolean=false, onCheck:()->Unit={}, onFocused:(Boolean)->Unit={}, forceEmptyNavigation:Boolean=false, onAdd: () -> Unit) {
     androidx.compose.runtime.DisposableEffect(Unit) { onReady(true); onDispose { onReady(false) } }
     val checkFocus=remember{FocusRequester()}
+    var primaryFocused by remember{mutableStateOf(false)}
+    var checkFocused by remember{mutableStateOf(false)}
+    val currentCheck by androidx.compose.runtime.rememberUpdatedState(onCheck)
+    val currentForce by androidx.compose.runtime.rememberUpdatedState(forceEmptyNavigation)
+    androidx.compose.runtime.DisposableEffect(wide,hasCatalogue,focus,checkFocus) {
+        val handler:(android.view.KeyEvent)->Boolean = handler@{ event->
+            if(!wide)return@handler false
+            val key=event.keyCode
+            val action=event.action
+            fun move(target:FocusRequester)=runCatching{target.requestFocus();true}.getOrDefault(false)
+            when {
+                key==android.view.KeyEvent.KEYCODE_DPAD_DOWN && action==android.view.KeyEvent.ACTION_DOWN &&
+                    !primaryFocused&&!checkFocused&&(TvFocus.navFocused||!TvFocus.anyFocus||currentForce) -> move(focus)
+                key==android.view.KeyEvent.KEYCODE_DPAD_RIGHT && action==android.view.KeyEvent.ACTION_DOWN && primaryFocused&&hasCatalogue -> move(checkFocus)
+                key==android.view.KeyEvent.KEYCODE_DPAD_LEFT && action==android.view.KeyEvent.ACTION_DOWN && checkFocused -> move(focus)
+                key in setOf(android.view.KeyEvent.KEYCODE_DPAD_CENTER,android.view.KeyEvent.KEYCODE_ENTER,android.view.KeyEvent.KEYCODE_NUMPAD_ENTER)&&checkFocused -> {
+                    if(action==android.view.KeyEvent.ACTION_UP&&!event.isCanceled)currentCheck()
+                    true
+                }
+                else->false
+            }
+        }
+        if(wide)TvFocus.emptyHeroKey=handler
+        onDispose{if(TvFocus.emptyHeroKey===handler)TvFocus.emptyHeroKey=null}
+    }
     val shape = RoundedCornerShape(if (wide) 24.dp else 18.dp)
     Box((if (wide) Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp) else Modifier.padding(horizontal = pad))
         .fillMaxWidth().then(if (wide) Modifier.aspectRatio(HERO_RATIO_TV) else Modifier.height(height))
@@ -2758,20 +2784,23 @@ private fun EmptyPlayHero(wide: Boolean, height: Dp, pad: Dp, focus: FocusReques
                 Text(status,color=Color.White.copy(alpha=0.8f),style=MaterialTheme.typography.bodySmall,maxLines=2)
             }
             Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-            Button(onClick = onAdd, modifier = Modifier.focusRequester(focus).onFocusChanged{onFocused(it.hasFocus)}.focusProperties { this.down = down; if(hasCatalogue) right=checkFocus },
-                colors = ButtonDefaults.buttonColors(containerColor = Accent1)) {
-                Icon(if(hasCatalogue) Icons.Rounded.ViewList else Icons.Rounded.PlaylistAdd, null)
-                Spacer(Modifier.width(8.dp))
-                Text(if(hasCatalogue) "Tüm diller · Katalog" else "M3U / IPTV listesi ekle")
-            }
-            if(hasCatalogue) Button(onClick=onCheck,modifier=Modifier.focusRequester(checkFocus).onFocusChanged{onFocused(it.hasFocus)}.focusProperties{this.down=down;left=focus}
-                .testTag("ftv_audio_check").onPreviewKeyEvent{event->
-                    if(event.nativeKeyEvent.keyCode in setOf(android.view.KeyEvent.KEYCODE_DPAD_CENTER,android.view.KeyEvent.KEYCODE_ENTER,android.view.KeyEvent.KEYCODE_NUMPAD_ENTER)){
-                        if(event.type==androidx.compose.ui.input.key.KeyEventType.KeyUp)onCheck()
-                        true
-                    }else false
-                }){Text(if(checking) "Denetim sürüyor" else "Ses bilgilerini denetle")}
+            Row(Modifier.onFocusChanged{onFocused(it.hasFocus)}.then(if(wide)Modifier.focusGroup()else Modifier),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                val pill=RoundedCornerShape(28.dp)
+                Row(Modifier.focusRequester(focus).onFocusChanged{primaryFocused=it.isFocused}
+                    .focusProperties{this.down=down;if(hasCatalogue)right=checkFocus}
+                    .testTag("ftv_audio_catalogue")
+                    .tvCard(shape=pill,outline=true,focusScale=1f,focusShadow=0.dp,onClick=onAdd)
+                    .background(Color(0xFFF01622)).padding(horizontal=22.dp,vertical=12.dp),
+                    verticalAlignment=Alignment.CenterVertically) {
+                    Icon(if(hasCatalogue)Icons.Rounded.ViewList else Icons.Rounded.PlaylistAdd,null,tint=Color.White,modifier=Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp));Text(if(hasCatalogue)"Tüm diller · Katalog" else "M3U / IPTV listesi ekle",color=Color.White,fontWeight=FontWeight.Bold)
+                }
+                if(hasCatalogue) Box(Modifier.focusRequester(checkFocus).onFocusChanged{checkFocused=it.isFocused}
+                    .focusProperties{this.down=down;left=focus}.testTag("ftv_audio_check")
+                    .tvCard(shape=pill,outline=true,focusScale=1f,focusShadow=0.dp,onClick=onCheck)
+                    .background(Color(0xFFF01622)).padding(horizontal=22.dp,vertical=12.dp)){
+                    Text(if(checking)"Denetim sürüyor" else "Ses bilgilerini denetle",color=Color.White,fontWeight=FontWeight.Bold)
+                }
             }
         }
 

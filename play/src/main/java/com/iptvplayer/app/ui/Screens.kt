@@ -473,7 +473,12 @@ internal fun ChannelsScreen(vm: MainViewModel, playlist: Playlist) {
     val pv = NoPoster.version
     var allLanguages by remember(playlist.id, vm.selectedGroup, vm.explicitAllLanguages) { mutableStateOf(vm.explicitAllLanguages) }
     val explicitSelection = vm.query.isNotBlank() || vm.selectedGroup in setOf(MainViewModel.FAVORITES, MainViewModel.RECENT, MainViewModel.BROKEN) || vm.liveCountry?.code?.let { it != "TR" } == true
-    val catalogue = remember(vm.channels, vm.selectedGroup, vm.query, vm.favorites, vm.sortMode, vm.recent, vm.broken, pv) { vm.visibleChannels().let{if(vm.query.isNotBlank()||vm.selectedGroup in listOf(MainViewModel.FAVORITES,MainViewModel.RECENT,MainViewModel.BROKEN))it else it.withPosters().widesAfter(20)} }
+    val catalogue = remember(vm.channels, vm.selectedGroup, vm.query, vm.favorites, vm.sortMode, vm.recent, vm.broken, pv, allLanguages) {
+        vm.visibleChannels().let{items->
+            if(vm.query.isNotBlank()||vm.selectedGroup in listOf(MainViewModel.FAVORITES,MainViewModel.RECENT,MainViewModel.BROKEN))items
+            else items.withPosters().widesAfter(20).let{withArt->if(allLanguages&&withArt.isEmpty())items else withArt}
+        }
+    }
     val restricted = !allLanguages && !explicitSelection
     val visible = remember(catalogue, restricted) { if(restricted) TurkishBrowse.defaultOrder(catalogue) else catalogue }
     var searching by remember { mutableStateOf(false) }
@@ -636,6 +641,25 @@ private fun GroupItem(name: String, selected: Boolean, modifier: Modifier = Modi
 
 @Composable
 private fun ChannelGrid(list: List<Channel>, vm: MainViewModel, play: (Int) -> Unit, menu: (Int) -> Unit, modifier: Modifier, restricted: Boolean) {
+    // User explicitly opened all languages: if every artwork is missing, provide an honest text list
+    // of the saved titles rather than fake poster tiles or a second blank screen.
+    if(!restricted&&list.isNotEmpty()&&list.none(NoPoster::ok)){
+        val first=LocalFirstItemFocus.current
+        LazyColumn(modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+            item{Text("Afiş bilgisi bulunamadı · Tüm diller",color=Color.White,fontWeight=FontWeight.Bold)}
+            items(list.size,key={i->"$i|${list[i].url}"}){i->
+                if(i==0)androidx.compose.runtime.DisposableEffect(Unit){first.second.value=true;onDispose{first.second.value=false}}
+                val c=list[i]
+                Row(Modifier.fillMaxWidth().then(if(i==0)Modifier.focusRequester(first.first)else Modifier)
+                    .tvCard(shape=RoundedCornerShape(10.dp),focusScale=1f,focusShadow=0.dp,onClick={play(i)},onLongClick={menu(i)})
+                    .background(MaterialTheme.colorScheme.surface).padding(14.dp),verticalAlignment=Alignment.CenterVertically){
+                    Text(c.name,Modifier.weight(1f),color=Color.White,fontWeight=FontWeight.SemiBold,maxLines=2)
+                    Text(if(TurkishBrowse.verified(c))"Türkçe ses" else "Ses doğrulanmadı",color=Muted,style=MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        return
+    }
     if (list.isEmpty()) {
         Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text(
