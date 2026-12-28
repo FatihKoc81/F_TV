@@ -91,6 +91,7 @@ fun SettingsScreen(vm: MainViewModel, openDubSettings: () -> Unit, openHelp: () 
                     "parental" -> parentalItems(vm)
                     else -> {
                         item { SettingRow(Icons.Rounded.ViewList, "Listeler ve hesaplar", "Kendi M3U listelerin ve IPTV hesapların") { vm.settingsOpen = false; vm.selectTab(Tab.LISTS) } }
+                        item { SettingRow(Icons.Rounded.Info, "Katalog ses denetimi", "${vm.audioDiagnostic} · ${vm.playlists.size} liste") { vm.startAudioRecovery() } }
                         item { SettingRow(Icons.Rounded.Info, "Gizlilik Politikası", "F TV verileri nasıl kullanır?") { openPlayPrivacy(privacyContext) } }
                         item { SettingRow(Icons.Rounded.SystemUpdate, "Güncelleme", "Sürüm v${com.iptvplayer.app.BuildConfig.VERSION_NAME} · denetle") { openPlayUpdateListing(privacyContext) } }
                         item { Text("Film adı, puan ve resim bilgileri TMDB'den alınır. Bu ürün TMDB API'sini kullanır ancak TMDB tarafından onaylanmamış ya da sertifikalandırılmamıştır.",
