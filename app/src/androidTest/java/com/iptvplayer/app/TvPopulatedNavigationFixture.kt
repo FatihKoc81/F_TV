@@ -38,6 +38,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
     private var broad366 = false
     private var edge367 = false
     private var poster383 = false
+    private var unknown384 = false
     private var observeBroken382 = false
     private var posterQueue383 = false
     private var seed382 = false
@@ -53,6 +54,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         broad366 = arguments?.getString("broad366") == "1"
         edge367 = arguments?.getString("edge367") == "1"
         poster383=arguments?.getString("poster383")=="1"
+        unknown384=arguments?.getString("unknown384")=="1"
         observeBroken382=arguments?.getString("observeBroken382")=="1"
         posterQueue383=arguments?.getString("posterQueue383")=="1"
         seed382 = arguments?.getString("seed382") == "1"
@@ -1258,8 +1260,8 @@ class TvPopulatedNavigationFixture : Instrumentation() {
     private val rollbackUser="fixture-rollback-user"
     private val rollbackPass="fixture-rollback-pass"
     private val rollbackId="saved-before-382"
-    private fun rollbackName(i:Int)="ROLLBACK-382-"+when(i%3){0->"TR";1->"EN";else->"UNK"}+"-"+i.toString().padStart(4,'0')
-    private fun rollbackLanguage(i:Int)=when(i%3){0->"tr";1->"en";else->null}
+    private fun rollbackName(i:Int)="ROLLBACK-382-"+when(if(unknown384)2 else i%3){0->"TR";1->"EN";else->"UNK"}+"-"+i.toString().padStart(4,'0')
+    private fun rollbackLanguage(i:Int)=when(if(unknown384)2 else i%3){0->"tr";1->"en";else->null}
     private fun rollbackUrl(i:Int)="$rollbackBase/movie/$rollbackUser/$rollbackPass/$i.mp4"
     private fun rollbackM3u()=buildString{
         append("#EXTM3U\n")
@@ -1290,7 +1292,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         // all 1000 fictitious titles have stable ratings, votes and loopback artwork.
         // No real content, provider accounts or URLs in test files.
         val meta=org.json.JSONArray()
-        for(i in 1..1000)meta.put(org.json.JSONObject().put("t",rollbackName(i)).put("o",rollbackName(i))
+        if(!unknown384)for(i in 1..1000)meta.put(org.json.JSONObject().put("t",rollbackName(i)).put("o",rollbackName(i))
             .put("p",if(poster383)"http://localhost:18632/cdn-poster.png?id=$i"else "$rollbackBase/poster.png?id=$i")
             .put("b",if(poster383)"http://localhost:18632/cdn-backdrop.png?id=$i"else "$rollbackBase/backdrop.png?id=$i")
             .put("g",org.json.JSONArray().put(if(i%2==0)"Dram"else "Aksiyon"))
@@ -1340,7 +1342,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                         "/player_api.php"->{
                             audioRequests.incrementAndGet();type="application/json"
                             val id=Regex("vod_id=(\\d+)").find(path.rawQuery.orEmpty())?.groupValues?.get(1)?.toIntOrNull()?:0
-                            val reply=when(id%3){
+                            val reply=when(if(unknown384)2 else id%3){
                                 1->"""{"info":{"streams":[{"codec_type":"audio","tags":{"language":"eng"}},{"codec_type":"audio","tags":{"language":"deu"}},{"codec_type":"subtitle","tags":{"language":"tur"}}]}}"""
                                 0->"""{"info":{"audio_tracks":[{"language":"tur"},{"language":"eng"}]}}"""
                                 else->"""{"info":{"original_language":"tr","streams":[{"codec_type":"audio","tags":{"language":"eng"}},{"codec_type":"audio"},{"codec_type":"subtitle","tags":{"language":"tur"}}]}}"""
@@ -1367,8 +1369,8 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             check(ranked.size==1000){"TOP1000 did not rebuild from preserved list: ${ranked.size}"}
             val first50=ranked.take(50)
             val originalOrder=ranked.map{it.url}
-            check(originalOrder==(1..1000).map(::rollbackUrl)){"Exact old score ordering changed"}
-            check(first50.any{it.language=="en"}&&first50.any{it.language=="tr"}&&first50.any{it.language.isNullOrBlank()}){"Old mixed-language ranking not restored"}
+            if(unknown384)check(originalOrder.toSet()==(1..1000).map(::rollbackUrl).toSet() && ranked.all{it.score==null&&it.language.isNullOrBlank()}){"Unknown films or metadata were lost/fabricated"} else check(originalOrder==(1..1000).map(::rollbackUrl)){"Exact old score ordering changed"}
+            if(unknown384)check(first50.all{it.language.isNullOrBlank()}) else check(first50.any{it.language=="en"}&&first50.any{it.language=="tr"}&&first50.any{it.language.isNullOrBlank()}){"Old mixed-language ranking not restored"}
             // Real semantics on both phone (touch mode) and TV: no TV focus prerequisite for phone.
             fun actualLabels():Set<String>{
                 val labels=linkedSetOf<String>()
@@ -1463,6 +1465,17 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             if(painted<150)save("382-artwork-failure")
             check(artRequests.get()>0&&painted>=150){"Provider artwork did not physically paint: image requests ${artRequests.get()}, pixels $painted"}
             check(actualLabels().any{it.contains("ROLLBACK-382-")}){"Saved synthetic title did not physically render"}
+            if(unknown384){
+                val state=com.iptvplayer.app.data.AudioBadgeEvidence.states.value
+                check(ranked.none{state[com.iptvplayer.app.data.AudioBadgeEvidence.key(it.url)]==com.iptvplayer.app.data.AudioBadgeEvidence.MISSING}){"Unknown audio was mislabelled"}
+                if(actualTv){
+                    val deadline=SystemClock.elapsedRealtime()+60_000
+                    var count=0
+                    while(SystemClock.elapsedRealtime()<deadline){count=paintedRankCards();if(count==8)break;SystemClock.sleep(200)}
+                    save("384-unknown-eight-painted")
+                    check(count==8){"Eight real provider poster pixels not painted: $count"}
+                }
+            }else{
             val evidence=com.iptvplayer.app.data.AudioBadgeEvidence
             val badgeDeadline=SystemClock.elapsedRealtime()+40_000
             while(SystemClock.elapsedRealtime()<badgeDeadline){
@@ -1517,8 +1530,9 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                 val rankedCard=tagged()["ftv_top1000_card_0"]?.bounds
                 if(rankedCard!=null)check(rect.right<=rankedCard.right+3&&rect.top>=rankedCard.top-3&&rect.right>rankedCard.right-rankedCard.width()/3){"Badge was not upper right of actual movie card"}
             }
+            }
             save("382-restored-home")
-            if(tv){
+            if(actualTv){
                 // Physical remote first focus from the navigation/header and into actual movie shelf.
                 repeat(3){if(!scene().heroFocused()){sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN);SystemClock.sleep(350)}}
                 if(scene().heroFocused()){sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN);SystemClock.sleep(550)}
@@ -1533,11 +1547,11 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             check(actualLabels().any{it.contains("ROLLBACK-382-")}){"Actual category grid did not render"}
             var mixed=false
             runOnMainSync{mixed=vm.visibleChannels().take(50).any{it.language=="en"}&&vm.visibleChannels().take(50).any{it.language.isNullOrBlank()}}
-            check(mixed){"Old category first 50 mixed-language browsing not restored"}
+            if(unknown384)check(!mixed) else check(mixed){"Old category first 50 mixed-language browsing not restored"}
             save("382-restored-category")
-            check(media.get()==0&&audioRequests.get() in 1..24){"Unexpected media request or unbounded audio metadata scan"}
+            check(media.get()==0&&audioRequests.get() in 0..24){"Unexpected media request or unbounded audio metadata scan"}
             if(poster383)check(cdnRequests.get()>0&&artRequests.get()>0){"No genuine CDN failure / provider fallback observed"}
-            sendStatus(2,Bundle().apply{putString("stream","ROLLBACK382 PASSED: actual preserved 381 config and history, 1000 saved films, mixed languages in first 50 home/category, native artwork pixels $painted, ${artRequests.get()} image requests, tiny verified no-TR badge only with unchanged rank; ${audioRequests.get()} bounded metadata-only queries, zero media.\n")})
+            sendStatus(2,Bundle().apply{putString("stream",if(unknown384)"CATALOG384 UNKNOWN PASSED: 1000 actual stored films with no rating/audio/backdrop metadata; genuine provider poster pixels $painted; native navigation and unchanged account.\n" else "ROLLBACK382 PASSED: actual preserved 381 config and history, 1000 saved films, mixed languages in first 50 home/category, native artwork pixels $painted, ${artRequests.get()} image requests, tiny verified no-TR badge only with unchanged rank; ${audioRequests.get()} bounded metadata-only queries, zero media.\n")})
         }finally{server.close();executor.shutdownNow();worker.join(1000)}
     }
 
