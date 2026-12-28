@@ -123,3 +123,5 @@ jobs:
         with: {name: ftv-play-384-poster-signed, path: signed/, if-no-files-found: error}
 
 # Native phone system immersive tutorial is pre-acknowledged in isolated fixture.
+
+# Final actual-hero fallback and truthful missing metadata labels.
