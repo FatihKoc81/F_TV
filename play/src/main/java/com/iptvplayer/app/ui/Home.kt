@@ -607,7 +607,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
     // Hiç afişi kalmayan sıra (sahip 2026-12-19: afişsiz gösterilmez) başlığıyla birlikte kalkar: boş sırada seçilecek kart olmadığı
     // için aşağı basınca sayfa ona kayıp geri dönüyordu (2026-12-23). Afişler sonradan elendikçe NoPoster.version bunu yeniler.
     val posterVersion = NoPoster.version
-    val topDisplay=remember(vm.topFilms,posterVersion){vm.topFilms.goodPosters()}
+    val topDisplay=remember(vm.topFilms,posterVersion){vm.topFilms.withPosters()}
     val shownSeries = remember(pinnedSeries, posterVersion) { pinnedSeries.filter { it.second.anyPoster() } }
     val newSeries = remember(vm.freeSeries, posterVersion) { vm.freeSeries.filter { (it.year ?: 0) >= 2015 }.takeIf { it.anyPoster() }.orEmpty() }
     val turkishSeries = remember(vm.freeSeries, posterVersion) { vm.freeSeries.filter { it.language == "tr" }.takeIf { it.size >= 4 && it.anyPoster() }.orEmpty() }
@@ -877,7 +877,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
     fun handoffPopulatedHero(): Boolean {
         if (!wide || !heroHasFocus.value) return false
         val firstKey = if (kind == Tab.SERIES) (if (vm.update != null) "update_card" else firstSeriesKey ?: return false)
-            else if (topDisplay.size >= 10) "browse_top_films" else return false
+            else if (topDisplay.isNotEmpty()) "browse_top_films" else return false
         userMoved.value = true
         if (verticalJob?.isActive == true && intendedKey == firstKey) return true
         verticalEpoch++
@@ -893,7 +893,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
         }
         return true
     }
-    androidx.compose.runtime.DisposableEffect(listState, wide, kind, firstSeriesKey, topDisplay.size >= 10, vm.update != null) {
+    androidx.compose.runtime.DisposableEffect(listState, wide, kind, firstSeriesKey, topDisplay.isNotEmpty(), vm.update != null) {
         val handler = { handoffPopulatedHero() }
         if (wide) TvFocus.populatedHeroDown = handler
         onDispose { if (TvFocus.populatedHeroDown === handler) TvFocus.populatedHeroDown = null }
@@ -1107,7 +1107,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
                 onAdd = { vm.selectTab(Tab.LISTS) })
         }
         // En yüksek puanlı 1000 film (puana göre sıralı); hemen altında "İzlemeye devam et"
-        if (kind != Tab.SERIES && topDisplay.size >= 10) item(key = "browse_top_films") {
+        if (kind != Tab.SERIES && topDisplay.isNotEmpty()) item(key = "browse_top_films") {
             Box(Modifier.onFocusChanged {
                 firstRowHasFocus.value = it.hasFocus
                 if (it.hasFocus && !userMoved.value && heroReady.value) scope.launch {
@@ -1142,7 +1142,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
                 }, onRowFocus = { hasFocus -> if (wide) firstRowHasFocus.value = hasFocus },
                 onAll = { vm.openAll("En yüksek puanlı filmler", vm.topFilms) }, onOpen = open) } }
         }
-        if (kind != Tab.SERIES && topDisplay.size < 10) item {
+        if (kind != Tab.SERIES && topDisplay.isEmpty()) item {
             EmptyPlayTopRow(wide && kind == Tab.HOME, pad,
                 (screenH - 4.dp - (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp - 24.dp) / HERO_RATIO_TV - 2.dp - 4.dp).coerceAtLeast(48.dp),
                 focus = rowFocus, up = firstFocus, onReady = { rowReady.value = it },
@@ -1176,7 +1176,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
             // Sevişme ağırlıklı filmler diğer sıralarda yok; hepsi üstten 20. kategoride bir arada (sahip 2026-12-12)
             // İBRAHİM kilidi (sahip 2026-12-15): ekrana çizilen sıralarda da Aksiyon'un ilk kartı Eşref Tek
             val genreRowsShown = pinnedGenres.filter { it.second.size >= 4 && it.second.anyPoster() }
-            val before = (if (topDisplay.size >= 10) 1 else 0) + (if (kind == Tab.HOME && recentFilms.isNotEmpty()) 1 else 0)
+            val before = (if (topDisplay.isNotEmpty()) 1 else 0) + (if (kind == Tab.HOME && recentFilms.isNotEmpty()) 1 else 0)
             val steamyAt = if (vm.steamyFilms.size >= 4 && vm.steamyFilms.anyPoster()) (STEAMY_ROW - 1 - before).coerceIn(0, genreRowsShown.size) else -1
             genreRowsShown.forEachIndexed { gi, (genre, list) ->
                 if (gi == steamyAt) item(key = "steamy") { trackedRow("steamy", STEAMY_TITLE, vm.steamyFilms) { vm.openAll(STEAMY_TITLE, vm.steamyFilms) } }
@@ -1481,7 +1481,7 @@ private fun TopWideRow(list: List<Channel>, pad: Dp, rowHeight: Dp, firstFocus: 
     val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
     val pv = NoPoster.version
     // Yatay resmi olmayan film sağlayıcının afişiyle, sonda: gerçek hesapta şerit boş kalmasın
-    val shown = remember(list, pv) { list.goodPosters().let { l -> l.filter { it.backdrop != null } + l.filter { it.backdrop == null } }.distinctBy { it.url }.take(ROW_LIMIT) }
+    val shown = remember(list, pv) { list.withPosters().distinctBy { it.url }.take(ROW_LIMIT) }
     val geometry = topStripGeometry(screenW)
     val gap = geometry.gap
     val cardW = geometry.cardWidth
