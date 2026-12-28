@@ -362,8 +362,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val m = 25_000.0; val avg = 6.9
         return list.filter { it.score != null && (it.votes ?: 0) >= 10_000 && (it.year ?: MIN_YEAR) >= MIN_YEAR }
             .sortedByDescending { c -> val v = (c.votes ?: 0).toDouble(); v / (v + m) * c.score!! + m / (v + m) * avg }
+            .sortedByDescending { TurkishBrowse.verified(it) }
             .distinctBy { normTitle(it.originalName ?: it.name) + "|" + (it.year ?: 0) }
-            .let(TurkishBrowse::storageOrder).take(limit)
+            .let { ranked ->
+                val have=ranked.mapTo(HashSet()){it.url}
+                val fallback=list.filter{it.url !in have && (!it.logo.isNullOrBlank()||!it.backdrop.isNullOrBlank())}
+                    .sortedWith(compareByDescending<Channel>{TurkishBrowse.verified(it)}.thenByDescending{it.rating?:0.0})
+                    .take(limit)
+                TurkishBrowse.storageOrder(ranked+fallback).take(limit)
+            }
     }
 
     private fun bayesRating(c: Channel): Double {
@@ -1040,17 +1047,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 catalogReady = true
                 if (!inTime) { iptv.await(); composeCatalogNow(); saveHomeSnapshot(); catalogTimedOut = false; keepHomeRows = true }
                 composeCatalogNow()
-                val recovery = iptvLists().toList()
-                viewModelScope.launch {
-                    for (p in recovery) {
-                        val changed = withContext(Dispatchers.IO) { runCatching { store.recoverAudioEvidence(p) }.getOrDefault(false) }
-                        if (changed && playlists.any { it.id == p.id && it.updatedAt == p.updatedAt }) {
-                            withContext(lowPrio) { loadIptvCatalog() }
-                            composeCatalogNow()
-                            saveHomeSnapshot()
-                        }
-                    }
-                }
+                startAudioRecovery()
             } catch (e: Exception) {
                 message = "Katalog yüklenemedi: ${e.message}"
             } finally {
@@ -1058,6 +1055,33 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 browseLoading = false
                 catalogReady = true
             }
+        }
+    }
+
+    var audioDiagnostic by mutableStateOf("Ses bilgisi henüz denetlenmedi."); private set
+    var audioChecking by mutableStateOf(false); private set
+    private var audioRecoveryJob: kotlinx.coroutines.Job? = null
+    fun startAudioRecovery() {
+        if(audioRecoveryJob?.isActive==true || playlists.isEmpty()) return
+        val recovery=iptvLists().toList()
+        audioRecoveryJob=viewModelScope.launch {
+            audioChecking=true
+            try {
+                for(p in recovery) {
+                    withContext(Dispatchers.IO) {
+                        store.recoverAudioEvidence(p){changed,status->
+                            withContext(Dispatchers.Main) {
+                                audioDiagnostic=status+" · "+java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date())
+                                if(changed&&playlists.any{it.id==p.id&&it.updatedAt==p.updatedAt}){
+                                    withContext(lowPrio){loadIptvCatalog()};composeCatalogNow();saveHomeSnapshot()
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch(e:kotlinx.coroutines.CancellationException){throw e}
+              catch(e:Exception){audioDiagnostic="Ses bilgisi denetlenemedi; kayıtlı katalog korundu."}
+            finally{audioChecking=false}
         }
     }
 
