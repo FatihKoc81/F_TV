@@ -5,19 +5,21 @@ if [ "$1" != phone ]; then adb shell wm size 1920x1080; adb shell wm density "$1
 adb shell wm dismiss-keyguard
 adb shell cmd connectivity airplane-mode disable || true
 adb shell svc wifi enable || true
-PKG=com.iptvplayer.app
+PKG=${PKG:-com.iptvplayer.app}
 adb install candidate/old.apk
 adb shell dumpsys package "$PKG" | grep versionCode=381
 adb install candidate/test.apk
 adb shell am instrument -w -e seed382 1 "$PKG.test/com.iptvplayer.app.TvPopulatedNavigationFixture" | tee evidence/seed.txt
 grep -F 'SEED382 PASSED' evidence/seed.txt
 adb shell am force-stop "$PKG"
-adb shell dumpsys package "$PKG" | grep -m1 userId= > evidence/uid-before.txt
-adb shell dumpsys package "$PKG" | grep -m1 firstInstallTime > evidence/first-before.txt
+adb shell cmd package list packages -U "$PKG" | awk -v p="$PKG" '$1=="package:"p {print $2}' > evidence/uid-before.txt
+test -s evidence/uid-before.txt
+adb shell dumpsys package "$PKG" | grep -m1 firstInstallTime > evidence/first-before.txt || true
 adb install -r candidate/new.apk | tee evidence/upgrade.txt
 grep Success evidence/upgrade.txt
-adb shell dumpsys package "$PKG" | grep -m1 userId= > evidence/uid-after.txt
-adb shell dumpsys package "$PKG" | grep -m1 firstInstallTime > evidence/first-after.txt
+adb shell cmd package list packages -U "$PKG" | awk -v p="$PKG" '$1=="package:"p {print $2}' > evidence/uid-after.txt
+test -s evidence/uid-after.txt
+adb shell dumpsys package "$PKG" | grep -m1 firstInstallTime > evidence/first-after.txt || true
 cmp evidence/uid-before.txt evidence/uid-after.txt
 cmp evidence/first-before.txt evidence/first-after.txt
 adb shell dumpsys package "$PKG" | grep versionCode=382
@@ -29,3 +31,13 @@ test -s evidence/382-restored-home.png
 test -s evidence/382-restored-category.png
 adb logcat -d -b crash > evidence/crash.txt
 ! grep -F "Process: $PKG," evidence/crash.txt
+adb shell am force-stop "$PKG"
+adb shell am instrument -w -e player382 1 "$PKG.test/com.iptvplayer.app.TvPopulatedNavigationFixture" | tee evidence/player.txt
+for shot in film-player series-player player-settings film-first-edge film-last-edge series-first-edge series-last-edge; do adb pull /sdcard/Android/data/$PKG/files/ftv-evidence/382-$shot.png evidence/382-$shot.png || true; done
+grep -F 'PLAYER382 ALL GATES PASSED' evidence/player.txt
+for shot in film-player series-player player-settings; do test -s evidence/382-$shot.png; done
+adb shell am force-stop "$PKG"
+adb shell am instrument -w -e reportPersist382 1 "$PKG.test/com.iptvplayer.app.TvPopulatedNavigationFixture" | tee evidence/report-restart.txt
+grep -F 'REPORT382 RESTART PASSED' evidence/report-restart.txt
+adb logcat -d -b crash > evidence/crash-final.txt
+! grep -F "Process: $PKG," evidence/crash-final.txt

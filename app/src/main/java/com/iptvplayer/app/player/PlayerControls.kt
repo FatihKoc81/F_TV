@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.Replay10
 import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material.icons.outlined.SkipPrevious
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.ThumbDown
@@ -147,6 +148,7 @@ interface ControlsActions {
     fun back()
     fun rate(r: Int)
     fun tracks()
+    fun settings() {}
     fun setBrightness(f: Float)
     fun playSuggestion(c: com.iptvplayer.app.data.Channel) {}
     fun episodes() {}
@@ -179,17 +181,24 @@ fun PlayerControls(st: ControlsState, act: ControlsActions) {
     val playFocus = remember { FocusRequester() }
     val topFocus = remember { FocusRequester() }
     val seekFocus = remember { FocusRequester() }
-    val bottomReqs = remember { List(4) { FocusRequester() } }
+    val bottomReqs = remember { List(5) { FocusRequester() } }
     // Kumanda (sahip 2026-12-18): yukarı/aşağı bölgeler arasında, sağ/sol bölgenin içinde gezer.
     // Film izlerken aşağı → Hız seçili, 3 kez sağ → Sonraki, bir daha aşağı → önerilen filmler.
     var zone by remember { mutableStateOf(Zone.MID) }
     var bottomIdx by remember { mutableStateOf(0) }
     // Aşağı tuşu (sahip 2026-12-20): film de dizi de olsa tek basışta Hız seçili gelir, öneriler altta görünür ama seçilmez
-    val speedIdx = if (!st.live && st.isEpisode) 1 else 0
+    val speedIdx = if(st.live)2 else 1
+    val bottomSlots=if(st.live)listOfNotNull(2,3,4.takeIf{st.hasNext})else
+        listOfNotNull(0.takeIf{st.hasPrev},1,2,3,4.takeIf{st.hasNext})
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     fun go(z: Zone, i: Int = bottomIdx) {
-        val req = when (z) { Zone.TOP -> topFocus; Zone.MID -> playFocus; Zone.SEEK -> seekFocus; Zone.BOTTOM -> bottomReqs[i.coerceIn(0, 3)] }
-        scope.launch { req.focusSoon { zone == z && (z != Zone.BOTTOM || bottomIdx == i.coerceIn(0, 3)) } }
+        val target=if(i in bottomSlots)i else speedIdx
+        if(z==Zone.BOTTOM)bottomIdx=target
+        val req = when (z) { Zone.TOP -> topFocus; Zone.MID -> playFocus; Zone.SEEK -> seekFocus; Zone.BOTTOM -> bottomReqs[target] }
+        scope.launch { req.focusSoon { zone == z && (z != Zone.BOTTOM || bottomIdx == target) } }
+    }
+    LaunchedEffect(bottomSlots){
+        if(zone==Zone.BOTTOM&&bottomIdx !in bottomSlots){bottomIdx=speedIdx;go(Zone.BOTTOM,speedIdx)}
     }
 
     // Oynarken 4 sn dokunulmazsa gizle
@@ -250,11 +259,6 @@ fun PlayerControls(st: ControlsState, act: ControlsActions) {
             // Sahibin örneği (2026-12-15, Netflix oynatıcısı birebir): yerleşim ekran yüksekliğine oranlı (örnek 2000×900 px);
             // üstte geri + ad, ortada üç puan düğmesi, sağda kilit; solda parlaklık simgesi %30, çubuk %38-66;
             // ortada 10 sn geri (%28) / duraklat / 10 sn ileri (%72); ilerleme çubuğu %85, en altta seçenekler %93,5 (sahip 2026-12-15: "biraz aşağı")
-            val bottomCount = when {
-                st.live -> if (st.hasNext) 3 else 2
-                st.isEpisode -> 4
-                else -> if (st.hasNext) 4 else 3
-            }
             BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer {
                     // Öneriler açıkken kontroller yalnız şeridin yüksekliği kadar yukarı kayar (sahip 2026-12-18: "çok boşluk var")
                     translationY = -suggestShift * (suggestPanelHeight(maxWidth, maxHeight).toPx() - size.height * 0.02f).coerceAtLeast(0f)
@@ -280,8 +284,9 @@ fun PlayerControls(st: ControlsState, act: ControlsActions) {
                             }; true
                         }
                         Key.DirectionLeft, Key.DirectionRight -> if (zone == Zone.BOTTOM) {
-                            val n = (bottomIdx + if (e.key == Key.DirectionRight) 1 else -1).coerceIn(0, bottomCount - 1)
-                            if (n != bottomIdx) { bottomIdx = n; go(Zone.BOTTOM, n) }
+                            val current=bottomSlots.indexOf(bottomIdx).takeIf{it>=0}?:bottomSlots.indexOf(speedIdx)
+                            val n=bottomSlots[(current+if(e.key==Key.DirectionRight)1 else -1).coerceIn(0,bottomSlots.lastIndex)]
+                            if(n!=bottomIdx){bottomIdx=n;go(Zone.BOTTOM,n)}
                             true
                         } else false
                         else -> false
@@ -380,27 +385,34 @@ fun PlayerControls(st: ControlsState, act: ControlsActions) {
                         Remaining(st, fs(38f))
                     }
                 }
-                // En alt: seçenekler
-                Row(Modifier.fillMaxWidth().offset(y = H * 0.935f - px(40f)).height(px(80f)).padding(horizontal = w * 0.1f)
+                // VOD: three fixed center controls with actual previous/next at the edges.
+                // Keep equal reserved edge geometry when absent; empty slots have no label or focus.
+                Row(Modifier.fillMaxWidth().offset(y = H * 0.935f - px(40f)).height(px(80f)).padding(horizontal = w * (if(st.live)0.1f else 0.035f))
                     .onFocusChanged { if (it.hasFocus) zone = Zone.BOTTOM },
                     horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    // Film: Hız, Seslendirme ve Alt Yazı, Sığdır, Sonraki — Dizi (sahip 2026-12-20): Önceki bölüm, Hız, Sığdır, Sonraki bölüm
-                    // (dizide seslendirme ve alt yazı detay sayfasında) — kumandada soldan sağa 0, 1, 2, 3
                     val speedLabel = "Hız (${if (st.speed % 1f == 0f) st.speed.toInt().toString() else st.speed.toString()}x)"
-                    if (!st.live && st.isEpisode) {
-                        BottomOption(Icons.Outlined.SkipPrevious, "Önceki bölüm", u, bottomReqs[0], { bottomIdx = 0 }) { act.prev(); st.touch() }
-                        BottomOption(Icons.Outlined.Speed, speedLabel, u, bottomReqs[1], { bottomIdx = 1 }) { act.cycleSpeed(); st.touch() }
-                        BottomOption(Icons.Outlined.AspectRatio, if (st.zoom) "Doldur" else "Sığdır", u, bottomReqs[2], { bottomIdx = 2 }) { act.toggleZoom(); st.touch() }
-                        // Basılı tutunca yukarı doğru bölüm listesi açılır
-                        BottomOption(Icons.Outlined.SkipNext, "Sonraki bölüm", u, bottomReqs[3], { bottomIdx = 3 },
-                            onLongClick = { act.episodes(); st.touch() }) { act.next(); st.touch() }
-                    } else {
-                        val o = if (st.live) 0 else 1
-                        if (!st.live) BottomOption(Icons.Outlined.Speed, speedLabel, u, bottomReqs[0], { bottomIdx = 0 }) { act.cycleSpeed(); st.touch() }
-                        BottomOption(Icons.AutoMirrored.Outlined.Chat, "Seslendirme ve Alt Yazı", u, bottomReqs[o], { bottomIdx = o }) { act.tracks(); st.touch() }
-                        BottomOption(Icons.Outlined.AspectRatio, if (st.zoom) "Doldur" else "Sığdır", u, bottomReqs[o + 1], { bottomIdx = o + 1 }) { act.toggleZoom(); st.touch() }
-                        if (st.hasNext) BottomOption(Icons.Outlined.SkipNext, if (st.live) "Sonraki kanal" else "Sonraki", u,
-                            bottomReqs[o + 2], { bottomIdx = o + 2 }) { act.next(); st.touch() }
+                    if(st.live){
+                        BottomOption(Icons.AutoMirrored.Outlined.Chat, "Seslendirme ve Alt Yazı", u, bottomReqs[2], {bottomIdx=2}){act.tracks();st.touch()}
+                        BottomOption(Icons.Outlined.AspectRatio,if(st.zoom)"Doldur"else"Sığdır",u,bottomReqs[3],{bottomIdx=3}){act.toggleZoom();st.touch()}
+                        if(st.hasNext)BottomOption(Icons.Outlined.SkipNext,"Sonraki kanal",u,bottomReqs[4],{bottomIdx=4}){act.next();st.touch()}
+                    }else{
+                        val cu=u*0.80f
+                        Box(Modifier.weight(1.1f),contentAlignment=Alignment.CenterStart){
+                            if(st.hasPrev)BottomOption(Icons.Outlined.SkipPrevious,if(st.isEpisode)"Önceki bölüm"else"Önceki film",cu,bottomReqs[0],{bottomIdx=0}){act.prev();st.touch()}
+                        }
+                        Box(Modifier.weight(0.9f),contentAlignment=Alignment.Center){
+                            BottomOption(Icons.Outlined.Speed,speedLabel,cu,bottomReqs[1],{bottomIdx=1}){act.cycleSpeed();st.touch()}
+                        }
+                        Box(Modifier.weight(2.0f),contentAlignment=Alignment.Center){
+                            BottomOption(Icons.AutoMirrored.Outlined.Chat,"Seslendirme ve Alt Yazı",cu,bottomReqs[2],{bottomIdx=2}){act.tracks();st.touch()}
+                        }
+                        Box(Modifier.weight(0.9f),contentAlignment=Alignment.Center){
+                            BottomOption(Icons.Outlined.Settings,"Ayarlar",cu,bottomReqs[3],{bottomIdx=3}){act.settings();st.touch()}
+                        }
+                        Box(Modifier.weight(1.1f),contentAlignment=Alignment.CenterEnd){
+                            if(st.hasNext)BottomOption(Icons.Outlined.SkipNext,if(st.isEpisode)"Sonraki bölüm"else"Sonraki film",cu,bottomReqs[4],{bottomIdx=4},
+                                onLongClick=if(st.isEpisode)({act.episodes();st.touch()})else null){act.next();st.touch()}
+                        }
                     }
                 }
                 // Bölüm listesi: Sonraki bölüm düğmesinin üstünde, yukarı doğru açılır
