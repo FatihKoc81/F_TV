@@ -1,0 +1,124 @@
+name: F TV Play383 isolated provider artwork recovery
+on:
+  push:
+    branches: ['candidate/ftv-play-383-poster']
+    paths: ['.github/workflows/ftv-play-383-poster.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ftv-play-383-poster
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: 17}
+      - uses: android-actions/setup-android@v3
+        with: {packages: 'platform-tools platforms;android-36 build-tools;35.0.0'}
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Exact verified Play382 production, only poster pipeline changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/52341685675 --jq .head_sha)" = 487264a7a5c6692f311890a7622b99b717b504c0
+          git diff --check 487264a7a5c6692f311890a7622b99b717b504c0 HEAD
+          git diff --name-only 487264a7a5c6692f311890a7622b99b717b504c0 HEAD -- play/src/main | tee changed-production.txt
+          test "$(wc -l < changed-production.txt)" = 3
+          ! grep -vE '^play/src/main/java/com/iptvplayer/app/ui/(ReliableArtwork|NoPoster|MainViewModel).kt$' changed-production.txt
+      - uses: actions/download-artifact@v4
+        with: {name: ftv382-play-touch-native, path: old, github-token: "${{ github.token }}", run-id: 52341685675}
+      - name: Build exact source and test APK
+        run: |
+          set -euo pipefail
+          bash play/generate-player-fixture.sh play
+          bash ./gradlew --max-workers=2 -p play assembleDebug assembleDebugAndroidTest bundleRelease
+          python3 play/denetle.py 383 1.0.383
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          keytool -genkeypair -storetype PKCS12 -keystore /tmp/fixture-only.p12 -storepass fixture-only -keypass fixture-only -alias fixture -dname CN=RollbackFixture -keyalg RSA -keysize 2048 -validity 2
+          mkdir candidate
+          for v in old new test; do
+            if [ "$v" = old ]; then input=(old/new.apk); elif [ "$v" = new ]; then input=(play/build/outputs/apk/debug/*.apk); else input=(play/build/outputs/apk/androidTest/debug/*.apk);fi
+            test "${#input[@]}" = 1
+            "$BT/apksigner" sign --ks /tmp/fixture-only.p12 --ks-pass pass:fixture-only --key-pass pass:fixture-only --out "candidate/$v.apk" "${input[0]}"
+          done
+          "$BT/aapt" dump badging candidate/old.apk | grep -F "package: name='com.fatihkoc.ftvplayer' versionCode='382'"
+          "$BT/aapt" dump badging candidate/new.apk | grep -F "package: name='com.fatihkoc.ftvplayer' versionCode='383'"
+      - uses: actions/upload-artifact@v4
+        with: {name: ftv383-play-poster-native, path: candidate/, if-no-files-found: error}
+      - uses: actions/upload-artifact@v4
+        with: {name: ftv383-play-poster-unsigned, path: play/build/outputs/bundle/release/*.aab, if-no-files-found: error}
+  test:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {device: tv-240, api: 31, target: android-tv, arch: x86, profile: tv_1080p, density: '240'}
+          - {device: tv-320, api: 31, target: android-tv, arch: x86, profile: tv_1080p, density: '320'}
+          - {device: phone, api: 34, target: google_apis, arch: x86_64, profile: pixel_6, density: 'phone'}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/download-artifact@v4
+        with: {name: ftv383-play-poster-native, path: candidate}
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.target }}
+          arch: ${{ matrix.arch }}
+          profile: ${{ matrix.profile }}
+          emulator-boot-timeout: 600
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save
+          script: bash play/smoke-poster383.sh ${{ matrix.density }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: 'ftv383-play-poster-${{ matrix.device }}-evidence', path: evidence/, if-no-files-found: warn}
+  sign:
+    needs: [build,test]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin,java-version: 17}
+      - uses: actions/download-artifact@v4
+        with: {name: ftv383-play-poster-unsigned, path: unsigned}
+      - name: Sign exact gated AAB with original upload certificate only
+        env:
+          F_TV_PLAY_UPLOAD_P12_B64: ${{ secrets.F_TV_PLAY_UPLOAD_P12_B64 }}
+          F_TV_PLAY_UPLOAD_PASSWORD: ${{ secrets.F_TV_PLAY_UPLOAD_PASSWORD }}
+          FTV_UPLOAD_CERT_SHA256: '274BF145E8A7F9E4F6C2A9F94B68769449BE9A91BDFB2D7BB34A56BDE7402B8B'
+        run: |
+          set +x
+          set -euo pipefail
+          curl --fail --silent --show-error --location --max-time 60 https://raw.githubusercontent.com/FatihKoc81/F_TV/a4db67df4934df9f335a47945067349292d4e3b1/play/imzala.sh -o trusted-sign.sh
+          echo 'dd42e0ea340694fd181f993a265f30b051405ef277f65c8a2a532587dbaaa545  trusted-sign.sh' | sha256sum -c
+          mapfile -t aabs < <(find unsigned -type f -name '*.aab')
+          test "${#aabs[@]}" = 1
+          mkdir signed
+          bash trusted-sign.sh "${aabs[0]}" signed/F-TV-1.0.383-PLAY.aab
+          unset F_TV_PLAY_UPLOAD_P12_B64 F_TV_PLAY_UPLOAD_PASSWORD
+          python3 - signed/F-TV-1.0.383-PLAY.aab "${aabs[0]}" <<'PY'
+          import sys,zipfile
+          def payload(path):
+              with zipfile.ZipFile(path) as z:
+                  return {n:z.read(n) for n in z.namelist() if not n.upper().startswith("META-INF/")}
+          assert payload(sys.argv[1])==payload(sys.argv[2])
+          PY
+          keytool -J-Duser.language=en -printcert -jarfile signed/F-TV-1.0.383-PLAY.aab | grep SHA256
+          sha256sum signed/F-TV-1.0.383-PLAY.aab | tee signed/sha256.txt
+      - uses: actions/upload-artifact@v4
+        with: {name: ftv-play-383-poster-signed, path: signed/, if-no-files-found: error}
+
+# Native phone system immersive tutorial is pre-acknowledged in isolated fixture.

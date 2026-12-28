@@ -432,6 +432,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         val lists = playlists.filterNot { it.source.startsWith("archive:") || it.source.startsWith(LiveTv.PREFIX) }
         val all = lists.flatMap { p -> runCatching { store.channelsNow(p) }.getOrDefault(emptyList()) }
+        val suppliedArtwork=HashMap<String,List<String>>()
+        all.asSequence().filter{it.isVod||it.isSeries||looksVod(it.url)}.forEach{c->
+            SourceArtwork.urls(c).takeIf{it.isNotEmpty()}?.let{suppliedArtwork.putIfAbsent(c.url,it)}
+        }
         // M3U ile eklenen hesaplarda "kind" yoktur: adresten anlaşılır (/movie/, /series/, .mp4/.mkv…)
         val vod = all.filter { !it.isSeries && (it.kind == "movie" || (it.kind == null && looksVod(it.url))) }.distinctBy { it.url }
             .map { enrichIptv(tidyIptv(it)) }
@@ -443,8 +447,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val key = "iptv-group://" + name.lowercase(java.util.Locale("tr")).filter { it.isLetterOrDigit() }
             groupEpisodes[key] = sorted.map { it.copy(name = episodeNo(it.name).let { n -> if (n > 0) "$n. Bölüm" else it.name }, group = "Bölümler") }
             sorted.forEach { groupKeyOf[it.url] = key }
+            suppliedArtwork[sorted.last().url]?.let{suppliedArtwork[key]=it}
             sorted.last().copy(name = name, url = key, kind = "series", group = sorted.last().group).also { groupSeries[key] = it }
         }
+        SourceArtwork.replace(suppliedArtwork)
         iptvFilms = films
         iptvSeries = (all.filter { it.isSeries }.map(::tidyIptv) + virtual).distinctBy { it.url }
     }

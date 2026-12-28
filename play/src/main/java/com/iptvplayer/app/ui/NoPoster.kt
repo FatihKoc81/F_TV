@@ -95,7 +95,7 @@ object NoPoster {
             version++
         }
     }
-    fun ok(c: Channel): Boolean = !playbackHidden(c) && (!c.isVod || ((!c.logo.isNullOrBlank()||!c.backdrop.isNullOrBlank()) && artworkKey(c) !in failed))
+    fun ok(c: Channel): Boolean = !playbackHidden(c) && (!c.isVod || ((!c.logo.isNullOrBlank()||!c.backdrop.isNullOrBlank()||SourceArtwork.has(c.url)) && artworkKey(c) !in failed))
 
     fun mark(c: Channel) { if (c.isVod && failed.add(artworkKey(c))) {
         version++
@@ -103,6 +103,8 @@ object NoPoster {
         main.postDelayed({if(failed.remove(artworkKey(c)))version++},120_000L)
     } }
     fun markArtworkReady(c:Channel){if(failed.remove(artworkKey(c)))version++}
+    /** New exact source artwork alternatives are a real retry opportunity, not a permanent blacklist. */
+    fun sourceArtworkChanged(){main.post{failed.clear();version++}}
 }
 
 fun List<Channel>.withPosters(): List<Channel> = if (all(NoPoster::ok)) this else filter(NoPoster::ok)
