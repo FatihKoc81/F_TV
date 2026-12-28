@@ -81,6 +81,7 @@ fun SettingsScreen(vm: MainViewModel, openDubSettings: () -> Unit, openHelp: () 
                     "parental" -> parentalItems(vm)
                     else -> {
                         item { SettingRow(Icons.Rounded.SystemUpdate, "Güncelleme", "Sürüm v${Updater.currentName} · denetle") { vm.checkUpdate() } }
+                        item { SettingRow(Icons.Rounded.Info, "Katalog ses denetimi", "${vm.audioDiagnostic} · ${vm.playlists.size} liste") { vm.startAudioRecovery() } }
                         item { SettingRow(Icons.Rounded.ViewList, "Listeler ve hesaplar", "M3U listeleri ve IPTV (Xtream) hesapları") { vm.settingsOpen = false; vm.selectTab(Tab.LISTS) } }
                         // Türkçe dublaj tek düğmeyle açılır/kapanır; kapalıyken uygulamada dublaj düğmesi görünmez (sahip 2026-12-12; 2026-12-14: Listeler ve hesaplar'ın altında)
                         item { SettingRow(if (vm.dubEnabled) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
