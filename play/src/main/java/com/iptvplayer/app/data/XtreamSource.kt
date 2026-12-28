@@ -191,10 +191,25 @@ object XtreamSource {
         return (0 until c.length()).associate { c.getJSONObject(it).let { o -> o.optString("category_id") to o.optString("category_name") } }
     }
 
-    private fun metadataLanguage(o: JSONObject, group: String): String? =
-        TurkishBrowse.providerLanguage(listOf("audio_language", "audio_languages", "language", "original_language")
-            .map { o.optString(it) }.filter { it.isNotBlank() && it != "null" }.joinToString(",").ifBlank { null },
-            o.optString("name"), group)
+    // Only audio/language fields: never infer sound from localized titles, subtitles or country.
+    private fun languageValues(value: Any?): List<String> = when (value) {
+        is String -> listOf(value)
+        is JSONArray -> (0 until value.length()).flatMap { languageValues(value.opt(it)) }
+        is JSONObject -> listOf("language", "lang", "code", "iso_639_1", "iso_639_2", "audio_language")
+            .flatMap { languageValues(value.opt(it)) } +
+            languageValues(value.optJSONObject("tags")?.opt("language"))
+        else -> emptyList()
+    }
+
+    private fun metadataLanguage(o: JSONObject, group: String): String? {
+        val keys = listOf("audio_language", "audio_languages", "audio_tracks", "audio")
+        fun fields(names: List<String>) = (names.flatMap { languageValues(o.opt(it)) } +
+            names.flatMap { languageValues(o.optJSONObject("info")?.opt(it)) })
+            .filter { it.isNotBlank() && it != "null" }
+        val fields = fields(keys).ifEmpty { fields(listOf("language", "original_language")) }
+        return TurkishBrowse.providerLanguage(fields.filter { it.isNotBlank() && it != "null" }
+            .joinToString(",").ifBlank { null }, o.optString("name"), group)
+    }
 
     private fun clean(s: String) = s.replace('"', '\'').replace(',', '‚').replace('\n', ' ').trim()
 
