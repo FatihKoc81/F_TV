@@ -1371,6 +1371,12 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         val server=java.net.ServerSocket(0,50,java.net.InetAddress.getByName("127.0.0.1"))
         val base="http://127.0.0.1:${server.localPort}"
         val user="auto-test-user";val pass="auto-test-pass"
+        fun saveShot(name:String) {
+            if(targetContext.packageManager.hasSystemFeature("android.software.leanback"))screenshotEvidence(name,scene())
+            else requireNotNull(uiAutomation.takeScreenshot()).let{bitmap->
+                try{File(requireNotNull(targetContext.getExternalFilesDir("ftv-evidence")),"ftv-fixture-$name.png").outputStream().use{check(bitmap.compress(Bitmap.CompressFormat.PNG,100,it))}}finally{bitmap.recycle()}
+            }
+        }
         val count=java.util.concurrent.atomic.AtomicInteger()
         val media=java.util.concurrent.atomic.AtomicInteger()
         val enabled=java.util.concurrent.atomic.AtomicBoolean(false)
@@ -1423,7 +1429,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             check(count.get()>0){"No automatic provider metadata requests after cold launch"}
             check(tagged()["ftv_audio_check"]!=null){"No recovery button in zero-verified screen"}
             check(store.channelsNow(store.playlists().single{it.id==id}).none(com.iptvplayer.app.data.TurkishBrowse::verified)){"Subtitle/original metadata fabricated Turkish audio"}
-            screenshotEvidence("381-automatic-start",scene())
+            saveShot("381-automatic-start")
             if(targetContext.packageManager.hasSystemFeature("android.software.leanback")){
                 // Focus enters the actual visible primary control from navigation; RIGHT selects the second CTA.
                 repeat(4){if(!scene().focus?.label.orEmpty().contains("Tüm diller")&&!scene().focus?.label.orEmpty().contains("Denetim")&&!scene().focus?.label.orEmpty().contains("Ses bilgilerini"))sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)}
@@ -1460,7 +1466,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             check(visible){"No real rendered verified provider fixture films"}
             check(media.get()==0){"Recovery requested video data"}
             check(count.get()<=144){"Provider budget exceeded"}
-            screenshotEvidence("381-automatic-films",scene())
+            saveShot("381-automatic-films")
             sendStatus(2,Bundle().apply{putString("stream","AUTO381: 1000 stored unknowns, automatic exact metadata requests, genuine synthetic Turkish tracks and art, physical remote activation, visible catalogue, bounded requests; no media.\n")})
         }finally{server.close();executor.shutdownNow();worker.join(1000)}
     }
