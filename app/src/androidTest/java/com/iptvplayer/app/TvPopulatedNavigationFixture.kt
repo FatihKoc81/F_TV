@@ -752,6 +752,9 @@ class TvPopulatedNavigationFixture : Instrumentation() {
 
     /** Observe real grid card semantics and physical D-pad past position 50 for both brands. */
     private fun testTurkishPrefix(activity: MainActivity) {
+        val xtream=com.iptvplayer.app.data.XtreamSource
+        check(xtream.explicitDetailAudio(org.json.JSONObject("""{"info":{"audio":{"0":{"tags":{"language":"eng"}},"1":{"tags":{"language":"tur"}}}}}"""))=="tr")
+        check(xtream.explicitDetailAudio(org.json.JSONObject("""{"info":{"original_language":"tr","subtitles":[{"language":"tr"}]}}"""))==null)
         val raw=ArrayList<Channel>()
         runOnMainSync {
             val vm = ViewModelProvider(activity)[MainViewModel::class.java]
@@ -771,6 +774,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         while(tagged().filterKeys { it.startsWith("ftv_top1000_card_") }.values.none { "TURKISH-SYNTH-" in (it.text+it.desc).joinToString(" ") } && SystemClock.elapsedRealtime()<shelfDeadline) SystemClock.sleep(150)
         val topCards=tagged().filterKeys { it.startsWith("ftv_top1000_card_") }.values
         check(topCards.isNotEmpty() && topCards.all { "TURKISH-SYNTH-" in (it.text+it.desc).joinToString(" ") }) { "Top shelf leaked an unverified language" }
+        screenshotEvidence("380-verified-language-home",scene())
         val shelves=linkedSetOf<String>()
         repeat(5) {
             sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)
