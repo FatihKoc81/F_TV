@@ -1,0 +1,47 @@
+name: F TV Play382 exact signed artifact transfer
+on:
+  push:
+    branches: ['candidate/ftv-play-382-exact-377']
+    paths: ['.github/workflows/ftv-play-382-final-transfer-touch.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  transfer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - name: Exact native gate and original Play package production
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git diff --exit-code 487264a7a5c6692f311890a7622b99b717b504c0 HEAD -- play/src/main play/build.gradle.kts
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/52341685675 --jq .head_sha)" = 487264a7a5c6692f311890a7622b99b717b504c0
+          for i in $(seq 1 100);do
+            gh api repos/$GITHUB_REPOSITORY/actions/runs/52341685675 > run.json
+            if [ "$(jq -r .status run.json)" = completed ];then
+              [ "$(jq -r .conclusion run.json)" = success ];break
+            fi
+            [ "$i" -lt 100 ];sleep 15
+          done
+          gh api 'repos/'"$GITHUB_REPOSITORY"'/actions/runs/52341685675/jobs?per_page=100' | jq -e '.jobs|length==5 and all(.[].conclusion;.=="success")'
+      - uses: actions/download-artifact@v4
+        with: {name: ftv-play-382-touch-signed,path: signed,github-token: "${{ github.token }}",run-id: 52341685675}
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin,java-version: 17}
+      - name: Exact protected Play upload cert and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          expected=$(cut -d' ' -f1 signed/sha256.txt)
+          echo "$expected  signed/F-TV-1.0.382-PLAY.aab" | sha256sum -c
+          keytool -J-Duser.language=en -printcert -jarfile signed/F-TV-1.0.382-PLAY.aab | grep SHA256 | tr -d ':' | grep -Fi 274BF145E8A7F9E4F6C2A9F94B68769449BE9A91BDFB2D7BB34A56BDE7402B8B
+          tag=play-v1.0.382
+          if gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1;then echo 'Existing tag must be reviewed; never overwrite';exit 1;fi
+          gh release create "$tag" signed/F-TV-1.0.382-PLAY.aab signed/sha256.txt --prerelease --latest=false --target 487264a7a5c6692f311890a7622b99b717b504c0 --title 'F TV Play 1.0.382 signed artifact' --notes 'Exact Play ABI and upload certificate. Transfer only, no Play Console change or normal updater change.' -R "$GITHUB_REPOSITORY"
+          gh release download "$tag" -p '*.aab' -D check -R "$GITHUB_REPOSITORY"
+          echo "$expected  check/F-TV-1.0.382-PLAY.aab" | sha256sum -c
