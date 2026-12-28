@@ -49,9 +49,9 @@ for _ in range(9):
             continue
         if "android:id/aerr_close" in text:
             raise SystemExit("Unexpected application ANR during F TV startup: "+text[:1200])
-        if all(x in text for x in ('Ana Sayfa','Filmler','KENDİ YAYINLARIN','En yüksek puanlı 1000 film')):
-            assert 'PARAZİT' not in text and 'Güncellemeleri denetle' not in text
-            print('Fresh install opened the restored original header, empty hero and TOP 1000 layout')
+        if all(x in text for x in ('Ana Sayfa','Filmler','KENDİ YAYINLARIN','IPTV hesabı ekle')):
+            assert 'PARAZİT' not in text and 'Güncellemeleri denetle' not in text and 'En yüksek puanlı 1000 film' not in text
+            print('Fresh install opened the header, truthful empty hero and single IPTV action (no fake TOP 1000 heading)')
             break
     except subprocess.SubprocessError:
         pass
