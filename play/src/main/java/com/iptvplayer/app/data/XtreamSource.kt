@@ -221,6 +221,8 @@ object XtreamSource {
                 is String -> found += v
                 is JSONArray -> for(i in 0 until minOf(v.length(), 128)) tracks(v.opt(i),depth+1)
                 is JSONObject -> {
+                    val type=v.optString("codec_type").ifBlank{v.optString("type")}
+                    if(type.equals("subtitle",true)||type.equals("video",true))return
                     for (key in listOf("language","lang","code","iso_639_1","iso_639_2","audio_language"))
                         if(v.has(key)) found += languageValues(v.opt(key))
                     v.optJSONObject("tags")?.opt("language")?.let { found += languageValues(it) }
