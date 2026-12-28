@@ -319,6 +319,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val m = 25_000.0; val avg = 6.9
         return list.filter { it.score != null && (it.votes ?: 0) >= 10_000 && (it.year ?: MIN_YEAR) >= MIN_YEAR }
             .sortedByDescending { c -> val v = (c.votes ?: 0).toDouble(); v / (v + m) * c.score!! + m / (v + m) * avg }
+            .sortedByDescending { TurkishBrowse.verified(it) }
             .distinctBy { normTitle(it.originalName ?: it.name) + "|" + (it.year ?: 0) }
             .let { ranked -> TurkishBrowse.storageOrder(ranked + byProvider(list, ranked, limit)).take(limit) }
     }
@@ -326,7 +327,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Bilgi listesinde eşleşme azsa sıra boş kalmaz: sağlayıcının puanına göre, puansızlar en sonda. */
     private fun byProvider(list: List<Channel>, best: List<Channel>, limit: Int): List<Channel> {
         val have = best.mapTo(HashSet()) { it.url }
-        return list.filter { it.url !in have && !it.logo.isNullOrBlank() }.distinctBy { normTitle(it.name) + "|" + (it.year ?: 0) }
+        return list.filter { it.url !in have && !it.logo.isNullOrBlank() }.sortedByDescending { TurkishBrowse.verified(it) }.distinctBy { normTitle(it.name) + "|" + (it.year ?: 0) }
             .sortedWith(compareByDescending<Channel> { it.rating ?: 0.0 }.thenByDescending { it.year ?: 0 }).take(limit)
     }
 
@@ -431,7 +432,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             m.values.forEach { l -> l.sortByDescending { it.votes ?: 0 } }
         }
         val lists = playlists.filterNot { it.source.startsWith("archive:") || it.source.startsWith(LiveTv.PREFIX) }
-        val all = lists.flatMap { p -> runCatching { store.channelsNow(p) }.getOrDefault(emptyList()) }
+        val all = TurkishBrowse.bestVersions(lists.flatMap { p -> runCatching { store.channelsNow(p) }.getOrDefault(emptyList()) })
         // M3U ile eklenen hesaplarda "kind" yoktur: adresten anlaşılır (/movie/, /series/, .mp4/.mkv…)
         val vod = all.filter { !it.isSeries && (it.kind == "movie" || (it.kind == null && looksVod(it.url))) }.distinctBy { it.url }
             .map { enrichIptv(tidyIptv(it)) }
@@ -720,7 +721,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (keepHomeRows) {
             // Kayıtlı ana sayfa açıkken (sahip 2026-12-14: "donuyor", sıralar yenilenince en başa atlıyordu) görünen kartlar
             // değişmez: her sıranın kayıtlı kartları önde kalır, yeni gelenler arkaya eklenir ("Tümü" tam listeyi açar)
-            fun keep(old: List<Channel>, new: List<Channel>) = (old + new).distinctBy { it.url }
+            fun keep(old: List<Channel>, new: List<Channel>) = TurkishBrowse.mergeFresh(old, new)
+            topFilms = keep(topFilms, b.top)
+            homeFilms = keep(homeFilms, b.home)
+            homeSeries = keep(homeSeries, b.allSeries.take(30))
             val byName = genres.toMap()
             homeGenres = homeGenres.map { (g, l) -> g to keep(l, byName[g].orEmpty()) } + genres.filter { (g, _) -> homeGenres.none { it.first == g } }
             steamyFilms = keep(steamyFilms, steamyBase + adultVod); freeSeries = keep(freeSeries, b.freeSeries)
@@ -735,7 +739,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun interleave(a: List<Channel>, b: List<Channel>): List<Channel> {
         val out = ArrayList<Channel>(a.size + b.size)
         for (i in 0 until maxOf(a.size, b.size)) { a.getOrNull(i)?.let(out::add); b.getOrNull(i)?.let(out::add) }
-        return out.distinctBy(::titleKey)
+        val best = LinkedHashMap<String, Channel>()
+        for (c in out) {
+            val key = titleKey(c)
+            val old = best[key]
+            if (old == null || (!TurkishBrowse.verified(old) && TurkishBrowse.verified(c))) best[key] = c
+        }
+        return best.values.toList()
     }
 
     /** Aynı içerik farklı kaynaklarda: ad (küçük harf, yalnız harf/rakam) + yıl + film/dizi. */
@@ -940,6 +950,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 ensureActive()
                 homeSnapshotShown = false
                 composeCatalogNow(); saveHomeSnapshot(); keepHomeRows = true
+                // Show cached catalogue immediately; refresh language evidence separately.
+                val recovery = playlists.toList()
+                viewModelScope.launch {
+                    for (p in recovery) {
+                        val changed = withContext(Dispatchers.IO) { runCatching { store.recoverAudioEvidence(p) }.getOrDefault(false) }
+                        if (!changed || playlists.none { it.id == p.id && it.updatedAt == p.updatedAt }) continue
+                        reloadIptvCatalog()
+                        catalogJob?.join()
+                    }
+                }
                 if (failed) message = "Listelerin içeriği hazırlanamadı."
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
               catch (_: Exception) { message = "Listelerin içeriği hazırlanamadı." }
