@@ -36,11 +36,13 @@ class TvPopulatedNavigationFixture : Instrumentation() {
     private var focused365 = false
     private var broad366 = false
     private var edge367 = false
+    private var player377 = false
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         focused365 = arguments?.getString("focused365") == "1"
         broad366 = arguments?.getString("broad366") == "1"
         edge367 = arguments?.getString("edge367") == "1"
+        player377=arguments?.getString("player377")=="1"
         start()
     }
 
@@ -1267,8 +1269,52 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         }
     }
 
+    /** Exact 377 binary, synthetic local video only, physical screenshots of both real player modes. */
+    private fun capturePlayer377(){
+        val activity=startActivitySync(Intent(targetContext,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        runningActivity=activity
+        val playerClass=com.iptvplayer.app.player.PlayerActivity::class.java
+        val media=context.assets.open("fixture-silent.mp4").use{it.readBytes()}
+        FixtureProvider(media).use{provider->
+            val x=com.iptvplayer.app.data.XtreamSource
+            val source=x.encode(provider.base,provider.user,provider.pass,httpApproved=true)
+            val valid=com.iptvplayer.app.data.M3uParser.parse(x.buildM3u(source)).single{it.name=="Synthetic Film"}
+            val playerField=playerClass.getDeclaredField("player").apply{isAccessible=true}
+            val controlField=playerClass.getDeclaredField("cs").apply{isAccessible=true}
+            for(episode in listOf(false,true)){
+                val queue=(1..3).map{i->valid.copy(
+                    name=if(episode)"Örnek dizi · $i. Bölüm" else "Örnek film $i",
+                    group=if(episode)"Bölümler"else"Aksiyon",
+                    url=valid.url+"?fixture=$i",kind="movie")}
+                val monitor=addMonitor(playerClass.name,null,false)
+                runOnMainSync{com.iptvplayer.app.player.PlayerActivity.start(activity,queue,1)}
+                val player=waitForMonitorWithTimeout(monitor,10000)?:error("Native player did not launch")
+                removeMonitor(monitor)
+                var ready=false;val deadline=SystemClock.elapsedRealtime()+25_000
+                while(!ready&&SystemClock.elapsedRealtime()<deadline){
+                    runOnMainSync{val p=playerField.get(player) as? androidx.media3.exoplayer.ExoPlayer;ready=p!=null&&p.playbackState==androidx.media3.common.Player.STATE_READY&&p.currentPosition>150}
+                    if(!ready)SystemClock.sleep(150)
+                }
+                check(ready){"Synthetic local playback did not start"}
+                var visible=false
+                runOnMainSync{val cs=controlField.get(player) as com.iptvplayer.app.player.ControlsState
+                    check(cs.isEpisode==episode&&cs.hasPrev&&cs.hasNext);visible=cs.visible}
+                if(!visible)sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+                SystemClock.sleep(300)
+                runOnMainSync{check((controlField.get(player) as com.iptvplayer.app.player.ControlsState).visible)}
+                val shot=requireNotNull(uiAutomation.takeScreenshot())
+                try{check(shot.width==1920&&shot.height==1080);File(requireNotNull(targetContext.getExternalFilesDir("ftv-evidence")),
+                    if(episode)"377-series-player.png"else"377-film-player.png").outputStream().use{check(shot.compress(Bitmap.CompressFormat.PNG,100,it))}}
+                finally{shot.recycle()}
+                sendStatus(2,Bundle().apply{putString("stream","CAPTURE377 ${if(episode)"SERIES"else"FILM"} actual controls and synthetic playback verified.\n")})
+                runOnMainSync{player.finish()};waitForIdleSync();SystemClock.sleep(500)
+            }
+        }
+    }
+
     override fun onStart() {
         try {
+            if(player377){capturePlayer377();finish(Activity.RESULT_OK,Bundle().apply{putString("stream","CAPTURE377 PASSED.\n")});return}
             testSecureInput()
             testLocalXtreamTls()
             testLocalXtreamHttp()

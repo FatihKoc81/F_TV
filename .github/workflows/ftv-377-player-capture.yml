@@ -1,0 +1,72 @@
+name: Exact Play377 original film and series player native screenshot
+on:
+  push:
+    branches: ['evidence/ftv-377-player']
+    paths: ['.github/workflows/ftv-377-player-capture.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  capture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: 17}
+      - uses: android-actions/setup-android@v3
+        with: {packages: 'platform-tools platforms;android-36 build-tools;35.0.0'}
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Confirm original binary lineage
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git diff --exit-code 3890793840726f4b8192929d8781449282cc8a06 HEAD -- play/src/main play/build.gradle.kts
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/51936145342 --jq .head_sha)" = 3890793840726f4b8192929d8781449282cc8a06
+      - uses: actions/download-artifact@v4
+        with: {name: play-test-apk, path: original, github-token: "${{ github.token }}", run-id: 51936145342}
+      - name: Test-only fixture and same temporary signer
+        run: |
+          set -euo pipefail
+          mkdir -p play/src/androidTest/assets
+          command -v ffmpeg >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg; }
+          ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=640x360:rate=15 -t 125 -an -c:v libx264 -pix_fmt yuv420p -movflags +faststart play/src/androidTest/assets/fixture-silent.mp4
+          bash ./gradlew --max-workers=2 -p play assembleDebugAndroidTest
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          keytool -genkeypair -storetype PKCS12 -keystore /tmp/fixture-only.p12 -storepass fixture-only -keypass fixture-only -alias fixture -dname CN=CaptureFixture -keyalg RSA -keysize 2048 -validity 2
+          mkdir candidate
+          "$BT/apksigner" sign --ks /tmp/fixture-only.p12 --ks-pass pass:fixture-only --key-pass pass:fixture-only --out candidate/app.apk original/debug/*.apk
+          "$BT/apksigner" sign --ks /tmp/fixture-only.p12 --ks-pass pass:fixture-only --key-pass pass:fixture-only --out candidate/test.apk play/build/outputs/apk/androidTest/debug/*.apk
+          "$BT/aapt" dump badging candidate/app.apk | grep -F "package: name='com.fatihkoc.ftvplayer' versionCode='377'"
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 31
+          target: android-tv
+          arch: x86
+          profile: tv_1080p
+          emulator-boot-timeout: 600
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save
+          script: |
+            mkdir -p evidence
+            adb shell wm size 1920x1080
+            adb shell wm density 240
+            adb shell wm dismiss-keyguard
+            adb shell cmd connectivity airplane-mode enable
+            adb shell svc wifi disable
+            adb install candidate/app.apk
+            adb install candidate/test.apk
+            adb shell am instrument -w -e player377 1 com.fatihkoc.ftvplayer.test/com.iptvplayer.app.TvPopulatedNavigationFixture | tee evidence/result.txt
+            for type in film series;do adb pull /sdcard/Android/data/com.fatihkoc.ftvplayer/files/ftv-evidence/377-$type-player.png evidence/377-$type-player.png || true;done
+            grep -F 'CAPTURE377 PASSED' evidence/result.txt
+            test -s evidence/377-film-player.png
+            test -s evidence/377-series-player.png
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: exact-377-player-screens, path: evidence/, if-no-files-found: warn}
