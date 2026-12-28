@@ -599,7 +599,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
     val heroHasFocus = remember { mutableStateOf(false) }
     // İBRAHİM kilidi (sahip 2026-12-15): ekrana çizilen sıralarda da Aksiyon'un ilk kartı Eşref Tek (F TV'de değişiklik yok)
     val posterVersion = NoPoster.version
-    val topHasTurkish = remember(vm.topFilms, posterVersion, wide, kind) { if (wide && kind == Tab.HOME) vm.topFilms.any { TurkishBrowse.verified(it) && NoPoster.ok(it) && it.backdrop != null } else vm.topFilms.anyTurkishPoster() }
+    val topHasTurkish = remember(vm.topFilms, posterVersion, wide, kind) { if (wide && kind == Tab.HOME) vm.topFilms.any { TurkishBrowse.verified(it) && NoPoster.ok(it) } else vm.topFilms.anyTurkishPoster() }
     val pinCatalog = remember(vm.allSeries, vm.allFilms) { vm.pinCatalog() }
     val pinnedGenres = remember(kind, vm.homeGenres, vm.allSeries, vm.allFilms, posterVersion) {
         if (kind == Tab.HOME) com.iptvplayer.app.Brand.pinRows(vm.homeGenres, pinCatalog) else vm.homeGenres
@@ -1523,7 +1523,7 @@ private fun TopWideRow(list: List<Channel>, pad: Dp, rowHeight: Dp, firstFocus: 
     val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
     val pv = NoPoster.version
     val eligible = remember(list) { TurkishBrowse.verifiedOnly(list) }
-    val good = remember(eligible, pv) { eligible.withPosters().filter { it.backdrop != null }.take(ROW_LIMIT) }
+    val good = remember(eligible, pv) { eligible.withPosters().let { l -> l.filter { it.backdrop != null } + l.filter { it.backdrop == null } }.take(ROW_LIMIT) }
     var focusedCardKey by remember { mutableStateOf<String?>(null) }
     val shown = keepSelected(good, eligible) { focusedCardKey }
     val geometry = topStripGeometry(screenW)
