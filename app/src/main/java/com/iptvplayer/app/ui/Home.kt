@@ -542,7 +542,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
         when (kind) {
             Tab.SERIES -> vm.freeSeries.take(8).ifEmpty { vm.allSeries.take(6) }
             Tab.FILMS -> vm.allFilms.drop(3).take(6)
-            else -> (vm.topFilms.filter { (it.year ?: 0) >= HERO_MIN_YEAR }.take(20).filter { it.backdrop != null }.shuffled().take(6) + vm.homeFilms.filter { (it.year ?: 0) >= HERO_MIN_YEAR }.take(8).shuffled()).distinctBy { it.url }.take(8)
+            else -> (vm.topFilms.filter { (it.year ?: 0) >= HERO_MIN_YEAR }.take(20).filter { it.backdrop != null }.shuffled().take(6) + vm.homeFilms.filter { (it.year ?: 0) >= HERO_MIN_YEAR }.take(8).shuffled()).distinctBy { it.url }.take(8).ifEmpty { (vm.topFilms + vm.homeFilms + vm.allFilms).withPosters().distinctBy { it.url }.take(8) }
         }.let { l -> l.filter { (it.year ?: 0) >= HERO_MIN_YEAR }.ifEmpty { l } } // ön gösterimde 2000 öncesi film yok (sahip 2026-12-15)
             .let { l -> (if (wide) l.filter { it.backdrop != null } else emptyList()).ifEmpty { l.filter { it.logo != null } }.ifEmpty { l } }
             .withPosters() // boş çıkan film büyük ekranda da görünmez (sahip 2026-12-19)
@@ -896,7 +896,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
     fun handoffPopulatedHero(): Boolean {
         if (!wide || !heroHasFocus.value) return false
         val firstKey = if (kind == Tab.SERIES) (if (vm.update != null) "update_card" else firstSeriesKey ?: return false)
-            else if (vm.topFilms.size >= 10) "browse_top_films" else return false
+            else if (vm.topFilms.isNotEmpty()) "browse_top_films" else return false
         userMoved.value = true
         if (verticalJob?.isActive == true && intendedKey == firstKey) return true
         verticalEpoch++
@@ -912,7 +912,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
         }
         return true
     }
-    androidx.compose.runtime.DisposableEffect(listState, wide, kind, firstSeriesKey, vm.topFilms.size >= 10, vm.update != null) {
+    androidx.compose.runtime.DisposableEffect(listState, wide, kind, firstSeriesKey, vm.topFilms.isNotEmpty(), vm.update != null) {
         val handler = { handoffPopulatedHero() }
         if (wide) TvFocus.populatedHeroDown = handler
         onDispose { if (TvFocus.populatedHeroDown === handler) TvFocus.populatedHeroDown = null }
@@ -1131,7 +1131,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
             }
         }
         // En yüksek puanlı 1000 film (puana göre sıralı); hemen altında "İzlemeye devam et"
-        if (kind != Tab.SERIES && vm.topFilms.size >= 10) item(key = "browse_top_films") {
+        if (kind != Tab.SERIES && vm.topFilms.isNotEmpty()) item(key = "browse_top_films") {
             Box(Modifier.onFocusChanged {
                 firstRowHasFocus.value = it.hasFocus
                 if (it.hasFocus && !userMoved.value && heroReady.value) scope.launch {
@@ -1166,7 +1166,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
                 }, onRowFocus = { hasFocus -> if (wide) firstRowHasFocus.value = hasFocus },
                 onAll = { vm.openAll("En yüksek puanlı filmler", vm.topFilms) }, onOpen = open) } }
         }
-        if (wide && kind == Tab.HOME && vm.topFilms.size < 10) item {
+        if (wide && kind == Tab.HOME && vm.topFilms.isEmpty()) item {
             EmptyPersonalTopRow(wide && kind == Tab.HOME, pad,
                 (screenH - 4.dp - (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp - 24.dp) / HERO_RATIO_TV - 2.dp - 4.dp).coerceAtLeast(48.dp),
                 focus = rowFocus, up = firstFocus, onReady = { rowReady.value = it },
@@ -1202,7 +1202,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
             // Sevişme ağırlıklı filmler diğer sıralarda yok; hepsi üstten 20. kategoride bir arada (sahip 2026-12-12)
             // İBRAHİM kilidi (sahip 2026-12-15): ekrana çizilen sıralarda da Aksiyon'un ilk kartı Eşref Tek
             val genreRowsShown = pinnedGenres.filter { it.second.size >= 4 && it.second.anyPoster() }
-            val before = (if (vm.topFilms.size >= 10) 1 else 0) + (if (kind == Tab.HOME && recentFilms.isNotEmpty()) 1 else 0)
+            val before = (if (vm.topFilms.isNotEmpty()) 1 else 0) + (if (kind == Tab.HOME && recentFilms.isNotEmpty()) 1 else 0)
             val steamyAt = if (vm.steamyFilms.size >= 4 && vm.steamyFilms.anyPoster()) (STEAMY_ROW - 1 - before).coerceIn(0, genreRowsShown.size) else -1
             genreRowsShown.forEachIndexed { gi, (genre, list) ->
                 if (gi == steamyAt) item(key = "steamy") { trackedRow("steamy", STEAMY_TITLE, vm.steamyFilms) { vm.openAll(STEAMY_TITLE, vm.steamyFilms) } }
@@ -1518,7 +1518,7 @@ private fun TopWideRow(list: List<Channel>, pad: Dp, rowHeight: Dp, firstFocus: 
                        onAll: () -> Unit, onOpen: (Channel) -> Unit) {
     val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
     val pv = NoPoster.version
-    val good = remember(list, pv) { list.withPosters().filter { it.backdrop != null }.distinctBy { it.url }.take(ROW_LIMIT) }
+    val good = remember(list, pv) { list.withPosters().distinctBy { it.url }.take(ROW_LIMIT) }
     var focusedCardKey by remember { mutableStateOf<String?>(null) }
     val shown = keepSelected(good, list) { focusedCardKey }
     val geometry = topStripGeometry(screenW)
