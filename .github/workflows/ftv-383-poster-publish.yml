@@ -1,0 +1,65 @@
+name: F TV 383 isolated verified poster test APK links
+on:
+  push:
+    branches: ['candidate/ftv-383-poster']
+    paths: ['.github/workflows/ftv-383-poster-publish.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0,persist-credentials: false}
+      - name: Exact original signed APK, both 383 native phone and TV plus queue retest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git diff --exit-code 2d8da0d9afad7bc15a7fa83c57de6a2a5f73ce78 HEAD -- app/src/main app/src/ftv app/src/ibrahim app/build.gradle.kts
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/52368193301 --jq .head_sha)" = 2d8da0d9afad7bc15a7fa83c57de6a2a5f73ce78
+          gh api 'repos/'"$GITHUB_REPOSITORY"'/actions/runs/52368193301/jobs?per_page=100' | jq -e '.jobs|any(.[];(.name|contains("tv-320")) and .conclusion=="success") and any(.[];(.name|contains("phone")) and .conclusion=="success") and any(.[];(.name|startswith("build")) and .conclusion=="success")'
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/52369669630 --jq .head_sha)" = 35ea54714fc0f4ca916eb7d44253b4ceb3616511
+          for i in $(seq 1 90);do
+            gh api repos/$GITHUB_REPOSITORY/actions/runs/52369669630 > run.json
+            if [ "$(jq -r .status run.json)" = completed ];then
+              [ "$(jq -r .conclusion run.json)" = success ];break
+            fi
+            [ "$i" -lt 90 ];sleep 15
+          done
+          gh api 'repos/'"$GITHUB_REPOSITORY"'/actions/runs/52369669630/jobs?per_page=100' | jq -e '.jobs|length==2 and all(.[];.conclusion=="success")'
+      - uses: actions/download-artifact@v4
+        with: {name: ftv383-poster-normal-signed-ftv,path: signed,github-token: "${{ github.token }}",run-id: 52368193301}
+      - uses: actions/download-artifact@v4
+        with: {name: ftv383-poster-retest-normal-ftv-tv-240-evidence,path: evidence,github-token: "${{ github.token }}",run-id: 52369669630}
+      - uses: android-actions/setup-android@v3
+        with: {packages: 'platform-tools build-tools;35.0.0'}
+      - name: Validate exact signed artifact and actual native recovery evidence
+        run: |
+          set -euo pipefail
+          echo '7d7ecc3ba6cb68f7b05aa014718605058473cf336727f0b15a15c3f06419a9a9  signed/new.apk' | sha256sum -c
+          test "$(stat -c '%s' signed/new.apk)" = 15542862
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          "$BT/apksigner" verify --print-certs signed/new.apk | grep -Fi "Signer #1 certificate SHA-256 digest: 67f222c237763bc8fcbd29d5ed3c8714b7ac5b8f67b695258b938d725748b604"
+          "$BT/aapt" dump badging signed/new.apk | grep -F "package: name='com.iptvplayer.app' versionCode='383' versionName='1.0.383'"
+          grep -F 'POSTER383 BASELINE REPRODUCED' evidence/baseline.txt
+          grep -F 'POSTER383 EIGHT NATIVE CARDS PAINTED' evidence/recovered.txt
+          grep -F 'RESTORE382 PASSED' evidence/recovered.txt
+          grep -F 'POSTER383 QUEUE PASSED' evidence/queue.txt
+          mkdir release
+          cp signed/new.apk release/F-TV-383-Poster-Test.apk
+          (cd release&&sha256sum *.apk > SHA256SUMS.txt)
+      - name: Isolated prerelease only; stable, updater and Play untouched
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=candidate-poster-recovery-383
+          if gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1;then echo 'Existing release must be reviewed; never overwrite';exit 1;fi
+          gh release create "$tag" release/F-TV-383-Poster-Test.apk release/SHA256SUMS.txt --prerelease --latest=false --target 2d8da0d9afad7bc15a7fa83c57de6a2a5f73ce78 --title 'F TV 1.0.383 – afiş kurtarma testi' --notes 'Yalnız afiş yükleme/kurtarma. 377/382 ekranı, sıralama, oynatıcı ve kayıtlar korunur. Android TV ve telefon native kontrollü kaynak testleri doğrulandı; gerçek kullanıcının fiziksel TV sağlayıcısı ayrıca doğrulanmalı. Mevcut stable/otomatik güncelleme ve Play değiştirilmez.' -R "$GITHUB_REPOSITORY"
+          mkdir check
+          gh release download "$tag" -p '*.apk' -D check -R "$GITHUB_REPOSITORY"
+          cp release/SHA256SUMS.txt check
+          (cd check&&sha256sum -c SHA256SUMS.txt)
