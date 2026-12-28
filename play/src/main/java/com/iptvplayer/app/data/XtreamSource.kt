@@ -206,9 +206,94 @@ object XtreamSource {
         fun fields(names: List<String>) = (names.flatMap { languageValues(o.opt(it)) } +
             names.flatMap { languageValues(o.optJSONObject("info")?.opt(it)) })
             .filter { it.isNotBlank() && it != "null" }
-        val fields = fields(keys).ifEmpty { fields(listOf("language", "original_language")) }
+        val fields = fields(keys).ifEmpty { fields(listOf("language")) }
         return TurkishBrowse.providerLanguage(fields.filter { it.isNotBlank() && it != "null" }
             .joinToString(",").ifBlank { null }, o.optString("name"), group)
+    }
+
+    /** Audio-specific fields from the provider's detail API, never title/translation/subtitle metadata.
+     * Some panels send indexed audio objects or ffprobe-like streams. */
+    internal fun explicitDetailAudio(o: JSONObject): String? {
+        val found = ArrayList<String>()
+        fun tracks(v: Any?, depth: Int = 0) {
+            if (depth > 5) return
+            when (v) {
+                is String -> found += v
+                is JSONArray -> for(i in 0 until minOf(v.length(), 128)) tracks(v.opt(i),depth+1)
+                is JSONObject -> {
+                    for (key in listOf("language","lang","code","iso_639_1","iso_639_2","audio_language"))
+                        if(v.has(key)) found += languageValues(v.opt(key))
+                    v.optJSONObject("tags")?.opt("language")?.let { found += languageValues(it) }
+                    for(key in v.keys().asSequence().take(128))
+                        if(key.all(Char::isDigit) || key in listOf("tracks","languages","streams","audio","audio_tracks"))
+                            tracks(v.opt(key),depth+1)
+                }
+            }
+        }
+        fun scan(container: JSONObject?) {
+            if(container==null)return
+            for(k in listOf("audio_language","audio_languages","audio_tracks","audio")) tracks(container.opt(k))
+            container.optJSONArray("streams")?.let { streams ->
+                for(i in 0 until minOf(streams.length(),128)) streams.optJSONObject(i)?.let { stream ->
+                    if(stream.optString("codec_type").equals("audio",true) || stream.optString("type").equals("audio",true))
+                        tracks(stream)
+                }
+            }
+        }
+        scan(o); for(k in listOf("info","movie_data","metadata","media","media_info","ffprobe")) scan(o.optJSONObject(k))
+        if(found.any(TurkishBrowse::isTurkishLanguage)) return "tr"
+        val known=found.flatMap{it.split(',',';','|','/','+','‚')}.map{it.trim().lowercase(java.util.Locale.ROOT)}
+            .filter { it in setOf("en","eng","english","de","deu","ger","german","fr","fra","fre","french","es","spa","spanish","it","ita","italian","ru","rus","russian","ar","ara","arabic","ja","jpn","ko","kor","zh","zho","chi","pt","por","hi","hin","fa","fas","per","az","aze","nl","nld","dut","pl","pol","el","ell","gre") }
+        return known.distinct().joinToString(",").ifBlank { null }
+    }
+
+    /** Exact saved account and exact ID; metadata endpoint only. No film URL ever opened. */
+    internal fun probeAudio(source:String,c:Channel):String? {
+        if (!isXtream(source)) return null
+        val a=decode(source)
+        val series=c.url.startsWith(SERIES_SCHEME)
+        val id:String
+        if(series) {
+            val rest=c.url.removePrefix(SERIES_SCHEME)
+            val owner=runCatching { decode(PREFIX+rest.substringBeforeLast('/')) }.getOrNull()?:return null
+            if(!same(owner,a))return null
+            id=rest.substringAfterLast('/')
+        } else {
+            val owner=accountFromStreamUrl(c.url)?:return null
+            if(!same(owner,a)||!java.net.URI(c.url).rawPath.contains("/movie/"))return null
+            id=java.net.URI(c.url).rawPath.substringAfterLast('/').substringBefore('.')
+        }
+        if(id.isBlank()||id.length>20||!id.all(Char::isDigit))return null
+        val action=if(series)"get_series_info" else "get_vod_info"
+        val idKey=if(series)"series_id" else "vod_id"
+        val endpoint=URL("${a.base}/player_api.php?username=${enc(a.user)}&password=${enc(a.pass)}&action=$action&$idKey=${enc(id)}")
+        val conn=endpoint.openConnection() as HttpURLConnection
+        try {
+            if(conn is javax.net.ssl.HttpsURLConnection)conn.sslSocketFactory=XtreamHttpsEndpoint.modernFactory()
+            conn.instanceFollowRedirects=false;conn.connectTimeout=5_000;conn.readTimeout=7_000
+            conn.setRequestProperty("User-Agent",USER_AGENT);conn.setRequestProperty("Accept","application/json")
+            val code=conn.responseCode
+            if(isAccessDenied(code))throw AccessDeniedException("Ses bilgisi isteği reddedildi")
+            if(code !in 200..299)throw IOException("Ses bilgisi yanıtı mevcut değil")
+            val out=java.io.ByteArrayOutputStream()
+            conn.inputStream.use { input ->
+                val buf=ByteArray(8192)
+                while(true){val n=input.read(buf);if(n<0)break;if(out.size()+n>2_000_000)throw IOException("Ses bilgisi yanıtı çok büyük");out.write(buf,0,n)}
+            }
+            val detail=JSONObject(out.toString("UTF-8"))
+            // Only explicit series-level audio or all listed episodes with confirmed Turkish audio.
+            explicitDetailAudio(detail)?.let{return it}
+            if(series) {
+                val episodes=detail.optJSONObject("episodes")?:return null
+                var total=0;var turkish=0
+                for(key in episodes.keys().asSequence().take(100)) {
+                    val season=episodes.optJSONArray(key)?:continue
+                    for(i in 0 until season.length()){total++;if(explicitDetailAudio(season.optJSONObject(i)?:continue)=="tr")turkish++}
+                }
+                if(total>0&&total==turkish)return "tr"
+            }
+            return null
+        } finally { conn.disconnect() }
     }
 
     private fun clean(s: String) = s.replace('"', '\'').replace(',', '‚').replace('\n', ' ').trim()
