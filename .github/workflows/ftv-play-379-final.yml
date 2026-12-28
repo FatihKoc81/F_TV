@@ -1,0 +1,104 @@
+name: F TV Play379 exact native artifact phone regression and signing
+on:
+  push:
+    branches: ['candidate/ftv-play-379-turkish-recovery']
+    paths: ['.github/workflows/ftv-play-379-final.yml']
+permissions:
+  contents: read
+  actions: read
+env:
+  ORIGINAL_RUN: '52249772310'
+  ORIGINAL_SHA: '92b35df654a14e511b7d67afc3062cba0a1507e8'
+jobs:
+  phone:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - name: Require exact unchanged source and original passing native gates
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git diff --exit-code "$ORIGINAL_SHA" HEAD -- play/src play/build.gradle.kts play/denetle.py play/imzala.sh
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ORIGINAL_RUN" --jq .head_sha)" = "$ORIGINAL_SHA"
+          for i in $(seq 1 60); do
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ORIGINAL_RUN/jobs?per_page=100" > jobs.json
+            if python3 - <<'PY'
+          import json
+          jobs={j['name']: j for j in json.load(open('jobs.json'))['jobs']}
+          required=['derle','details (tv, 31, android-tv, x86, tv_1080p)','details (phone, 34, google_apis, x86_64, pixel_6)','dene (zipla)','dene (language-240)','dene (language-320)','dene (http)']
+          import sys
+          if any(jobs.get(n,{}).get('conclusion') not in ('success',None) for n in required):
+              raise SystemExit(2)
+          if not all(jobs.get(n,{}).get('conclusion')=='success' for n in required):
+              raise SystemExit(1)
+          assert jobs['dene (telefon)']['conclusion']=='failure'
+          PY
+            then break; else status=$?; test "$status" -eq 1 && [ "$i" -lt 60 ] || exit "$status"; sleep 15; fi
+          done
+      - uses: actions/download-artifact@v4
+        with:
+          name: play-test-apk
+          path: play/build/outputs/apk
+          github-token: ${{ github.token }}
+          run-id: 52249772310
+      - name: Enable emulator KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 3072M
+          emulator-boot-timeout: 600
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save
+          script: bash play/smoke-entry.sh && bash play/smoke-dpad-355.sh
+  sign:
+    needs: phone
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: 17}
+      - uses: actions/download-artifact@v4
+        with:
+          name: play-imzasiz-aab
+          path: unsigned
+          github-token: ${{ github.token }}
+          run-id: 52249772310
+      - name: Verify exact previously trusted signing helper
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --max-time 60 https://raw.githubusercontent.com/FatihKoc81/F_TV/a4db67df4934df9f335a47945067349292d4e3b1/play/imzala.sh -o trusted-sign.sh
+          echo 'dd42e0ea340694fd181f993a265f30b051405ef277f65c8a2a532587dbaaa545  trusted-sign.sh' | sha256sum -c
+      - name: Sign exact native-gated original AAB
+        env:
+          F_TV_PLAY_UPLOAD_P12_B64: ${{ secrets.F_TV_PLAY_UPLOAD_P12_B64 }}
+          F_TV_PLAY_UPLOAD_PASSWORD: ${{ secrets.F_TV_PLAY_UPLOAD_PASSWORD }}
+          FTV_UPLOAD_CERT_SHA256: '274BF145E8A7F9E4F6C2A9F94B68769449BE9A91BDFB2D7BB34A56BDE7402B8B'
+        run: |
+          set +x
+          set -euo pipefail
+          mapfile -t aabs < <(find unsigned -type f -name '*.aab')
+          test "${#aabs[@]}" = 1
+          mkdir -p signed
+          bash trusted-sign.sh "${aabs[0]}" signed/F-TV-1.0.379-PLAY.aab
+          unset F_TV_PLAY_UPLOAD_P12_B64 F_TV_PLAY_UPLOAD_PASSWORD
+          python3 - signed/F-TV-1.0.379-PLAY.aab "${aabs[0]}" <<'PY'
+          import sys,zipfile
+          def payload(path):
+              with zipfile.ZipFile(path) as z:
+                  return {n:z.read(n) for n in z.namelist() if not n.upper().startswith("META-INF/")}
+          assert payload(sys.argv[1])==payload(sys.argv[2])
+          PY
+          keytool -J-Duser.language=en -printcert -jarfile signed/F-TV-1.0.379-PLAY.aab | grep SHA256
+          sha256sum signed/F-TV-1.0.379-PLAY.aab | tee signed/sha256.txt
+          printf '%s\n' "$ORIGINAL_SHA" > signed/source.txt
+      - uses: actions/upload-artifact@v4
+        with: {name: ftv-play-379-signed, path: signed/, if-no-files-found: error, retention-days: 14}
