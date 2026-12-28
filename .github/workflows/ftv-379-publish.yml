@@ -1,0 +1,66 @@
+name: F TV and IBRAHIM 379 verified candidate publication
+on:
+  push:
+    branches: ['candidate/ftv-379-turkish-recovery']
+    paths: ['.github/workflows/ftv-379-publish.yml']
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: ftv-379-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - name: Verify completed exact signed gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git diff --exit-code ddca66097652d4cefa8c1e9d5dd5bf59e0a0e413 HEAD -- app tools gradle build.gradle.kts
+          for i in $(seq 1 60); do
+            gh api repos/$GITHUB_REPOSITORY/actions/runs/52250197822 > run.json
+            [ "$(jq -r .head_sha run.json)" = ddca66097652d4cefa8c1e9d5dd5bf59e0a0e413 ]
+            if [ "$(jq -r .status run.json)" = completed ]; then
+              [ "$(jq -r .conclusion run.json)" = success ]; break
+            fi
+            [ "$i" -lt 60 ]; sleep 15
+          done
+          gh api 'repos/'"$GITHUB_REPOSITORY"'/actions/runs/52250197822/jobs?per_page=100' | jq -e '.jobs | length==6 and all(.[]; .conclusion=="success")'
+      - uses: actions/download-artifact@v4
+        with: {name: ftv-379-verified-signed, path: ftv, github-token: "${{ github.token }}", run-id: 52250197822}
+      - uses: actions/download-artifact@v4
+        with: {name: ibrahim-379-verified-signed, path: ibrahim, github-token: "${{ github.token }}", run-id: 52250197822}
+      - uses: android-actions/setup-android@v3
+        with: {packages: 'platform-tools build-tools;35.0.0'}
+      - name: Verify exact APK certificates and manifests
+        run: |
+          set -euo pipefail
+          mkdir release
+          for flavor in ftv ibrahim; do
+            if [ "$flavor" = ftv ]; then apk=F-TV.apk; pkg=com.iptvplayer.app; else apk=IBRAHIM.apk; pkg=com.iptvplayer.ibrahim; fi
+            expected=$(cut -d' ' -f1 "$flavor/evidence/sha256.txt")
+            echo "$expected  $flavor/$apk" | sha256sum -c
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$flavor/$apk" | grep -Fi 'Signer #1 certificate SHA-256 digest: 67f222c237763bc8fcbd29d5ed3c8714b7ac5b8f67b695258b938d725748b604'
+            "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$flavor/$apk" | grep -F "package: name='$pkg' versionCode='379' versionName='1.0.379'"
+            cp "$flavor/$apk" release/
+          done
+          (cd release && sha256sum *.apk > SHA256SUMS.txt)
+      - name: Publish only separate normal-package candidate, never autoplay or Play
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=candidate-turkish-recovery-379
+          if gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo 'An existing tag must be reviewed; no overwrite.'; exit 1
+          fi
+          gh release create "$tag" release/F-TV.apk release/IBRAHIM.apk release/SHA256SUMS.txt --prerelease --latest=false --target ddca66097652d4cefa8c1e9d5dd5bf59e0a0e413 --title 'F TV / İBRAHİM 1.0.379 bağımsız APK' --notes 'Türkçe ses bilgisi katalog yenilemesinde korunur; gerçek Türkçe ses kanıtı olan içerikler ilk 50 önceliğine alınır. Boş taklit kutular kaldırıldı. Orijinal paket ve imzalar, Android TV yükseltme, dil ve kumanda testleri doğrulandı. Fiziksel TV ve gerçek sağlayıcı kataloğu henüz doğrulanmadı. Normal otomatik güncelleme ve Google Play bu yayınla değiştirilmez.' -R "$GITHUB_REPOSITORY"
+          mkdir check
+          gh release download "$tag" -p '*.apk' -D check -R "$GITHUB_REPOSITORY"
+          cp release/SHA256SUMS.txt check
+          (cd check && sha256sum -c SHA256SUMS.txt)
