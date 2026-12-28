@@ -538,7 +538,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
     val context = LocalContext.current
     val pad = if (wide) 36.dp else 12.dp
     // Ana sayfa: katalog arkada yenilenince büyük film birden değişmesin (önbellekten açılış, sahip 2026-12-14)
-    val heroKey: Any = if (kind == Tab.HOME) Triple(vm.catalogReady, vm.topFilms.any(TurkishBrowse::verified), vm.homeFilms.any(TurkishBrowse::verified)) else (vm.allFilms to vm.allSeries)
+    val heroKey: Any = if (kind == Tab.HOME) Triple(vm.catalogReady, vm.topFilms, vm.homeFilms) else (vm.allFilms to vm.allSeries)
     val heroes = remember(heroKey, kind, NoPoster.version) {
         when (kind) {
             Tab.SERIES -> TurkishBrowse.verifiedOnly(vm.freeSeries).take(8).ifEmpty { TurkishBrowse.verifiedOnly(vm.allSeries).take(6) }
@@ -2842,7 +2842,7 @@ private fun EmptyPersonalHero(wide: Boolean, height: Dp, pad: Dp, focus: FocusRe
         .background(Brush.verticalGradient(listOf(Color(0xFF3A171C), Color(0xFF191316), Color(0xFF0C0C0C))))) {
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()
             .padding(start = if (wide) 48.dp else 16.dp, end = 16.dp, bottom = if (wide) 40.dp else 22.dp)) {
-            Text("F TV", style = if (wide) MaterialTheme.typography.displayMedium else MaterialTheme.typography.headlineMedium,
+            Text(if (loading) "İçerikler yükleniyor" else "Türkçe sesli içerik bulunamadı", style = if (wide) MaterialTheme.typography.displayMedium else MaterialTheme.typography.headlineMedium,
                 color = Color.White, fontWeight = FontWeight.Black, maxLines = 2)
             Spacer(Modifier.height(8.dp))
             Text(if (loading) "İçerikler yükleniyor…" else "Filmleri ve dizileri yükle.", style = MaterialTheme.typography.bodyMedium,
@@ -2855,12 +2855,7 @@ private fun EmptyPersonalHero(wide: Boolean, height: Dp, pad: Dp, focus: FocusRe
                 Text(if (loading) "Yükleniyor…" else "Filmleri ve dizileri yükle")
             }
         }
-        Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            repeat(8) { i ->
-                Box(Modifier.size(7.dp).clip(CircleShape).background(if (i == 0) Accent1 else Color.White.copy(alpha = 0.45f)))
-            }
-        }
+
     }
 }
 
@@ -2868,38 +2863,14 @@ private fun EmptyPersonalHero(wide: Boolean, height: Dp, pad: Dp, focus: FocusRe
 @Composable
 private fun EmptyPersonalTopRow(wide: Boolean, pad: Dp, height: Dp, focus: FocusRequester, up: FocusRequester, onReady: (Boolean) -> Unit, caption: String = "IPTV hesabı ekle", onAdd: () -> Unit) {
     androidx.compose.runtime.DisposableEffect(wide) { onReady(wide); onDispose { onReady(false) } }
-    val shape = RoundedCornerShape(if (wide) 12.dp else 6.dp)
-    if (wide) {
-        val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
-        val geometry = topStripGeometry(screenW)
-        Row(Modifier.fillMaxWidth().padding(vertical = 3.dp).height(height),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(geometry.gap, Alignment.CenterHorizontally)) {
-            repeat(8) { i ->
-                if (i == 0) Box(Modifier.width(geometry.cardWidth).fillMaxHeight().focusRequester(focus)
-                    .focusProperties { this.up = up }.tvCard(outline = false, shape = shape, focusScale = 1f, focusShadow = 0.dp, onClick = onAdd)
-                    .border(1.dp, Accent1, shape).background(SurfaceColor), contentAlignment = Alignment.Center) {
-                    Text(caption, color = Color.White, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-                } else Box(Modifier.width(geometry.cardWidth).fillMaxHeight().clip(shape).background(SurfaceColor)
-                    .border(1.dp, Color.White.copy(alpha = 0.16f), shape))
-            }
-        }
-    } else Column {
-        Row(Modifier.fillMaxWidth().padding(start = pad, end = pad / 2), verticalAlignment = Alignment.CenterVertically) {
-            Text("🔥 En yüksek puanlı 1000 film", modifier = Modifier.weight(1f).padding(vertical = 4.dp),
-                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White)
-            Text("Tümünü Gör  ›", color = Color.White, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.tvCard(outline = false, shape = CircleShape, onClick = onAdd)
-                    .border(1.5.dp, Accent1, CircleShape).background(Color.Black.copy(alpha = 0.3f)).padding(horizontal = 12.dp, vertical = 6.dp))
-        }
-        LazyRow(contentPadding = PaddingValues(start = pad, end = pad, top = 6.dp, bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(6) { i ->
-                Box(Modifier.width(160.dp * 2 / 3).height(160.dp).clip(shape).background(SurfaceColor)) {
-                    Text("${i + 1}", color = Color.White, fontWeight = FontWeight.Black, style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.align(Alignment.TopStart).clip(RoundedCornerShape(topStart = 6.dp, bottomEnd = 8.dp))
-                            .background(Accent1).padding(horizontal = 8.dp, vertical = 3.dp))
-                }
-            }
-        }
+    val shape = RoundedCornerShape(12.dp)
+    Box(Modifier.fillMaxWidth().padding(horizontal = pad, vertical = 8.dp),
+        contentAlignment = Alignment.Center) {
+        Text(caption, color = Color.White, fontWeight = FontWeight.Bold,
+            modifier = Modifier.focusRequester(focus).focusProperties { this.up = up }
+                .tvCard(outline = false, shape = shape, onClick = onAdd)
+                .background(SurfaceColor).border(1.dp, Accent1, shape)
+                .padding(horizontal = 24.dp, vertical = 12.dp))
     }
 }
 
