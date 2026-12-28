@@ -1,6 +1,12 @@
 #!/bin/bash
 set -euo pipefail
 mkdir -p evidence
+# Emulator runner can report boot before Android package manager is responsive.
+for i in $(seq 1 30); do
+    if adb shell cmd package list packages >/dev/null 2>&1 && [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; then break; fi
+    test "$i" -lt 30
+    sleep 2
+done
 if [ "$1" != phone ]; then adb shell wm size 1920x1080; adb shell wm density "$1"; fi
 adb shell wm dismiss-keyguard
 adb shell cmd connectivity airplane-mode disable || true
@@ -24,7 +30,7 @@ cmp evidence/uid-before.txt evidence/uid-after.txt
 cmp evidence/first-before.txt evidence/first-after.txt
 adb shell dumpsys package "$PKG" | grep versionCode=382
 adb shell am instrument -w -e rollback382 1 "$PKG.test/com.iptvplayer.app.TvPopulatedNavigationFixture" | tee evidence/rollback.txt
-for shot in restored-home restored-category; do adb pull /sdcard/Android/data/$PKG/files/ftv-evidence/ftv-fixture-382-$shot.png evidence/382-$shot.png || true; done
+for shot in restored-home restored-category artwork-failure; do adb pull /sdcard/Android/data/$PKG/files/ftv-evidence/ftv-fixture-382-$shot.png evidence/382-$shot.png || true; done
 grep -F 'RESTORE382 PASSED' evidence/rollback.txt
 grep -F 'tiny verified no-TR badge only with unchanged rank' evidence/rollback.txt
 test -s evidence/382-restored-home.png
@@ -33,7 +39,7 @@ adb logcat -d -b crash > evidence/crash.txt
 ! grep -F "Process: $PKG," evidence/crash.txt
 adb shell am force-stop "$PKG"
 adb shell am instrument -w -e player382 1 "$PKG.test/com.iptvplayer.app.TvPopulatedNavigationFixture" | tee evidence/player.txt
-for shot in film-player series-player player-settings film-first-edge film-last-edge series-first-edge series-last-edge missing-control; do adb pull /sdcard/Android/data/$PKG/files/ftv-evidence/382-$shot.png evidence/382-$shot.png || true; done
+for shot in film-player series-player player-settings film-first-edge film-last-edge series-first-edge series-last-edge missing-control report-choice report-result; do adb pull /sdcard/Android/data/$PKG/files/ftv-evidence/382-$shot.png evidence/382-$shot.png || true; done
 grep -F 'PLAYER382 ALL GATES PASSED' evidence/player.txt
 for shot in film-player series-player player-settings; do test -s evidence/382-$shot.png; done
 adb shell am force-stop "$PKG"
