@@ -1,0 +1,77 @@
+name: F TV 381 native TV actual supplied artwork pixel gate
+on:
+  push:
+    branches: ['candidate/ftv-play-381-auto-audio']
+    paths: ['.github/workflows/ftv-play-381-pixels.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  artwork:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0,persist-credentials: false}
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: 17}
+      - uses: android-actions/setup-android@v3
+        with: {packages: 'platform-tools platforms;android-36 build-tools;35.0.0'}
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Exact original production source and available native package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git diff --exit-code df8d86bec5e53e96a8ba1d04763fae949eea35b5 HEAD -- play/src/main play/build.gradle.kts
+          for i in $(seq 1 80); do
+            status=$(gh api repos/$GITHUB_REPOSITORY/actions/runs/52292894240/jobs --jq '.jobs[]|select(.name=="derle")|.conclusion')
+            if [ "$status" = success ]; then break; fi
+            [ "$status" != failure ] && [ "$status" != cancelled ] && [ "$i" -lt 80 ];sleep 15
+          done
+      - uses: actions/download-artifact@v4
+        with: {name: play-test-apk, path: old, github-token: "${{ github.token }}", run-id: 52292894240}
+      - name: Compile phone test only and use a temporary common test signer
+        run: |
+          set -euo pipefail
+          bash ./gradlew --max-workers=2 -p play assembleDebugAndroidTest
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          keytool -genkeypair -storetype PKCS12 -keystore /tmp/fixture-only.p12 -storepass fixture-only -keypass fixture-only -alias fixture -dname CN=PhoneFixture -keyalg RSA -keysize 2048 -validity 2
+          mkdir -p candidate
+          "$BT/apksigner" sign --ks /tmp/fixture-only.p12 --ks-pass pass:fixture-only --key-pass pass:fixture-only --out candidate/ftv.apk old/debug/*.apk
+          "$BT/apksigner" sign --ks /tmp/fixture-only.p12 --ks-pass pass:fixture-only --key-pass pass:fixture-only --out candidate/test.apk play/build/outputs/apk/androidTest/debug/*.apk
+          rm -rf play/build/outputs/apk/debug play/build/outputs/apk/androidTest/debug
+          mkdir -p play/build/outputs/apk/debug play/build/outputs/apk/androidTest/debug
+          cp candidate/ftv.apk play/build/outputs/apk/debug/
+          cp candidate/test.apk play/build/outputs/apk/androidTest/debug/
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 31
+          target: android-tv
+          arch: x86
+          profile: tv_1080p
+          ram-size: 3072M
+          emulator-boot-timeout: 600
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save
+          script: |
+            mkdir -p play-tv-screens
+            adb shell wm size 1920x1080
+            adb shell wm density 240
+            adb shell wm dismiss-keyguard
+            adb shell cmd connectivity airplane-mode disable || true
+            adb shell svc wifi enable || true
+            adb install play/build/outputs/apk/debug/*.apk
+            adb install play/build/outputs/apk/androidTest/debug/*.apk
+            adb shell am instrument -w -e auto381 1 -e pixels381 1 com.fatihkoc.ftvplayer.test/com.iptvplayer.app.TvPopulatedNavigationFixture | tee play-tv-screens/pixels.txt
+            grep -F "AUTO381 ART PIXELS VERIFIED" play-tv-screens/pixels.txt
+            grep -F "AUTO381 PASSED" play-tv-screens/pixels.txt
+            adb pull /sdcard/Android/data/com.fatihkoc.ftvplayer/files/ftv-evidence/ftv-fixture-381-automatic-films.png play-tv-screens/381-art-painted.png
+            test -s play-tv-screens/381-art-painted.png
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: ftv381-tv-art-pixel-evidence,path: play-tv-screens/,if-no-files-found: error}
