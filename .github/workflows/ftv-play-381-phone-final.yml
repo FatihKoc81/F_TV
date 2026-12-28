@@ -1,0 +1,116 @@
+name: F TV 381 native phone recovery retest and exact gated AAB
+on:
+  push:
+    branches: ['candidate/ftv-play-381-auto-audio']
+    paths: ['.github/workflows/ftv-play-381-phone-final.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  phone:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0,persist-credentials: false}
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: 17}
+      - uses: android-actions/setup-android@v3
+        with: {packages: 'platform-tools platforms;android-36 build-tools;35.0.0'}
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Exact original production source and available native package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git diff --exit-code 86b10b5a480ec9a968cb285073121c53d88ae46f HEAD -- play/src/main play/build.gradle.kts
+          for i in $(seq 1 80); do
+            status=$(gh api repos/$GITHUB_REPOSITORY/actions/runs/52290986977/jobs --jq '.jobs[]|select(.name=="derle")|.conclusion')
+            if [ "$status" = success ]; then break; fi
+            [ "$status" != failure ] && [ "$status" != cancelled ] && [ "$i" -lt 80 ];sleep 15
+          done
+      - uses: actions/download-artifact@v4
+        with: {name: play-test-apk, path: old, github-token: "${{ github.token }}", run-id: 52290986977}
+      - name: Compile phone test only and use a temporary common test signer
+        run: |
+          set -euo pipefail
+          bash ./gradlew --max-workers=2 -p play assembleDebugAndroidTest
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          keytool -genkeypair -storetype PKCS12 -keystore /tmp/fixture-only.p12 -storepass fixture-only -keypass fixture-only -alias fixture -dname CN=PhoneFixture -keyalg RSA -keysize 2048 -validity 2
+          mkdir -p candidate
+          "$BT/apksigner" sign --ks /tmp/fixture-only.p12 --ks-pass pass:fixture-only --key-pass pass:fixture-only --out candidate/ftv.apk old/debug/*.apk
+          "$BT/apksigner" sign --ks /tmp/fixture-only.p12 --ks-pass pass:fixture-only --key-pass pass:fixture-only --out candidate/test.apk play/build/outputs/apk/androidTest/debug/*.apk
+          rm -rf play/build/outputs/apk/debug play/build/outputs/apk/androidTest/debug
+          mkdir -p play/build/outputs/apk/debug play/build/outputs/apk/androidTest/debug
+          cp candidate/ftv.apk play/build/outputs/apk/debug/
+          cp candidate/test.apk play/build/outputs/apk/androidTest/debug/
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 3072M
+          emulator-boot-timeout: 600
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save
+          script: bash play/smoke-auto381.sh phone
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: ftv381-phone-retained-evidence,path: play-tv-screens/,if-no-files-found: error}
+  sign:
+    needs: [phone]
+    if: github.repository == 'FatihKoc81/F_TV' && github.ref == 'refs/heads/candidate/ftv-play-381-auto-audio'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: 17}
+      - uses: actions/download-artifact@v4
+        with: {name: play-imzasiz-aab, path: unsigned, github-token: "${{ github.token }}", run-id: 52290986977}
+      - name: Verify original TV native tests and saved config upgrade
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 80); do
+            gh api 'repos/'"$GITHUB_REPOSITORY"'/actions/runs/52290986977/jobs?per_page=100' > jobs.json
+            gh api repos/$GITHUB_REPOSITORY/actions/runs/52291166715 > upgrade.json
+            if jq -e '[.jobs[]|select(.name=="derle" or .name=="dene (auto-tv)" or .name=="dene (language-240)" or .name=="dene (language-320)")]|length==4 and all(.[];.conclusion=="success")' jobs.json >/dev/null && [ "$(jq -r .conclusion upgrade.json)" = success ]; then break;fi
+            [ "$i" -lt 80 ];sleep 15
+          done
+      - name: Verify exact previously trusted signing helper
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --max-time 60 https://raw.githubusercontent.com/FatihKoc81/F_TV/a4db67df4934df9f335a47945067349292d4e3b1/play/imzala.sh -o trusted-sign.sh
+          echo 'dd42e0ea340694fd181f993a265f30b051405ef277f65c8a2a532587dbaaa545  trusted-sign.sh' | sha256sum -c
+      - name: Sign exact native-gated AAB with original Google Play upload signer
+        env:
+          F_TV_PLAY_UPLOAD_P12_B64: ${{ secrets.F_TV_PLAY_UPLOAD_P12_B64 }}
+          F_TV_PLAY_UPLOAD_PASSWORD: ${{ secrets.F_TV_PLAY_UPLOAD_PASSWORD }}
+          FTV_UPLOAD_CERT_SHA256: '274BF145E8A7F9E4F6C2A9F94B68769449BE9A91BDFB2D7BB34A56BDE7402B8B'
+        run: |
+          set +x
+          set -euo pipefail
+          mapfile -t aabs < <(find unsigned -type f -name '*.aab')
+          test "${#aabs[@]}" = 1
+          mkdir -p signed
+          bash trusted-sign.sh "${aabs[0]}" signed/F-TV-1.0.381-PLAY.aab
+          unset F_TV_PLAY_UPLOAD_P12_B64 F_TV_PLAY_UPLOAD_PASSWORD
+          python3 - signed/F-TV-1.0.381-PLAY.aab "${aabs[0]}" <<'PYTHON'
+          import sys,zipfile
+          def payload(path):
+              with zipfile.ZipFile(path) as z:
+                  return {n:z.read(n) for n in z.namelist() if not n.upper().startswith("META-INF/")}
+          assert payload(sys.argv[1]) == payload(sys.argv[2])
+          PYTHON
+          keytool -J-Duser.language=en -printcert -jarfile signed/F-TV-1.0.381-PLAY.aab | grep SHA256
+          sha256sum signed/F-TV-1.0.381-PLAY.aab | tee signed/sha256.txt
+      - uses: actions/upload-artifact@v4
+        with: {name: ftv-play-381-signed, path: signed/, if-no-files-found: error, retention-days: 14}
+
+# Detail-first bounded recovery, explicit audio track evidence.
