@@ -430,6 +430,7 @@ class PlayerActivity : ComponentActivity() {
             // DPAD_CENTER and ENTER activate exactly the focused verdict (same as touch).
             fun showMenu(title:String,items:List<Pair<String,()->Unit>>){
                 val host=this@PlayerActivity
+                val television=host.packageManager.hasSystemFeature("android.software.leanback")
                 val panel=android.widget.LinearLayout(host).apply{
                     orientation=android.widget.LinearLayout.VERTICAL
                     val p=(20*resources.displayMetrics.density).toInt()
@@ -439,7 +440,7 @@ class PlayerActivity : ComponentActivity() {
                     .setNegativeButton("Vazgeç"){_,_->showControls(Zone.BOTTOM)}.create()
                 val buttons=items.map{(label,action)->
                     android.widget.Button(host).apply{
-                        text=label;setAllCaps(false);isFocusable=true;isFocusableInTouchMode=true
+                        text=label;setAllCaps(false);isFocusable=true;isFocusableInTouchMode=television
                         setOnClickListener{dialog.dismiss();action()}
                         setOnKeyListener{_,key,event->
                             if(key==KeyEvent.KEYCODE_DPAD_CENTER||key==KeyEvent.KEYCODE_ENTER||key==KeyEvent.KEYCODE_NUMPAD_ENTER){
@@ -450,7 +451,7 @@ class PlayerActivity : ComponentActivity() {
                         panel.addView(this,android.widget.LinearLayout.LayoutParams(MATCH_PARENT,android.widget.LinearLayout.LayoutParams.WRAP_CONTENT))
                     }
                 }
-                dialog.setOnShowListener{buttons.firstOrNull()?.requestFocus()}
+                dialog.setOnShowListener{if(television)buttons.firstOrNull()?.requestFocus()}
                 dialog.show()
             }
             showMenu("Ayarlar",listOf("Ses bildir" to {
