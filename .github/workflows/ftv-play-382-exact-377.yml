@@ -1,4 +1,4 @@
-name: F TV Play382 exact 377 ordering with passive verified badge
+name: F TV Play382 exact 377 ordering with passive verified badge (whitespace-verified source)
 on:
   push:
     branches: ['candidate/ftv-play-382-exact-377']
