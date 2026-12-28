@@ -105,7 +105,7 @@ class PlaylistStore(private val context: Context) {
         if(now-prefs.getLong(attempt,0)<900_000L){onBatch(false,"Son denetim 15 dakikadan kısa; kayıtlar korunuyor.");return}
         prefs.edit().putLong(attempt,now).apply()
         val cached=withContext(Dispatchers.IO){channelsNow(p)}
-        val candidates=cached.filter { (it.isVod||it.isSeries||it.kind=="movie"||it.url.contains("/movie/")) && !TurkishBrowse.verified(it) && it.language.isNullOrBlank() }
+        val candidates=cached.filter { (it.isVod||it.isSeries||it.kind=="movie"||it.url.contains("/movie/")) && !TurkishBrowse.verified(it) }
         val evidence=readAudioEvidence(p)
         val ledger=File(dir,"${p.id}-audio380-check-${p.updatedAt}.json")
         val checked=runCatching { JSONObject(ledger.readText()) }.getOrElse{JSONObject()}
@@ -121,7 +121,7 @@ class PlaylistStore(private val context: Context) {
         // Existing cached metadata is shown immediately. Refresh M3U metadata only once daily.
         val bulk="audio380-bulk-${p.id}-${p.updatedAt}"
         var bulkStatus=""
-        if(candidates.isNotEmpty() && now-prefs.getLong(bulk,0)>86_400_000L) {
+        if(!isXtream && candidates.isNotEmpty() && now-prefs.getLong(bulk,0)>86_400_000L) {
             prefs.edit().putLong(bulk,now).apply()
             try {
                 val fresh=withContext(Dispatchers.IO){M3uParser.parse(fetch(p.source)).mapNotNull{permittedChannel(it,allowsHttp(p.source))}}
@@ -136,7 +136,7 @@ class PlaylistStore(private val context: Context) {
         if(!isXtream){onBatch(changed,bulkStatus+"M3U listesindeki açık ses bilgileri kullanıldı.");return}
         val hints=Regex("(?iu)(?:\\btr\\b|türk|turk|yerli|dublaj)")
         // Language labels only prioritize probes; they are never a verification signal.
-        val remaining=candidates.filter{c->val k=audioKey(c.url);evidence.optString(k).isBlank()&&now-checked.optLong(k,0)>604_800_000L}
+        val remaining=candidates.filter{c->val k=audioKey(c.url);!TurkishBrowse.isTurkishLanguage(evidence.optString(k))&&now-checked.optLong(k,0)>604_800_000L}
         val groups=remaining.sortedWith(compareByDescending<Channel>{hints.containsMatchIn(it.group)||hints.containsMatchIn(it.name)}.thenByDescending{it.logo!=null}.thenByDescending{it.rating?:0.0})
             .groupBy{it.group}.values.map{it.iterator()}.toMutableList()
         val batch=ArrayList<Channel>()
