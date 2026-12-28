@@ -1387,6 +1387,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                 }finally{bitmap.recycle()}
                 if(painted<150)SystemClock.sleep(250)
             }
+            if(painted<150)save("382-artwork-failure")
             check(artRequests.get()>0&&painted>=150){"Provider artwork did not physically paint: image requests ${artRequests.get()}, pixels $painted"}
             check(actualLabels().any{it.contains("ROLLBACK-382-")}){"Saved synthetic title did not physically render"}
             val evidence=com.iptvplayer.app.data.AudioBadgeEvidence
@@ -1584,7 +1585,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                 if(!focusLabel().contains("Ses bildir"))key(KeyEvent.KEYCODE_DPAD_DOWN)
                 key(KeyEvent.KEYCODE_DPAD_CENTER)
             }else tap("Ses bildir")
-            await("Türkçe ses yok")
+            await("Türkçe ses yok");save("report-choice")
             if(tv){
                 repeat(4){if(!focusLabel().contains("Türkçe ses yok"))key(KeyEvent.KEYCODE_DPAD_DOWN)}
                 if(!focusLabel().contains("Türkçe ses yok"))key(KeyEvent.KEYCODE_DPAD_UP)
@@ -1621,6 +1622,9 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                     gear();save("player-settings")
                     reportMissing()
                     val verdict=com.iptvplayer.app.data.AudioBadgeEvidence
+                    val reportDeadline=SystemClock.elapsedRealtime()+2000
+                    while(verdict.manualVerdict(targetContext,queue[1])!=verdict.MISSING&&SystemClock.elapsedRealtime()<reportDeadline)SystemClock.sleep(100)
+                    save("report-result")
                     check(verdict.manualVerdict(targetContext,queue[1])==verdict.MISSING){"Local audio report not saved"}
                     val k=verdict.key(queue[1].url)
                     check(targetContext.getSharedPreferences("audio_badge_manual_382",0).getString(k,null)==verdict.MISSING)

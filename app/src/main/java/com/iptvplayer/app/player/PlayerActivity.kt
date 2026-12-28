@@ -426,18 +426,45 @@ class PlayerActivity : ComponentActivity() {
             val item=channels.getOrNull(index)?:return
             if(cs.live)return
             cs.touch()
-            android.app.AlertDialog.Builder(this@PlayerActivity).setTitle("Ayarlar").setItems(arrayOf("Ses bildir")){_,_->
+            // Native focusable Buttons, rather than single-choice list rows: Android TV
+            // DPAD_CENTER and ENTER activate exactly the focused verdict (same as touch).
+            fun showMenu(title:String,items:List<Pair<String,()->Unit>>){
+                val host=this@PlayerActivity
+                val panel=android.widget.LinearLayout(host).apply{
+                    orientation=android.widget.LinearLayout.VERTICAL
+                    val p=(20*resources.displayMetrics.density).toInt()
+                    setPadding(p,p/2,p,0)
+                }
+                val dialog=android.app.AlertDialog.Builder(host).setTitle(title).setView(panel)
+                    .setNegativeButton("Vazgeç"){_,_->showControls(Zone.BOTTOM)}.create()
+                val buttons=items.map{(label,action)->
+                    android.widget.Button(host).apply{
+                        text=label;setAllCaps(false);isFocusable=true;isFocusableInTouchMode=true
+                        setOnClickListener{dialog.dismiss();action()}
+                        setOnKeyListener{_,key,event->
+                            if(key==KeyEvent.KEYCODE_DPAD_CENTER||key==KeyEvent.KEYCODE_ENTER||key==KeyEvent.KEYCODE_NUMPAD_ENTER){
+                                if(event.action==KeyEvent.ACTION_UP&&!event.isCanceled)performClick()
+                                true
+                            }else false
+                        }
+                        panel.addView(this,android.widget.LinearLayout.LayoutParams(MATCH_PARENT,android.widget.LinearLayout.LayoutParams.WRAP_CONTENT))
+                    }
+                }
+                dialog.setOnShowListener{buttons.firstOrNull()?.requestFocus()}
+                dialog.show()
+            }
+            showMenu("Ayarlar",listOf("Ses bildir" to {
                 val report=com.iptvplayer.app.data.AudioBadgeEvidence
-                val current=report.manualVerdict(this@PlayerActivity,item)
-                val chosen=when(current){report.PRESENT->0;report.MISSING->1;else->-1}
-                android.app.AlertDialog.Builder(this@PlayerActivity).setTitle("Ses bildir")
-                    .setSingleChoiceItems(arrayOf("Türkçe ses var","Türkçe ses yok"),chosen){dialog,i->
-                        report.setManual(this@PlayerActivity,item,if(i==0)report.PRESENT else report.MISSING)
-                        dialog.dismiss()
-                        showControls(Zone.BOTTOM)
-                        showInfo("Ses bilgisi bu cihazda kaydedildi")
-                    }.setNegativeButton("Vazgeç"){_,_->showControls(Zone.BOTTOM)}.show()
-            }.setNegativeButton("Vazgeç"){_,_->showControls(Zone.BOTTOM)}.show()
+                fun save(value:String){
+                    report.setManual(this@PlayerActivity,item,value)
+                    showControls(Zone.BOTTOM)
+                    showInfo("Ses bilgisi bu cihazda kaydedildi")
+                }
+                showMenu("Ses bildir",listOf(
+                    "Türkçe ses var" to {save(report.PRESENT)},
+                    "Türkçe ses yok" to {save(report.MISSING)}
+                ))
+            }))
         }
         override fun tracks() {
             val p = player ?: return
