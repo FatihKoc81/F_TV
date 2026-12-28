@@ -481,7 +481,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             m.values.forEach { l -> l.sortByDescending { it.votes ?: 0 } }
         }
-        val all = read()
+        val all = TurkishBrowse.bestVersions(read())
         // M3U ile eklenen hesaplarda "kind" yoktur: adresten anlaşılır (/movie/, /series/, .mp4/.mkv…)
         val vod = all.filter { !it.isSeries && (it.kind == "movie" || (it.kind == null && looksVod(it.url))) }.distinctBy { it.url }
             .map { enrichIptv(tidyIptv(it)) }
@@ -765,12 +765,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             // Kayıtlı ana sayfa açıkken (sahip 2026-12-14: "donuyor", sıralar yenilenince en başa atlıyordu) görünen kartlar
             // değişmez: her sıranın kayıtlı kartları önde kalır, yeni gelenler arkaya eklenir ("Tümü" tam listeyi açar)
             // Aynı kartın yeni kaydı kullanılır: eski kayıtta yedek afiş yoktur (1.0.377)
-            fun keep(old: List<Channel>, new: List<Channel>): List<Channel> {
-                val spare = HashMap<String, String>()
-                for (c in new) c.logoAlt?.let { spare[c.url] = it }
-                val kept = if (spare.isEmpty()) old else old.map { c -> if (c.logoAlt == null) spare[c.url]?.let { c.copy(logoAlt = it) } ?: c else c }
-                return (kept + new).distinctBy { it.url }
-            }
+            fun keep(old: List<Channel>, new: List<Channel>) = TurkishBrowse.mergeFresh(old,new)
+            topFilms = keep(topFilms, b.top)
+            homeFilms = keep(homeFilms, b.home)
+            homeSeries = keep(homeSeries, b.allSeries.take(30))
             val byName = genres.toMap()
             homeGenres = homeGenres.map { (g, l) ->
                 // Prior İBRAHİM builds put a synthetic fallback in the cached action row,
@@ -797,7 +795,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun interleave(a: List<Channel>, b: List<Channel>): List<Channel> {
         val out = ArrayList<Channel>(a.size + b.size)
         for (i in 0 until maxOf(a.size, b.size)) { a.getOrNull(i)?.let(out::add); b.getOrNull(i)?.let(out::add) }
-        return out.distinctBy(::titleKey)
+        val best = LinkedHashMap<String, Channel>()
+        for (c in out) {
+            val key = titleKey(c); val old = best[key]
+            if (old == null || (!TurkishBrowse.verified(old) && TurkishBrowse.verified(c))) best[key] = c
+        }
+        return best.values.toList()
     }
 
     /** Aynı içerik farklı kaynaklarda: ad (küçük harf, yalnız harf/rakam) + yıl + film/dizi. */
@@ -1037,6 +1040,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 catalogReady = true
                 if (!inTime) { iptv.await(); composeCatalogNow(); saveHomeSnapshot(); catalogTimedOut = false; keepHomeRows = true }
                 composeCatalogNow()
+                val recovery = iptvLists().toList()
+                viewModelScope.launch {
+                    for (p in recovery) {
+                        val changed = withContext(Dispatchers.IO) { runCatching { store.recoverAudioEvidence(p) }.getOrDefault(false) }
+                        if (changed && playlists.any { it.id == p.id && it.updatedAt == p.updatedAt }) {
+                            withContext(lowPrio) { loadIptvCatalog() }
+                            composeCatalogNow()
+                            saveHomeSnapshot()
+                        }
+                    }
+                }
             } catch (e: Exception) {
                 message = "Katalog yüklenemedi: ${e.message}"
             } finally {
