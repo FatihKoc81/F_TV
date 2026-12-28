@@ -21,7 +21,7 @@ grep -m1 firstInstallTime evidence/package-after.txt > evidence/first-after.txt
 grep -m1 userId= evidence/package-after.txt > evidence/uid-after.txt
 cmp evidence/first-before.txt evidence/first-after.txt
 cmp evidence/uid-before.txt evidence/uid-after.txt
-adb shell dumpsys package "$PKG" | grep versionCode=378 > evidence/version.txt
+adb shell dumpsys package "$PKG" | grep versionCode=${VERSION} > evidence/version.txt
 adb shell am force-stop "$PKG"
 adb logcat -c
 if [ "$MODE" = language ]; then
