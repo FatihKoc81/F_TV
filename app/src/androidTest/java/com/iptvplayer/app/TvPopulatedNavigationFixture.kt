@@ -753,8 +753,10 @@ class TvPopulatedNavigationFixture : Instrumentation() {
     /** Observe real grid card semantics and physical D-pad past position 50 for both brands. */
     private fun testTurkishPrefix(activity: MainActivity) {
         val xtream=com.iptvplayer.app.data.XtreamSource
-        check(xtream.explicitDetailAudio(org.json.JSONObject("""{"info":{"audio":{"0":{"tags":{"language":"eng"}},"1":{"tags":{"language":"tur"}}}}}"""))=="tr")
-        check(xtream.explicitDetailAudio(org.json.JSONObject("""{"info":{"original_language":"tr","subtitles":[{"language":"tr"}]}}"""))==null)
+        val audioMethod=xtream.javaClass.methods.single { it.name.startsWith("explicitDetailAudio") && it.parameterTypes.contentEquals(arrayOf(org.json.JSONObject::class.java)) }
+        fun explicitDetailAudio(o:org.json.JSONObject)=audioMethod.invoke(xtream,o) as String?
+        check(explicitDetailAudio(org.json.JSONObject("""{"info":{"audio":{"0":{"tags":{"language":"eng"}},"1":{"tags":{"language":"tur"}}}}}"""))=="tr")
+        check(explicitDetailAudio(org.json.JSONObject("""{"info":{"original_language":"tr","subtitles":[{"language":"tr"}]}}"""))==null)
         val raw=ArrayList<Channel>()
         runOnMainSync {
             val vm = ViewModelProvider(activity)[MainViewModel::class.java]
