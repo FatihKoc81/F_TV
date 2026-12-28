@@ -595,6 +595,16 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                     url="https://fixture.invalid/turkish/$i.mp4", language=if(tr) "tr" else if(i%4==0) "en" else null,
                     group="Dram", genres=listOf("Dram"), views=(1000-i).toLong())
             }
+            val stale = raw.map { it.copy(language = null) }
+            val browse = com.iptvplayer.app.data.TurkishBrowse
+            check(browse.verifiedOnly(stale).isEmpty())
+            val restored = browse.mergeFresh(stale, raw)
+            check(browse.verifiedOnly(restored).size == 60)
+            check(browse.defaultOrder(restored).take(50).all(browse::verified))
+            check(browse.defaultOrder(restored.filterNot { it.language == "tr" && it.name.endsWith("1") }).take(50).all(browse::verified))
+            check(browse.isTurkishLanguage("[\"en\",\"tr\"]"))
+            check(!browse.isTurkishLanguage("[\"en\",\"de\"]"))
+            check(browse.verifiedOnly(listOf(stale[1],raw[1])).single().language == "tr")
             // Every default shelf is given the same deliberately mixed-language
             // source; do not let a named category rely on UI translation.
             state<List<Channel>>(vm,"topFilms").value=raw
