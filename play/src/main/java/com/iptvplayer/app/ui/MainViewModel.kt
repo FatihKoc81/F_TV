@@ -328,7 +328,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun byProvider(list: List<Channel>, best: List<Channel>, limit: Int): List<Channel> {
         val have = best.mapTo(HashSet()) { it.url }
         return list.filter { it.url !in have && !it.logo.isNullOrBlank() }.sortedByDescending { TurkishBrowse.verified(it) }.distinctBy { normTitle(it.name) + "|" + (it.year ?: 0) }
-            .sortedWith(compareByDescending<Channel> { it.rating ?: 0.0 }.thenByDescending { it.year ?: 0 }).take(limit)
+            .sortedWith(compareByDescending<Channel> { TurkishBrowse.verified(it) }.thenByDescending { it.rating ?: 0.0 }.thenByDescending { it.year ?: 0 }).take(limit)
     }
 
     private fun bayesRating(c: Channel): Double {
@@ -616,7 +616,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             name = m.name, originalName = m.originalName ?: c.name, year = m.year ?: c.year,
             score = m.score, votes = m.votes, genres = m.genres.ifEmpty { c.genres },
             backdrop = m.backdrop ?: c.backdrop, description = m.description ?: c.description,
-            logo = m.logo ?: c.logo, cast = m.cast.ifEmpty { c.cast }, directors = m.directors.ifEmpty { c.directors }, runtime = m.runtime ?: c.runtime,
+            logo = c.logo ?: m.logo, cast = m.cast.ifEmpty { c.cast }, directors = m.directors.ifEmpty { c.directors }, runtime = m.runtime ?: c.runtime,
         )
     }
 
@@ -645,7 +645,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             before?.cancelAndJoin() // eski listelerle hesaplanan ana sayfa yenisinin üstüne yazılmasın
             // Listeler değişti: kayıtlı ana sayfa ve yerinde tutulan eski kartlar bırakılır
             homeSnapshotShown = false; keepHomeRows = false; catalogTimedOut = false; browseLoading = true
-            try { withContext(lowPrio) { loadIptvCatalog() }; composeCatalogNow(); saveHomeSnapshot() }
+            try { withContext(lowPrio) { loadIptvCatalog() }; composeCatalogNow(); saveHomeSnapshot(); startAudioRecovery() }
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (_: Exception) { message = "Listelerin içeriği hazırlanamadı." }
             finally { browseLoading = false; catalogReady = true }
@@ -950,20 +950,38 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 ensureActive()
                 homeSnapshotShown = false
                 composeCatalogNow(); saveHomeSnapshot(); keepHomeRows = true
-                // Show cached catalogue immediately; refresh language evidence separately.
-                val recovery = playlists.toList()
-                viewModelScope.launch {
-                    for (p in recovery) {
-                        val changed = withContext(Dispatchers.IO) { runCatching { store.recoverAudioEvidence(p) }.getOrDefault(false) }
-                        if (!changed || playlists.none { it.id == p.id && it.updatedAt == p.updatedAt }) continue
-                        reloadIptvCatalog()
-                        catalogJob?.join()
-                    }
-                }
+                startAudioRecovery()
                 if (failed) message = "Listelerin içeriği hazırlanamadı."
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
               catch (_: Exception) { message = "Listelerin içeriği hazırlanamadı." }
             finally { homeSnapshotShown = false; catalogTimedOut = false; browseLoading = false; catalogReady = true }
+        }
+    }
+
+    var audioDiagnostic by mutableStateOf("Ses bilgisi henüz denetlenmedi."); private set
+    var audioChecking by mutableStateOf(false); private set
+    private var audioRecoveryJob: kotlinx.coroutines.Job? = null
+    fun startAudioRecovery() {
+        if(audioRecoveryJob?.isActive==true || playlists.isEmpty()) return
+        val recovery=playlists.toList()
+        audioRecoveryJob=viewModelScope.launch {
+            audioChecking=true
+            try {
+                for(p in recovery) {
+                    withContext(Dispatchers.IO) {
+                        store.recoverAudioEvidence(p){changed,status->
+                            withContext(Dispatchers.Main) {
+                                audioDiagnostic=status+" · "+java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date())
+                                if(changed&&playlists.any{it.id==p.id&&it.updatedAt==p.updatedAt}){
+                                    reloadIptvCatalog();catalogJob?.join()
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch(e:kotlinx.coroutines.CancellationException){throw e}
+              catch(e:Exception){audioDiagnostic="Ses bilgisi denetlenemedi; kayıtlı katalog korundu."}
+            finally{audioChecking=false}
         }
     }
 
