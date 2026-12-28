@@ -545,7 +545,10 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
             else -> (vm.topFilms.filter { (it.year ?: 0) >= HERO_MIN_YEAR }.take(20).filter { it.backdrop != null }.shuffled().take(6) + vm.homeFilms.filter { (it.year ?: 0) >= HERO_MIN_YEAR }.take(8).shuffled()).distinctBy { it.url }.take(8).ifEmpty { (vm.topFilms + vm.homeFilms + vm.allFilms).withPosters().distinctBy { it.url }.take(8) }
         }.let { l -> l.filter { (it.year ?: 0) >= HERO_MIN_YEAR }.ifEmpty { l } } // ön gösterimde 2000 öncesi film yok (sahip 2026-12-15)
             .let { l -> (if (wide) l.filter { it.backdrop != null } else emptyList()).ifEmpty { l.filter { it.logo != null } }.ifEmpty { l } }
-            .withPosters() // boş çıkan film büyük ekranda da görünmez (sahip 2026-12-19)
+            .withPosters().ifEmpty {
+                if (kind == Tab.SERIES) vm.allSeries.withPosters().take(8)
+                else (vm.topFilms + vm.homeFilms + vm.allFilms).withPosters().distinctBy { it.url }.take(8)
+            } // gerçek afişli içerik varsa boş tanıtım oluşturma
     }
     var heroIndex by remember(heroes) { mutableIntStateOf(0) }
     LaunchedEffect(heroes) { while (heroes.size > 1) { delay(10000); heroIndex = (heroIndex + 1) % heroes.size } }
@@ -1152,7 +1155,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
                     else genreLeafTargets.remove("browse_top_films")
                 },
                 restoreEnd = vm.topStripReturnPending, onEndRestored = { vm.topStripReturnPending = false },
-                onAll = { vm.topStripReturnPending = true; vm.openAll("En yüksek puanlı filmler", vm.topFilms) }, onOpen = open)
+                onAll = { vm.topStripReturnPending = true; vm.openAll(if(vm.topFilms.any{it.score==null}) "Filmler (puanı doğrulanmayanlar dahil)" else "En yüksek puanlı filmler", vm.topFilms) }, onOpen = open)
             else ExpandRow("En yüksek puanlı 1000 film", vm.topFilms, wide, pad, numbered = !(wide && kind == Tab.HOME), firstFocus = rowFocus, firstReady = rowReady,
                 // Sahip 2026-12-15: üstte 1.5 cm, altta yarım cm boşluk vardı; afişler büyür, ekranda en çok 13 film.
                 // Büyük karta dokunulmaz: sıra-kart arası 2dp (8dp aralık - 6dp), sıranın dikey payı 3+3dp, altta 2dp
@@ -1164,7 +1167,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
                     if (wide && handle != null) genreLeafTargets["browse_top_films"] = handle
                     else genreLeafTargets.remove("browse_top_films")
                 }, onRowFocus = { hasFocus -> if (wide) firstRowHasFocus.value = hasFocus },
-                onAll = { vm.openAll("En yüksek puanlı filmler", vm.topFilms) }, onOpen = open) } }
+                onAll = { vm.openAll(if(vm.topFilms.any{it.score==null}) "Filmler (puanı doğrulanmayanlar dahil)" else "En yüksek puanlı filmler", vm.topFilms) }, onOpen = open) } }
         }
         if (wide && kind == Tab.HOME && vm.topFilms.isEmpty()) item {
             EmptyPersonalTopRow(wide && kind == Tab.HOME, pad,
@@ -2139,7 +2142,7 @@ private fun displayTitle(c: Channel) = M3uParser.cleanName(c.name).replace(Regex
 
 private fun metaLine(c: Channel) = listOfNotNull(
     if (c.isSeries || c.kind == "show") "Dizi" else "Film", c.group.takeIf { it.isNotBlank() }, c.year?.toString(),
-    (c.score?.let { "★ %.1f".format(it) } ?: c.rating?.let { "★ %.1f/5".format(it) }), c.language?.let { Lang.badge(it) },
+    (c.score?.let { "★ %.1f".format(it) } ?: c.rating?.let { "★ %.1f/5".format(it) }), c.language?.let { Lang.badge(it) } ?: "Dil doğrulanmadı",
 ).joinToString("  •  ")
 
 // ---------------------------------------------------------------- Detay
@@ -2198,7 +2201,7 @@ private fun DetailsOverlay(vm: MainViewModel, c: Channel, wide: Boolean) {
                     Text(it, color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium,
                         modifier = Modifier.border(1.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp))
                 }
-                c.language?.let { Spacer(Modifier.width(10.dp)); Text(Lang.badge(it), color = Color.White, style = MaterialTheme.typography.labelMedium) }
+                Spacer(Modifier.width(10.dp)); Text(c.language?.let { Lang.badge(it) } ?: "Dil doğrulanmadı", color = Color.White, style = MaterialTheme.typography.labelMedium)
             }
             c.views?.let { Text(formatViews(it), color = Muted, style = MaterialTheme.typography.bodySmall) }
             Spacer(Modifier.height(10.dp))
