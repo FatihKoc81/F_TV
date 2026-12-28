@@ -1,0 +1,102 @@
+name: F TV 381 exact signed normal release supplied artwork pixel gate
+on:
+  push:
+    branches: ['candidate/ftv-381-turkish-recovery']
+    paths: ['.github/workflows/ftv-381-personal-pixels.yml']
+permissions:
+  contents: read
+  actions: read
+env:
+  VERSION: '381'
+  MODE: language
+  CERT: 67f222c237763bc8fcbd29d5ed3c8714b7ac5b8f67b695258b938d725748b604
+jobs:
+  language:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {flavor: ftv, task: Ftv, apk: F-TV.apk, pkg: com.iptvplayer.app}
+          - {flavor: ibrahim, task: Ibrahim, apk: IBRAHIM.apk, pkg: com.iptvplayer.ibrahim}
+    env:
+      FLAVOR: ${{ matrix.flavor }}
+      TASK: ${{ matrix.task }}
+      APK: ${{ matrix.apk }}
+      PKG: ${{ matrix.pkg }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - name: Verify exact previously signed production source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git diff --exit-code 5d6a36048eb22b1cfb81c6af21a19c115cdb4205 HEAD -- app/src/main app/src/ftv app/src/ibrahim app/build.gradle.kts
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/52291022899 --jq .head_sha)" = 5d6a36048eb22b1cfb81c6af21a19c115cdb4205
+      - uses: actions/download-artifact@v4
+        with: {name: '${{ matrix.flavor }}-381-verified-signed', path: verified, github-token: "${{ github.token }}", run-id: 52291022899}
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - uses: android-actions/setup-android@v3
+        with: {packages: 'platform-tools platforms;android-35 build-tools;35.0.0'}
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build only release-compatible native fixture and sign with same existing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          umask 077
+          keyfile="$(mktemp "$RUNNER_TEMP/ftv-lang.XXXXXX")"
+          trap 'rm -f "$keyfile"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$keyfile"
+          unset KEYSTORE_BASE64
+          export RELEASE_STORE_FILE="$keyfile"
+          mkdir -p app/src/androidTest/assets
+          git show 7feec182733be76a2d7aa86898fbcabe583aff6c:app/src/androidTest/assets/fixture-silent.mp4 > app/src/androidTest/assets/fixture-silent.mp4
+          echo "6f854a40c69db8c7d4e45790b10106701a4a782f34f73d0d15824d29e4d8c2d0  app/src/androidTest/assets/fixture-silent.mp4" | sha256sum -c
+          ./gradlew --no-daemon --max-workers=2 ":app:assemble${TASK}DebugAndroidTest" -PversionCode="$VERSION" -PupdateRepo=FatihKoc81/F_TV -PtestRunner=com.iptvplayer.app.TvPopulatedNavigationFixture
+          mapfile -t tests < <(find "app/build/outputs/apk/androidTest/$FLAVOR/debug" -maxdepth 1 -name '*.apk')
+          test "${#tests[@]}" = 1
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          "$BT/apksigner" sign --ks "$keyfile" --ks-key-alias "$RELEASE_KEY_ALIAS" --ks-pass env:RELEASE_STORE_PASSWORD --key-pass env:RELEASE_KEY_PASSWORD --out verified/navigation.apk "${tests[0]}"
+          sha256sum -c verified/evidence/sha256.txt
+          for f in "verified/$APK" verified/navigation.apk; do
+            "$BT/apksigner" verify --print-certs "$f" | grep -Fiqx "Signer #1 certificate SHA-256 digest: $CERT"
+          done
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 31
+          target: android-tv
+          arch: x86
+          profile: tv_1080p
+          ram-size: 2048M
+          emulator-boot-timeout: 600
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save
+          script: |
+            mkdir -p evidence
+            adb shell wm size 1920x1080
+            adb shell wm density 240
+            adb shell wm dismiss-keyguard
+            adb shell cmd connectivity airplane-mode disable || true
+            adb shell svc wifi enable || true
+            adb install "verified/$APK"
+            adb install verified/navigation.apk
+            adb shell am instrument -w -e auto381 1 -e pixels381 1 "$PKG.test/com.iptvplayer.app.TvPopulatedNavigationFixture" | tee evidence/pixels.txt
+            grep -F "AUTO381 ART PIXELS VERIFIED" evidence/pixels.txt
+            grep -F "AUTO381 PASSED" evidence/pixels.txt
+            adb pull /sdcard/Android/data/$PKG/files/ftv-evidence/ftv-fixture-381-automatic-films.png evidence/381-art-painted.png
+            test -s evidence/381-art-painted.png
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: '${{ matrix.flavor }}-381-art-pixel-evidence', path: evidence/, retention-days: 7}

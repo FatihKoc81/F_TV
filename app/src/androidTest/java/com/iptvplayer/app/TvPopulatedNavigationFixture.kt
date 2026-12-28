@@ -40,6 +40,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
     private var details368 = false
     private var language378 = false
     private var auto381 = false
+    private var pixels381 = false
     private var kiyas = false // yayındaki eski sürümde kıyas: hesap denemesi yeni sınıfları kullandığı için atlanır
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
@@ -50,6 +51,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         details368 = arguments?.getString("details368") == "1"
         language378 = arguments?.getString("language378") == "1"
         auto381 = arguments?.getString("auto381") == "1"
+        pixels381 = arguments?.getString("pixels381") == "1"
         kiyas = arguments?.getString("kiyas") == "1"
         start()
     }
@@ -1331,9 +1333,10 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         val user="auto-test-user";val pass="auto-test-pass"
         val count=java.util.concurrent.atomic.AtomicInteger()
         val media=java.util.concurrent.atomic.AtomicInteger()
+        val artRequests=java.util.concurrent.atomic.AtomicInteger()
         val enabled=java.util.concurrent.atomic.AtomicBoolean(false)
         fun art(w:Int,h:Int):ByteArray=java.io.ByteArrayOutputStream().use{out->
-            Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888).apply{eraseColor(Color.rgb(70,34,94));compress(Bitmap.CompressFormat.PNG,100,out);recycle()};out.toByteArray()}
+            Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888).apply{eraseColor(if(pixels381)Color.rgb(220,30,180)else Color.rgb(70,34,94));compress(Bitmap.CompressFormat.PNG,100,out);recycle()};out.toByteArray()}
         val poster=art(144,216);val backdrop=art(256,144)
         val executor=java.util.concurrent.Executors.newFixedThreadPool(5)
         val worker=Thread {
@@ -1352,8 +1355,8 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                                 if(enabled.get()) """{"info":{"audio_tracks":[{"language":"tur"}],"movie_image":"$base/poster.png","backdrop_path":["$base/backdrop.png"]}}""".toByteArray()
                                 else """{"info":{"original_language":"tr","subtitles":[{"language":"tr"}],"movie_image":"$base/poster.png"}}""".toByteArray()
                             }
-                            path.path=="/poster.png" -> {type="image/png";poster}
-                            path.path=="/backdrop.png" -> {type="image/png";backdrop}
+                            path.path=="/poster.png" -> {artRequests.incrementAndGet();type="image/png";poster}
+                            path.path=="/backdrop.png" -> {artRequests.incrementAndGet();type="image/png";backdrop}
                             path.path.startsWith("/movie/") -> {media.incrementAndGet();code=403;ByteArray(0)}
                             else -> {code=404;ByteArray(0)}
                         }
@@ -1366,7 +1369,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             val store=com.iptvplayer.app.data.PlaylistStore(targetContext)
             val source=com.iptvplayer.app.data.XtreamSource.encode(base,user,pass)
             val id="auto381-stored";val now=System.currentTimeMillis()
-            targetContext.getSharedPreferences("iptv",0).edit().putString("playlists",
+            targetContext.getSharedPreferences("iptv",0).edit().putBoolean("builtin_catalog",false).putBoolean("redirect_catalog",false).putString("playlists",
                 org.json.JSONArray().put(org.json.JSONObject().put("id",id).put("name","Fixture 1000").put("source",source).put("updatedAt",now).put("count",1000)).toString()).commit()
             File(targetContext.filesDir,"playlists").mkdirs()
             File(targetContext.filesDir,"playlists/$id.m3u").writeText(buildString {
@@ -1416,6 +1419,25 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                 if(!visible)SystemClock.sleep(250)
             }
             check(visible){"No real rendered verified provider fixture films"}
+            if(pixels381){
+                val artDeadline=SystemClock.elapsedRealtime()+35_000
+                var painted=0
+                while(SystemClock.elapsedRealtime()<artDeadline&&painted<80){
+                    val bitmap=uiAutomation.takeScreenshot()
+                    if(bitmap!=null){
+                        try{
+                            painted=0
+                            for(y in bitmap.height/5 until bitmap.height step 6)for(x in 0 until bitmap.width step 6){
+                                val c=bitmap.getPixel(x,y)
+                                if(Color.red(c)>110&&Color.blue(c)>90&&Color.red(c)>Color.green(c)+45&&Color.blue(c)>Color.green(c)+40)painted++
+                            }
+                        }finally{bitmap.recycle()}
+                    }
+                    if(painted<80)SystemClock.sleep(250)
+                }
+                check(artRequests.get()>0&&painted>=80){"Provider artwork not physically painted: requests ${artRequests.get()}, sampled colored pixels $painted"}
+                sendStatus(2,Bundle().apply{putString("stream","AUTO381 ART PIXELS VERIFIED: ${artRequests.get()} image requests; $painted sampled supplied-image pixels.\n")})
+            }
             check(media.get()==0){"Recovery requested video data"}
             check(count.get()<=144){"Provider budget exceeded"}
             screenshotEvidence("381-automatic-films",scene())
