@@ -10,7 +10,7 @@ object TurkishBrowse {
     private val audioLabel = Regex("(?iu)(?:türkçe|turkce|turkish|\\btr\\b)[\\s:_|/-]+(?:dublaj(?:lı)?|dub(?:bed)?|ses(?:li)?|audio)\\b|(?:audio|ses|dublaj)[\\s:_|/-]+(?:türkçe|turkce|turkish|\\btr\\b)")
     private val noAudioLabel = Regex("(?iu)(?:dublaj|dub|ses|audio)\\s*(?:yok|değil|degil|not available|unavailable)|dublajsız|dubless")
     fun isTurkishLanguage(value: String?): Boolean =
-        value?.split(',', ';', '|', '/', '+')?.any { code.matches(it.trim()) } == true
+        value?.split(',', ';', '|', '/', '+', '‚')?.any { code.matches(it.trim().trim('\"', '\'', '[', ']')) } == true
     fun hasAudioLabel(value: String?): Boolean =
         value != null && audioLabel.containsMatchIn(value) && !noAudioLabel.containsMatchIn(value)
 
@@ -34,14 +34,31 @@ object TurkishBrowse {
                 (hasAudioLabel(c.name) || hasAudioLabel(c.group)))
     }
 
-    fun verifiedOnly(list: List<Channel>): List<Channel> = list.filter(::verified).distinctBy { it.url }
+    // Keep display order stable while taking the latest exact stream metadata.
+    fun mergeFresh(old: List<Channel>, fresh: List<Channel>): List<Channel> {
+        if (fresh.isEmpty()) return old
+        val current = bestVersions(fresh).associateBy { it.url }
+        val oldOrder = old.mapNotNull { current[it.url] }
+        return bestVersions(oldOrder + fresh)
+    }
+
+    fun bestVersions(list: List<Channel>): List<Channel> {
+        val entries = LinkedHashMap<String, Channel>()
+        for (c in list) {
+            val prior = entries[c.url]
+            if (prior == null || (!verified(prior) && verified(c))) entries[c.url] = c
+        }
+        return entries.values.toList()
+    }
+
+    fun verifiedOnly(list: List<Channel>): List<Channel> = bestVersions(list).filter(::verified)
 
     /** The first 50 verified entries are promoted, preserving their previous relative order and
      * the relative order of all other entries. If fewer than 50, hide the remainder by default;
      * explicit all-languages/search still use the original complete source.
      */
     fun defaultOrder(list: List<Channel>): List<Channel> {
-        val unique = list.distinctBy { it.url }
+        val unique = bestVersions(list)
         val verified = unique.filter(::verified)
         if (verified.size < FIRST) return verified
         return storageOrder(unique)
@@ -51,7 +68,7 @@ object TurkishBrowse {
      * a default list: storage retains all other entries even when under 50.
      */
     fun storageOrder(list: List<Channel>): List<Channel> {
-        val unique = list.distinctBy { it.url }
+        val unique = bestVersions(list)
         val prefix = unique.asSequence().filter(::verified).take(FIRST).toList()
         val picked = prefix.mapTo(HashSet()) { it.url }
         return prefix + unique.filterNot { it.url in picked }
