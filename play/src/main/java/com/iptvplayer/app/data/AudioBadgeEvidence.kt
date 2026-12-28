@@ -26,6 +26,7 @@ object AudioBadgeEvidence {
     private const val WINDOW=15L*60*1000
     private val keys=java.util.concurrent.ConcurrentHashMap<String,String>()
     private var auto=emptyMap<String,String>()
+    private var manual=emptyMap<String,String>()
     private val lock=Any()
     private var initialized=false
     private val _states=MutableStateFlow<Map<String,String>>(emptyMap())
@@ -37,21 +38,36 @@ object AudioBadgeEvidence {
         val a=XtreamSource.accountFromStreamUrl(url)
         val uri=runCatching{URI(url)}.getOrNull()
         val id=uri?.rawPath?.substringAfterLast('/')?.substringBefore('.')
-        val identity=if(a!=null&&uri?.rawPath?.contains("/movie/")==true&&id?.all(Char::isDigit)==true)
-            "${a.base.trimEnd('/')}|${a.user}|movie|$id" else url
+        val type=when{uri?.rawPath?.contains("/movie/")==true->"movie";uri?.rawPath?.contains("/series/")==true->"series";else->null}
+        val identity=if(a!=null&&type!=null&&id?.all(Char::isDigit)==true)
+            "${a.base.trimEnd('/')}|${a.user}|$type|$id" else url
         hash(identity).also{if(keys.size<25000)keys[url]=it}
     }
+    private fun manualPrefs(context:Context)=context.getSharedPreferences("audio_badge_manual_382",0)
     private fun autoPrefs(context:Context)=context.getSharedPreferences("audio_badge_auto_382",0)
     fun initialize(context:Context)=synchronized(lock){
         if(initialized)return@synchronized
         val now=System.currentTimeMillis()
+        manual=manualPrefs(context).all.mapNotNull{(k,v)->(v as? String)?.takeIf{it==MISSING||it==PRESENT}?.let{k to it}}.toMap()
         auto=autoPrefs(context).all.mapNotNull{(k,v)->
             val entry=(v as? String)?.split(':')?:return@mapNotNull null
             if(entry.size==2&&now-(entry[1].toLongOrNull()?:0)<TTL&&entry[0] in listOf(MISSING,PRESENT))k to entry[0] else null
         }.toMap()
         initialized=true
-        _states.value=auto
+        _states.value=auto+manual
     }
+    fun manualVerdict(context:Context,c:Channel):String? {initialize(context);return synchronized(lock){manual[key(c.url)]}}
+    fun setManual(context:Context,c:Channel,value:String){
+        require(value==MISSING||value==PRESENT)
+        initialize(context)
+        synchronized(lock){
+            val k=key(c.url)
+            manualPrefs(context).edit().putString(k,value).apply()
+            manual=manual+(k to value)
+            _states.value=auto+manual
+        }
+    }
+
     private val turkish=setOf("tr","tr-tr","tr_tr","tur","turkish","türkçe","turkce")
     // Restrict a negative claim to explicitly supported ISO language names/codes.
     private val known=setOf("en","en-us","en-gb","eng","english","de","deu","ger","german","fr","fra","fre","french",
@@ -151,7 +167,7 @@ object AudioBadgeEvidence {
                 prefs.edit().putString(k,"$result:$now").apply()
                 synchronized(lock){
                     auto=if(result==UNKNOWN)auto-k else auto+(k to result)
-                    _states.value=auto
+                    _states.value=auto+manual
                 }
                 delay(350)
             }

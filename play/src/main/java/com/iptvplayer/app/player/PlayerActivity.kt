@@ -374,22 +374,15 @@ class PlayerActivity : ComponentActivity() {
         override fun seekTo(ms: Long) { player?.seekTo(ms); cs.position = ms }
         // Önceki / Sonraki yanlışlıkla basılınca film değişmesin (sahip 2026-12-12): ilk basışta sorar, 3 sn içinde ikinci basışta geçer
         override fun prev() {
-            // Dizi bölümü (sahip 2026-12-20): Önceki bölüm tek basışta açılır; kuyrukta yoksa dizinin bölüm listesinden bulunur
-            if (cs.isEpisode && !cs.live) {
-                if (index > 0) { play(index - 1); return }
-                val full = fullEpisodes()
-                val j = full.indexOfFirst { it.url == channels[index].url }
-                if (j > 0) { channels = full; play(j - 1) } else showInfo("Bu dizinin ilk bölümü")
-                return
-            }
-            if (index > 0) confirmSwitch(index - 1)
+            if(!cs.hasPrev||index<=0)return
+            if(cs.isEpisode&&!cs.live)play(index-1)else confirmSwitch(index-1)
         }
         override fun episodes() {
             val full = fullEpisodes()
             if (full.isEmpty()) { showInfo("Bölüm listesi bulunamadı"); return }
             val curUrl = channels[index].url
             val j = full.indexOfFirst { it.url == curUrl }
-            if (j >= 0) { channels = full; index = j }
+            if (j >= 0) { channels = full; index = j; updateTitle() }
             cs.epItems = channels.map { com.iptvplayer.app.data.M3uParser.cleanName(it.name) to it.group }
             cs.epCurrent = index
             cs.epOpen = true
@@ -397,17 +390,8 @@ class PlayerActivity : ComponentActivity() {
         }
         override fun playEpisode(i: Int) { cs.epOpen = false; if (i in channels.indices && i != index) play(i) }
         override fun next() {
-            // Dizi bölümü (sahip 2026-12-18): Sonraki bölüm tek basışta açılır; kuyrukta yoksa dizinin bölüm listesinden bulunur
-            if (cs.isEpisode && !cs.live) {
-                if (index < channels.size - 1) { play(index + 1); return }
-                val cur = channels[index]
-                val full = runCatching { episodeList?.invoke(cur) }.getOrNull().orEmpty()
-                val j = full.indexOfFirst { it.url == cur.url }
-                if (j in 0 until full.size - 1) { channels = full; play(j + 1) }
-                else showInfo("Bu dizinin son bölümü")
-                return
-            }
-            if (index < channels.size - 1) confirmSwitch(index + 1)
+            if(!cs.hasNext||index>=channels.lastIndex)return
+            if(cs.isEpisode&&!cs.live)play(index+1)else confirmSwitch(index+1)
         }
         override fun cycleSpeed() {
             if (dubMode) { showInfo("Dublajlı izlerken hız değiştirilemez"); return }
@@ -438,6 +422,23 @@ class PlayerActivity : ComponentActivity() {
             window.attributes = window.attributes.apply { screenBrightness = f.coerceIn(0.02f, 1f) }
         }
         /** Seslendirme ve alt yazı seçimi (yayında birden çok ses/alt yazı varsa) */
+        override fun settings() {
+            val item=channels.getOrNull(index)?:return
+            if(cs.live)return
+            cs.touch()
+            android.app.AlertDialog.Builder(this@PlayerActivity).setTitle("Ayarlar").setItems(arrayOf("Ses bildir")){_,_->
+                val report=com.iptvplayer.app.data.AudioBadgeEvidence
+                val current=report.manualVerdict(this@PlayerActivity,item)
+                val chosen=when(current){report.PRESENT->0;report.MISSING->1;else->-1}
+                android.app.AlertDialog.Builder(this@PlayerActivity).setTitle("Ses bildir")
+                    .setSingleChoiceItems(arrayOf("Türkçe ses var","Türkçe ses yok"),chosen){dialog,i->
+                        report.setManual(this@PlayerActivity,item,if(i==0)report.PRESENT else report.MISSING)
+                        dialog.dismiss()
+                        showControls(Zone.BOTTOM)
+                        showInfo("Ses bilgisi bu cihazda kaydedildi")
+                    }.setNegativeButton("Vazgeç"){_,_->showControls(Zone.BOTTOM)}.show()
+            }.setNegativeButton("Vazgeç"){_,_->showControls(Zone.BOTTOM)}.show()
+        }
         override fun tracks() {
             val p = player ?: return
             val audio = p.currentTracks.groups.count { it.type == androidx.media3.common.C.TRACK_TYPE_AUDIO }
@@ -469,10 +470,18 @@ class PlayerActivity : ComponentActivity() {
             ch.language?.let { com.iptvplayer.app.ui.Lang.badge(it) },
             ch.rating?.let { "★ %.1f".format(it) },
         )
-        cs.hasPrev = index > 0
         cs.isEpisode = isEpisode(ch)
-        // Bütün dizilerde sağ altta Sonraki bölüm (sahip 2026-12-18, Bez Bebek'te çıkmamıştı)
-        cs.hasNext = index < channels.size - 1 || cs.isEpisode
+        // A boundary is a real boundary, not an invented next episode or random fallback.
+        fun neighbor(i:Int):Boolean{
+            val other=channels.getOrNull(i)?:return false
+            return when{
+                cs.isEpisode->isEpisode(other)
+                isFilm(ch)->isFilm(other)&&!isEpisode(other)
+                else->true
+            }
+        }
+        cs.hasPrev=neighbor(index-1)
+        cs.hasNext=neighbor(index+1)
     }
 
     /** Canlı olmadığı baştan belli yayın (IPTV filmi ya da dizi bölümü). */
@@ -592,8 +601,13 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun play(i: Int) {
+        val n=channels.size
+        if(n==0)return
+        // Live channel scrolling retains its original wrap. VOD never wraps across an edge.
+        val current=channels.getOrNull(index)
+        if(current!=null&&isFilm(current)&&i !in channels.indices)return
+        if(current!=null&&isFilm(current)&&(i==index-1&&!cs.hasPrev||i==index+1&&!cs.hasNext))return
         savePosition()
-        val n = channels.size
         index = ((i % n) + n) % n
         updateTitle()
         showControls()

@@ -38,6 +38,8 @@ class TvPopulatedNavigationFixture : Instrumentation() {
     private var edge367 = false
     private var seed382 = false
     private var rollback382 = false
+    private var player382 = false
+    private var reportPersist382 = false
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         focused365 = arguments?.getString("focused365") == "1"
@@ -45,6 +47,8 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         edge367 = arguments?.getString("edge367") == "1"
         seed382 = arguments?.getString("seed382") == "1"
         rollback382 = arguments?.getString("rollback382") == "1"
+        player382=arguments?.getString("player382")=="1"
+        reportPersist382=arguments?.getString("reportPersist382")=="1"
         start()
     }
 
@@ -1099,7 +1103,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                         if ((isApi || isMedia) && !trustedAgent) badAgent.incrementAndGet()
                         requests.incrementAndGet()
                         val account = query["username"] == user && query["password"] == pass
-                        val correctPath = path == "/provider/movie/fixture%20%2Buser/fixture%20password%2F%2B%3F/7.mp4"
+                        val correctPath = path == "/provider/movie/fixture%20%2Buser/fixture%20password%2F%2B%3F/7.mp4" || (path.substringBeforeLast('/') + "/" == "/provider/movie/fixture%20%2Buser/fixture%20password%2F%2B%3F/" && path.substringAfterLast('/') in listOf("9.mp4","10.mp4","11.mp4","12.mp4","13.mp4"))
                         val noAccessPath = path.endsWith("/8.mp4")
                         var code = 200
                         var type = "application/json"
@@ -1490,8 +1494,187 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         }finally{server.close();executor.shutdownNow();worker.join(1000)}
     }
 
+    private fun testPlayer382(){
+        val host=startActivitySync(Intent(targetContext,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        runningActivity=host
+        val pc=com.iptvplayer.app.player.PlayerActivity::class.java
+        val media=context.assets.open("fixture-silent.mp4").use{it.readBytes()}
+        val tv=targetContext.packageManager.hasSystemFeature("android.software.leanback")
+        val playerField=pc.getDeclaredField("player").apply{isAccessible=true}
+        val controlsField=pc.getDeclaredField("cs").apply{isAccessible=true}
+        val channelsField=pc.getDeclaredField("channels").apply{isAccessible=true}
+        fun find(label:String):AccessibilityNodeInfo? {
+            fun visit(n:AccessibilityNodeInfo):AccessibilityNodeInfo? {
+                if(n.text?.toString()==label||n.contentDescription?.toString()==label)return n
+                for(i in 0 until n.childCount){n.getChild(i)?.let{visit(it)}?.let{return it}}
+                return null
+            }
+            return uiAutomation.rootInActiveWindow?.let(::visit)
+        }
+        fun focusLabel():String {
+            fun visit(n:AccessibilityNodeInfo):String?{
+                if(n.isFocused)return listOfNotNull(n.text?.toString(),n.contentDescription?.toString()).joinToString(" ")
+                for(i in 0 until n.childCount){n.getChild(i)?.let{visit(it)}?.takeIf{it.isNotBlank()}?.let{return it}}
+                return null
+            }
+            return uiAutomation.rootInActiveWindow?.let(::visit).orEmpty()
+        }
+        fun await(label:String):AccessibilityNodeInfo {
+            val deadline=SystemClock.elapsedRealtime()+5000
+            while(SystemClock.elapsedRealtime()<deadline){find(label)?.let{return it};SystemClock.sleep(80)}
+            error("Actual player control missing: $label")
+        }
+        fun tap(label:String){
+            val node=await(label);val b=Rect().also(node::getBoundsInScreen)
+            val now=SystemClock.uptimeMillis()
+            val down=android.view.MotionEvent.obtain(now,now,android.view.MotionEvent.ACTION_DOWN,b.exactCenterX(),b.exactCenterY(),0)
+            val up=android.view.MotionEvent.obtain(now,now+75,android.view.MotionEvent.ACTION_UP,b.exactCenterX(),b.exactCenterY(),0)
+            try{sendPointerSync(down);sendPointerSync(up)}finally{down.recycle();up.recycle()}
+            SystemClock.sleep(250)
+        }
+        fun key(code:Int){sendKeyDownUpSync(code);SystemClock.sleep(250)}
+        fun save(name:String){
+            val shot=requireNotNull(uiAutomation.takeScreenshot())
+            try{File(requireNotNull(targetContext.getExternalFilesDir("ftv-evidence")),"382-$name.png").outputStream().use{check(shot.compress(Bitmap.CompressFormat.PNG,100,it))}}
+            finally{shot.recycle()}
+        }
+        fun ready(player:Activity,title:String){
+            val until=SystemClock.elapsedRealtime()+25000;var ok=false
+            while(!ok&&SystemClock.elapsedRealtime()<until){
+                runOnMainSync{val p=playerField.get(player) as? androidx.media3.exoplayer.ExoPlayer
+                    val cs=controlsField.get(player) as com.iptvplayer.app.player.ControlsState
+                    ok=p!=null&&p.playbackState==androidx.media3.common.Player.STATE_READY&&cs.title==title}
+                if(!ok)SystemClock.sleep(100)
+            }
+            check(ok){"Actual ordered player source did not become ready: $title"}
+            var visible=false
+            runOnMainSync{visible=(controlsField.get(player) as com.iptvplayer.app.player.ControlsState).visible}
+            if(!visible){if(tv)key(KeyEvent.KEYCODE_DPAD_CENTER)else{
+                val decor=player.window.decorView;val now=SystemClock.uptimeMillis()
+                val d=android.view.MotionEvent.obtain(now,now,android.view.MotionEvent.ACTION_DOWN,decor.width/2f,decor.height/2f,0)
+                val u=android.view.MotionEvent.obtain(now,now+70,android.view.MotionEvent.ACTION_UP,decor.width/2f,decor.height/2f,0)
+                try{sendPointerSync(d);sendPointerSync(u)}finally{d.recycle();u.recycle()}
+            }}
+            await("Ayarlar")
+        }
+        fun edges(player:Activity,episode:Boolean,prev:Boolean,next:Boolean){
+            val left=if(episode)"Önceki bölüm"else"Önceki film";val right=if(episode)"Sonraki bölüm"else"Sonraki film"
+            runOnMainSync{val cs=controlsField.get(player) as com.iptvplayer.app.player.ControlsState
+                check(cs.hasPrev==prev&&cs.hasNext==next&&cs.isEpisode==episode)}
+            if(prev)await(left)else check(find(left)==null){"Fake previous edge visible"}
+            if(next)await(right)else check(find(right)==null){"Fake next edge visible"}
+            await("Hız (1x)");await("Seslendirme ve Alt Yazı");await("Ayarlar")
+            check(find("Ses bildir")==null){"Report escaped gear menu"}
+            check(find("Sığdır")==null){"Unrequested fourth center control"}
+            val bounds= listOf("Hız (1x)","Seslendirme ve Alt Yazı","Ayarlar").map{Rect().also(await(it)::getBoundsInScreen)}
+            check(bounds[0].centerX()<bounds[1].centerX()&&bounds[1].centerX()<bounds[2].centerX())
+            check(kotlin.math.abs(bounds[1].centerX()-player.window.decorView.width/2)<player.window.decorView.width/10){"Center picker not centered"}
+        }
+        fun gear(){
+            if(tv){
+                // Real DPAD from middle to speed, then audio, then settings.
+                key(KeyEvent.KEYCODE_DPAD_DOWN)
+                key(KeyEvent.KEYCODE_DPAD_RIGHT);key(KeyEvent.KEYCODE_DPAD_RIGHT)
+                key(KeyEvent.KEYCODE_DPAD_CENTER)
+            }else tap("Ayarlar")
+            await("Ses bildir");check(find("Sığdır")==null&&find("Alt yazıyı kapat")==null){"Gear contains an unrequested item"}
+        }
+        fun reportMissing(){
+            if(tv){
+                repeat(4){if(!focusLabel().contains("Ses bildir"))key(KeyEvent.KEYCODE_DPAD_UP)}
+                if(!focusLabel().contains("Ses bildir"))key(KeyEvent.KEYCODE_DPAD_DOWN)
+                key(KeyEvent.KEYCODE_DPAD_CENTER)
+            }else tap("Ses bildir")
+            await("Türkçe ses yok")
+            if(tv){
+                repeat(4){if(!focusLabel().contains("Türkçe ses yok"))key(KeyEvent.KEYCODE_DPAD_DOWN)}
+                if(!focusLabel().contains("Türkçe ses yok"))key(KeyEvent.KEYCODE_DPAD_UP)
+                check(focusLabel().contains("Türkçe ses yok")){"D-pad did not focus exact report choice: ${focusLabel()}"}
+                key(KeyEvent.KEYCODE_DPAD_CENTER)
+            }else tap("Türkçe ses yok")
+        }
+        FixtureProvider(media).use{provider->
+            val x=com.iptvplayer.app.data.XtreamSource
+            val valid=com.iptvplayer.app.data.M3uParser.parse(x.buildM3u(x.encode(provider.base,provider.user,provider.pass,httpApproved=true))).single{it.name=="Synthetic Film"}
+            for(episode in listOf(false,true)){
+                val ids=if(episode)listOf(11,12,13)else listOf(7,9,10)
+                val queue=ids.mapIndexed{i,id->valid.copy(name=if(episode)"Örnek dizi · ${i+1}. Bölüm"else"Örnek film ${i+1}",
+                    group=if(episode)"Bölümler"else"Aksiyon",url=valid.url.substringBeforeLast('/')+"/$id.mp4",kind="movie")}
+                val mon=addMonitor(pc.name,null,false)
+                runOnMainSync{com.iptvplayer.app.player.PlayerActivity.start(host,queue,1)}
+                val player=waitForMonitorWithTimeout(mon,10000)?:error("Player missing");removeMonitor(mon)
+                ready(player,queue[1].name)
+                edges(player,episode,true,true)
+                save(if(episode)"series-player"else"film-player")
+                if(!episode){
+                    // The synthetic asset contains two silent audio tracks plus a test subtitle;
+                    // central selector must open the real audio/subtitle picker, not a new fake menu.
+                    var audio=false;var subtitles=false
+                    runOnMainSync{val p=playerField.get(player) as androidx.media3.exoplayer.ExoPlayer
+                        audio=p.currentTracks.groups.any{it.type==androidx.media3.common.C.TRACK_TYPE_AUDIO}
+                        subtitles=p.currentTracks.groups.any{it.type==androidx.media3.common.C.TRACK_TYPE_TEXT}}
+                    check(audio&&subtitles){"Synthetic native track fixture missing"}
+                    if(tv){key(KeyEvent.KEYCODE_DPAD_DOWN);key(KeyEvent.KEYCODE_DPAD_RIGHT);key(KeyEvent.KEYCODE_DPAD_CENTER)}
+                    else tap("Seslendirme ve Alt Yazı")
+                    await("Seslendirme");await("Alt yazı")
+                    key(KeyEvent.KEYCODE_BACK)
+                    ready(player,queue[1].name)
+                    if(tv){key(KeyEvent.KEYCODE_DPAD_UP)} // return from bottom via seek so gear() starts from speed
+                    gear();save("player-settings")
+                    reportMissing()
+                    val verdict=com.iptvplayer.app.data.AudioBadgeEvidence
+                    check(verdict.manualVerdict(targetContext,queue[1])==verdict.MISSING){"Local audio report not saved"}
+                    val k=verdict.key(queue[1].url)
+                    check(targetContext.getSharedPreferences("audio_badge_manual_382",0).getString(k,null)==verdict.MISSING)
+                    check(verdict.manualVerdict(targetContext,queue[0])==null&&verdict.manualVerdict(targetContext,queue[2])==null){"Report affected neighbors"}
+                    targetContext.getSharedPreferences("fixture_report382",0).edit().putString("key",k).commit()
+                    ready(player,queue[1].name)
+                }
+                runOnMainSync{(playerField.get(player) as androidx.media3.exoplayer.ExoPlayer).seekTo(20_000)}
+                SystemClock.sleep(800)
+                val next=if(episode)"Sonraki bölüm"else"Sonraki film"
+                if(tv){
+                    // Reset controls focus via physical up/down, then speed -> audio -> gear -> real next.
+                    key(KeyEvent.KEYCODE_DPAD_UP);key(KeyEvent.KEYCODE_DPAD_DOWN)
+                    repeat(3){key(KeyEvent.KEYCODE_DPAD_RIGHT)}
+                    key(KeyEvent.KEYCODE_DPAD_CENTER);if(!episode)key(KeyEvent.KEYCODE_DPAD_CENTER)
+                }else{tap(next);if(!episode)tap(next)}
+                ready(player,queue[2].name);edges(player,episode,true,false)
+                save(if(episode)"series-last-edge"else"film-last-edge")
+                @Suppress("UNCHECKED_CAST")
+                val actual=channelsField.get(player) as List<Channel>
+                check(actual.map{it.url}==queue.map{it.url}){"Player silently replaced/reordered actual queue"}
+                val progress=com.iptvplayer.app.data.PlaylistStore(targetContext).watchedFraction(queue[1].url)
+                check((progress?:0f)>0f){"Previous item's playback position was lost"}
+                val prev=if(episode)"Önceki bölüm"else"Önceki film"
+                if(tv){
+                    key(KeyEvent.KEYCODE_DPAD_DOWN);key(KeyEvent.KEYCODE_DPAD_LEFT)
+                    key(KeyEvent.KEYCODE_DPAD_CENTER);if(!episode)key(KeyEvent.KEYCODE_DPAD_CENTER)
+                }else{tap(prev);if(!episode)tap(prev)}
+                ready(player,queue[1].name)
+                if(tv){
+                    key(KeyEvent.KEYCODE_DPAD_DOWN);key(KeyEvent.KEYCODE_DPAD_LEFT)
+                    key(KeyEvent.KEYCODE_DPAD_CENTER);if(!episode)key(KeyEvent.KEYCODE_DPAD_CENTER)
+                }else{tap(prev);if(!episode)tap(prev)}
+                ready(player,queue[0].name);edges(player,episode,false,true)
+                save(if(episode)"series-first-edge"else"film-first-edge")
+                runOnMainSync{player.finish()};waitForIdleSync();SystemClock.sleep(500)
+            }
+        }
+        sendStatus(2,Bundle().apply{putString("stream","PLAYER382 PASSED: centered real controls, actual film/episode neighbors only, true edge hiding, same ordered queue, saved position, settings report only and local verdict.\n")})
+    }
+    private fun reportPersistence382(){
+        val key=targetContext.getSharedPreferences("fixture_report382",0).getString("key",null)?:error("Missing fixture report identity")
+        check(targetContext.getSharedPreferences("audio_badge_manual_382",0).getString(key,null)=="missing")
+        com.iptvplayer.app.data.AudioBadgeEvidence.initialize(targetContext)
+        check(com.iptvplayer.app.data.AudioBadgeEvidence.states.value[key]=="missing")
+        sendStatus(2,Bundle().apply{putString("stream","REPORT382 PERSISTED after process restart.\n")})
+    }
+
     override fun onStart() {
         try {
+            if(player382){testPlayer382();finish(Activity.RESULT_OK,Bundle().apply{putString("stream","PLAYER382 ALL GATES PASSED.\n")});return}
+            if(reportPersist382){reportPersistence382();finish(Activity.RESULT_OK,Bundle().apply{putString("stream","REPORT382 RESTART PASSED.\n")});return}
             if(seed382){seedRollback382();finish(Activity.RESULT_OK,Bundle().apply{putString("stream","SEED382 PASSED.\n")});return}
             if(rollback382){testRollback382();finish(Activity.RESULT_OK,Bundle().apply{putString("stream","RESTORE382 PASSED.\n")});return}
             testSecureInput()
