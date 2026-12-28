@@ -36,6 +36,8 @@ class TvPopulatedNavigationFixture : Instrumentation() {
     private var focused365 = false
     private var broad366 = false
     private var edge367 = false
+    private var seed382 = false
+    private var rollback382 = false
     private var ibrahim367 = false
     private var details368 = false
     private var kiyas = false // yayındaki eski sürümde kıyas: hesap denemesi yeni sınıfları kullandığı için atlanır
@@ -44,6 +46,8 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         focused365 = arguments?.getString("focused365") == "1"
         broad366 = arguments?.getString("broad366") == "1"
         edge367 = arguments?.getString("edge367") == "1"
+        seed382 = arguments?.getString("seed382") == "1"
+        rollback382 = arguments?.getString("rollback382") == "1"
         ibrahim367 = arguments?.getString("ibrahim367") == "1"
         details368 = arguments?.getString("details368") == "1"
         kiyas = arguments?.getString("kiyas") == "1"
@@ -1239,8 +1243,229 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         }
     }
 
+    private val rollbackBase="http://127.0.0.1:18632"
+    private val rollbackUser="fixture-rollback-user"
+    private val rollbackPass="fixture-rollback-pass"
+    private val rollbackId="saved-before-382"
+    private fun rollbackName(i:Int)="ROLLBACK-382-"+when(i%3){0->"TR";1->"EN";else->"UNK"}+"-"+i.toString().padStart(4,'0')
+    private fun rollbackLanguage(i:Int)=when(i%3){0->"tr";1->"en";else->null}
+    private fun rollbackUrl(i:Int)="$rollbackBase/movie/$rollbackUser/$rollbackPass/$i.mp4"
+    private fun rollbackM3u()=buildString{
+        append("#EXTM3U\n")
+        for(i in 1..1000){
+            val lang=rollbackLanguage(i)?.let{" language=\"$it\""}?:""
+            val group=if(i%2==0)"Dram" else "Aksiyon"
+            append("#EXTINF:-1 kind=\"movie\" year=\"2025\" rating=\"4.0\" tvg-logo=\"$rollbackBase/poster.png?id=$i\" group-title=\"$group\"$lang,${rollbackName(i)}\n${rollbackUrl(i)}\n")
+        }
+    }
+    private fun rollbackSource()=com.iptvplayer.app.data.XtreamSource.encode(rollbackBase,rollbackUser,rollbackPass)
+    /** Runs against the installed 381, BEFORE package replacement. Never starts playback. */
+    private fun seedRollback382(){
+        val p=targetContext.getSharedPreferences("iptv",0)
+        val src=rollbackSource()
+        val json=org.json.JSONArray().put(org.json.JSONObject().put("id",rollbackId).put("name","Previously saved fixture account")
+            .put("source",src).put("updatedAt",1700000000000L).put("count",1000))
+        val url=rollbackUrl(1)
+        val saved=org.json.JSONObject().put("n",rollbackName(1)).put("u",url).put("l","$rollbackBase/poster.png?id=1")
+            .put("g","Aksiyon").put("lang","en").put("y",2025).put("k","movie")
+        check(p.edit().putString("playlists",json.toString()).putStringSet("favorites",setOf(url)).putString("recent",url)
+            .putString("recent_ch",org.json.JSONArray().put(saved).toString()).putString("my_list",org.json.JSONArray().put(saved).toString())
+            .putBoolean("builtin_catalog",false).putBoolean("redirect_catalog",false).putString("live_country","TR").commit())
+        check(targetContext.getSharedPreferences("watch_pos",0).edit().putString("watch_pos",
+            org.json.JSONObject().put(url,org.json.JSONArray().put(30_000).put(100_000).put(System.currentTimeMillis())).toString()).commit())
+        File(targetContext.filesDir,"playlists").mkdirs()
+        File(targetContext.filesDir,"playlists/$rollbackId.m3u").writeText(rollbackM3u())
+        // On-device TEST-ONLY metadata pack used by the exact old ranking algorithm:
+        // all 1000 fictitious titles have stable ratings, votes and loopback artwork.
+        // No real content, provider accounts or URLs in test files.
+        val meta=org.json.JSONArray()
+        for(i in 1..1000)meta.put(org.json.JSONObject().put("t",rollbackName(i)).put("o",rollbackName(i))
+            .put("p","$rollbackBase/poster.png?id=$i").put("b","$rollbackBase/backdrop.png?id=$i")
+            .put("g",org.json.JSONArray().put(if(i%2==0)"Dram"else "Aksiyon"))
+            .put("y",2025).put("v",9.0-i/1000.0).put("n",40000).put("r",100))
+        val dummy=org.json.JSONObject().put("pf","netflix").put("id","test-only").put("t","Fixture metadata index")
+            .put("k","movie").put("y",2025).put("v",1.0).put("n",1)
+        val pack=File(targetContext.filesDir,"stream.json.gz")
+        java.util.zip.GZIPOutputStream(pack.outputStream()).use{it.write(org.json.JSONObject()
+            .put("items",org.json.JSONArray().put(dummy)).put("meta",meta).toString().toByteArray())}
+        pack.setLastModified(System.currentTimeMillis()+3_600_000)
+        // Prevent old Turkish-specific cached layout from becoming the source of the rollback.
+        android.util.Log.i("FTV-fixture","Seeded synthetic 1000-film account, favorites, progress and cache on 381")
+        sendStatus(2,Bundle().apply{putString("stream","ROLLBACK382 SEED: actual saved config, 1000 cached films, favorite, list and playback position.\n")})
+    }
+    private fun testRollback382(){
+        val store=com.iptvplayer.app.data.PlaylistStore(targetContext)
+        check(store.playlists().any{it.id==rollbackId&&it.source==rollbackSource()})
+        check(File(targetContext.filesDir,"playlists/$rollbackId.m3u").readText()==rollbackM3u()){"Saved cached list changed during APK upgrade"}
+        check(rollbackUrl(1) in store.favorites()&&store.myList().any{it.url==rollbackUrl(1)}&&store.recentChannels().any{it.url==rollbackUrl(1)})
+        check(kotlin.math.abs((store.watchedFraction(rollbackUrl(1))?:0f)-0.3f)<0.01f)
+        val server=java.net.ServerSocket(18632,50,java.net.InetAddress.getByName("127.0.0.1"))
+        val artRequests=java.util.concurrent.atomic.AtomicInteger()
+        val media=java.util.concurrent.atomic.AtomicInteger()
+        val audioRequests=java.util.concurrent.atomic.AtomicInteger()
+        fun art(w:Int,h:Int)=java.io.ByteArrayOutputStream().use{out->
+            Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888).apply{eraseColor(Color.rgb(220,30,180));compress(Bitmap.CompressFormat.PNG,100,out);recycle()};out.toByteArray()}
+        val poster=art(144,216);val backdrop=art(256,144)
+        val executor=java.util.concurrent.Executors.newFixedThreadPool(8)
+        val worker=Thread{
+            while(!server.isClosed)try{val socket=server.accept();executor.execute{
+                socket.use{sock->try{
+                    val input=sock.getInputStream().bufferedReader();val line=input.readLine()?:""
+                    generateSequence{input.readLine()}.takeWhile{it.isNotEmpty()}.toList()
+                    val path=java.net.URI(line.split(' ').getOrElse(1){"/"})
+                    var type="image/png"
+                    val bytes=when(path.path){
+                        "/poster.png"->{artRequests.incrementAndGet();poster}
+                        "/backdrop.png"->{artRequests.incrementAndGet();backdrop}
+                        "/player_api.php"->{
+                            audioRequests.incrementAndGet();type="application/json"
+                            val id=Regex("vod_id=(\\d+)").find(path.rawQuery.orEmpty())?.groupValues?.get(1)?.toIntOrNull()?:0
+                            val reply=when(id%3){
+                                1->"""{"info":{"streams":[{"codec_type":"audio","tags":{"language":"eng"}},{"codec_type":"audio","tags":{"language":"deu"}},{"codec_type":"subtitle","tags":{"language":"tur"}}]}}"""
+                                0->"""{"info":{"audio_tracks":[{"language":"tur"},{"language":"eng"}]}}"""
+                                else->"""{"info":{"original_language":"tr","streams":[{"codec_type":"audio","tags":{"language":"eng"}},{"codec_type":"audio"},{"codec_type":"subtitle","tags":{"language":"tur"}}]}}"""
+                            }
+                            reply.toByteArray()
+                        }
+                        else->{if(path.path.startsWith("/movie/"))media.incrementAndGet();ByteArray(0)}
+                    }
+                    val code=if(bytes.isEmpty())404 else 200
+                    sock.getOutputStream().apply{write("HTTP/1.1 $code OK\r\nContent-Type: $type\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray());write(bytes);flush()}
+                }catch(_:Exception){}}
+            }}catch(_:java.net.SocketException){break}
+        }.apply{isDaemon=true;start()}
+        try{
+            val activity=startActivitySync(Intent(targetContext,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+            runningActivity=activity
+            val vm=ViewModelProvider(activity)[MainViewModel::class.java]
+            var ranked=emptyList<Channel>();val until=SystemClock.elapsedRealtime()+90_000
+            while(SystemClock.elapsedRealtime()<until){
+                runOnMainSync{ranked=vm.topFilms.filter{it.url.startsWith(rollbackBase)}}
+                if(ranked.size>=1000)break
+                SystemClock.sleep(200)
+            }
+            check(ranked.size==1000){"TOP1000 did not rebuild from preserved list: ${ranked.size}"}
+            val first50=ranked.take(50)
+            val originalOrder=ranked.map{it.url}
+            check(originalOrder==(1..1000).map(::rollbackUrl)){"Exact old score ordering changed"}
+            check(first50.any{it.language=="en"}&&first50.any{it.language=="tr"}&&first50.any{it.language.isNullOrBlank()}){"Old mixed-language ranking not restored"}
+            // Real semantics on both phone (touch mode) and TV: no TV focus prerequisite for phone.
+            fun actualLabels():Set<String>{
+                val labels=linkedSetOf<String>()
+                runOnMainSync{
+                    val (_,root)=composeRoot(activity.window.decorView)?:return@runOnMainSync
+                    fun visit(n:SemanticsNode){
+                        val b=n.boundsInWindow
+                        if(b.width>0&&b.height>0){
+                            labels+=n.config.getOrNull(SemanticsProperties.Text).orEmpty().map{it.text}
+                            labels+=n.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+                        }
+                        n.children.forEach(::visit)
+                    }
+                    visit(root.semanticsOwner.rootSemanticsNode)
+                }
+                return labels
+            }
+            fun save(name:String){
+                val bitmap=requireNotNull(uiAutomation.takeScreenshot())
+                try{File(requireNotNull(targetContext.getExternalFilesDir("ftv-evidence")),"ftv-fixture-$name.png").outputStream().use{check(bitmap.compress(Bitmap.CompressFormat.PNG,100,it))}}
+                finally{bitmap.recycle()}
+            }
+            val paintLimit=SystemClock.elapsedRealtime()+40_000;var painted=0
+            while(SystemClock.elapsedRealtime()<paintLimit&&painted<150){
+                val bitmap=uiAutomation.takeScreenshot()
+                if(bitmap!=null)try{
+                    painted=0
+                    for(y in bitmap.height/5 until bitmap.height step 6)for(x in 0 until bitmap.width step 6){
+                        val c=bitmap.getPixel(x,y)
+                        if(Color.red(c)>110&&Color.blue(c)>90&&Color.red(c)>Color.green(c)+45&&Color.blue(c)>Color.green(c)+40)painted++
+                    }
+                }finally{bitmap.recycle()}
+                if(painted<150)SystemClock.sleep(250)
+            }
+            check(artRequests.get()>0&&painted>=150){"Provider artwork did not physically paint: image requests ${artRequests.get()}, pixels $painted"}
+            check(actualLabels().any{it.contains("ROLLBACK-382-")}){"Saved synthetic title did not physically render"}
+            val evidence=com.iptvplayer.app.data.AudioBadgeEvidence
+            val badgeDeadline=SystemClock.elapsedRealtime()+40_000
+            while(SystemClock.elapsedRealtime()<badgeDeadline){
+                val state=evidence.states.value
+                if(audioRequests.get()>=8&&state[evidence.key(rollbackUrl(1))]==evidence.MISSING&&
+                    state[evidence.key(rollbackUrl(3))]==evidence.PRESENT)break
+                SystemClock.sleep(200)
+            }
+            check(evidence.states.value[evidence.key(rollbackUrl(1))]==evidence.MISSING){"Known complete non-Turkish tracks did not mark"}
+            check(evidence.states.value[evidence.key(rollbackUrl(3))]==evidence.PRESENT)
+            check(evidence.states.value[evidence.key(rollbackUrl(2))]!=evidence.MISSING){"Unknown track or subtitle made a false negative claim"}
+            var finalOrder=emptyList<String>()
+            runOnMainSync{finalOrder=vm.topFilms.filter{it.url.startsWith(rollbackBase)}.map{it.url}}
+            check(finalOrder==originalOrder){"Badge metadata altered ordering"}
+            // Inspect actual unmerged presented badge bounds. Pixel oracle checks small neutral gray mark.
+            fun badges():Map<String,Rect>{
+                val out=linkedMapOf<String,Rect>()
+                runOnMainSync{
+                    val (view,root)=composeRoot(activity.window.decorView)?:return@runOnMainSync
+                    val screen=IntArray(2).also(view::getLocationOnScreen);val window=IntArray(2).also(view::getLocationInWindow)
+                    fun visit(n:SemanticsNode){
+                        val tag=n.config.getOrNull(SemanticsProperties.TestTag)
+                        if(tag?.startsWith("ftv_no_tr_")==true){
+                            val b=n.boundsInWindow;val dx=screen[0]-window[0];val dy=screen[1]-window[1]
+                            if(b.width>0&&b.height>0)out[tag]=Rect(b.left.toInt()+dx,b.top.toInt()+dy,b.right.toInt()+dx,b.bottom.toInt()+dy)
+                        }
+                        n.children.forEach(::visit)
+                    }
+                    visit(root.semanticsOwner.unmergedRootSemanticsNode)
+                }
+                return out
+            }
+            val wanted="ftv_no_tr_"+evidence.key(rollbackUrl(1)).take(12)
+            val visibleDeadline=SystemClock.elapsedRealtime()+10_000
+            while(wanted !in badges()&&SystemClock.elapsedRealtime()<visibleDeadline)SystemClock.sleep(150)
+            val actual=badges()
+            check(wanted in actual){"Non-Turkish badge not visible on first ranked movie: ${actual.keys}"}
+            for(i in 1..24)if(i%3!=1)check("ftv_no_tr_"+evidence.key(rollbackUrl(i)).take(12) !in actual){"TR/unknown title has badge $i"}
+            val rect=requireNotNull(actual[wanted])
+            val artShot=requireNotNull(uiAutomation.takeScreenshot())
+            try{
+                check(rect.width() in 9..100&&rect.height() in 8..70){"Badge too large $rect"}
+                var gray=0
+                for(y in rect.top.coerceAtLeast(0) until rect.bottom.coerceAtMost(artShot.height))for(x in rect.left.coerceAtLeast(0) until rect.right.coerceAtMost(artShot.width)){
+                    val color=artShot.getPixel(x,y)
+                    if(Color.red(color) in 60..70&&Color.green(color) in 60..70&&Color.blue(color) in 64..74)gray++
+                }
+                check(gray>=12){"Neutral badge did not physically render: $gray"}
+            }finally{artShot.recycle()}
+            val tv=targetContext.packageManager.hasSystemFeature("android.software.leanback")
+            if(tv){
+                val rankedCard=tagged()["ftv_top1000_card_0"]?.bounds
+                if(rankedCard!=null)check(rect.right<=rankedCard.right+3&&rect.top>=rankedCard.top-3&&rect.right>rankedCard.right-rankedCard.width()/3){"Badge was not upper right of actual movie card"}
+            }
+            save("382-restored-home")
+            if(tv){
+                // Physical remote first focus from the navigation/header and into actual movie shelf.
+                repeat(3){if(!scene().heroFocused()){sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN);SystemClock.sleep(350)}}
+                if(scene().heroFocused()){sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN);SystemClock.sleep(550)}
+                check(scene().focus?.label.orEmpty().contains("ROLLBACK-382-")){"TV DOWN did not reach a saved actual film row: ${scene().focus}"}
+            }
+            // Same category route as Tümü; verify native grid and first fifty include mixed entries.
+            val action=ranked.filter{it.group.contains("Aksiyon",true)||"Aksiyon" in it.genres}
+            check(action.size>=50)
+            runOnMainSync{vm.openAll("Aksiyon",action,inTab=com.iptvplayer.app.ui.Tab.FILMS)}
+            val categoryLimit=SystemClock.elapsedRealtime()+15_000
+            while(actualLabels().none{it.contains("ROLLBACK-382-")}&&SystemClock.elapsedRealtime()<categoryLimit)SystemClock.sleep(200)
+            check(actualLabels().any{it.contains("ROLLBACK-382-")}){"Actual category grid did not render"}
+            var mixed=false
+            runOnMainSync{mixed=vm.visibleChannels().take(50).any{it.language=="en"}&&vm.visibleChannels().take(50).any{it.language.isNullOrBlank()}}
+            check(mixed){"Old category first 50 mixed-language browsing not restored"}
+            save("382-restored-category")
+            check(media.get()==0&&audioRequests.get() in 1..24){"Unexpected media request or unbounded audio metadata scan"}
+            sendStatus(2,Bundle().apply{putString("stream","ROLLBACK382 PASSED: actual preserved 381 config and history, 1000 saved films, mixed languages in first 50 home/category, native artwork pixels $painted, ${artRequests.get()} image requests, tiny verified no-TR badge only with unchanged rank; ${audioRequests.get()} bounded metadata-only queries, zero media.\n")})
+        }finally{server.close();executor.shutdownNow();worker.join(1000)}
+    }
+
     override fun onStart() {
         try {
+            if(seed382){seedRollback382();finish(Activity.RESULT_OK,Bundle().apply{putString("stream","SEED382 PASSED.\n")});return}
+            if(rollback382){testRollback382();finish(Activity.RESULT_OK,Bundle().apply{putString("stream","RESTORE382 PASSED.\n")});return}
             if (!kiyas) testHttpPolicy()
             check(targetContext.packageManager.hasSystemFeature("android.software.leanback"))
             val activity = startActivitySync(Intent(targetContext, MainActivity::class.java)

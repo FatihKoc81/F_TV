@@ -57,13 +57,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Uygulama öne geldiğinde: izin ekranından dönüldüyse kuruluma devam et. */
     private var pausedAt = 0L
-    fun onPause() { pausedAt = System.currentTimeMillis() }
+    fun onPause() { pausedAt = System.currentTimeMillis(); audioBadgeJob?.cancel(); audioBadgeKey="__initial__" }
 
     fun onResume() {
         // Uygulamadan 5 dk'dan uzun çıkıldıysa Özel Kanal kilitlenir
         if (adultOpen && pausedAt > 0 && System.currentTimeMillis() - pausedAt > 5 * 60_000) lockAdult()
         refreshWatchState()
         if (tab == Tab.HOME) loadHome()
+        scheduleAudioBadges()
         if (installAfterPermission && Updater.canInstall(getApplication())) {
             installAfterPermission = false
             downloadAndInstall()
@@ -1246,7 +1247,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Ana sayfa sıraları: önbellekteki canlı TV, filmler, diziler. */
+    private var audioBadgeJob:kotlinx.coroutines.Job?=null
+    private var audioBadgeKey="__initial__"
+    private fun scheduleAudioBadges(){
+        val current=playlists.filter{com.iptvplayer.app.data.XtreamSource.isXtream(it.source)}
+        val k=current.joinToString("|"){it.id+":"+it.updatedAt}
+        if(k==audioBadgeKey||audioBadgeJob?.isActive==true)return
+        audioBadgeKey=k
+        audioBadgeJob=viewModelScope.launch{
+            // Existing home frames and artwork first; badge verification is independent and never blocks catalog.
+            withContext(Dispatchers.IO){com.iptvplayer.app.data.AudioBadgeEvidence.initialize(getApplication())}
+            kotlinx.coroutines.delay(5_000)
+            kotlinx.coroutines.withTimeoutOrNull(90_000){while(!catalogReady||browseLoading)kotlinx.coroutines.delay(250)}
+            if(!catalogReady||browseLoading)return@launch
+            val items=(topFilms+allFilms).distinctBy{it.url}
+            com.iptvplayer.app.data.AudioBadgeEvidence.scan(getApplication(),current,items)
+        }
+    }
+
     fun loadHome() {
+        scheduleAudioBadges()
         recentChannels = store.recentChannels().filterNot { com.iptvplayer.app.data.FreeSource.isFree(it.url) || hiddenStream(it) }
         if (allFilms.isEmpty() || allSeries.isEmpty()) loadCatalog()
         viewModelScope.launch {

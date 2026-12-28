@@ -1,0 +1,107 @@
+name: F TV normal382 exact 377 order with passive verified badge
+on:
+  push:
+    branches: ['candidate/ftv-382-exact-377']
+    paths: ['.github/workflows/ftv-382-exact-377.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ftv-382-exact-377
+  cancel-in-progress: true
+env:
+  CERT: 67f222c237763bc8fcbd29d5ed3c8714b7ac5b8f67b695258b938d725748b604
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin,java-version: 17}
+      - uses: android-actions/setup-android@v3
+        with: {packages: 'platform-tools platforms;android-35 build-tools;35.0.0'}
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Exact 377 production baseline and previous signed 381
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git diff --check be8bbe9fe116b8cb506d0bf185474a84d64d92fc HEAD
+          git diff --name-only be8bbe9fe116b8cb506d0bf185474a84d64d92fc HEAD -- app/src/main app/src/ftv app/build.gradle.kts | tee changed-production.txt
+          test "$(wc -l < changed-production.txt)" = 5
+          ! grep -vE '^app/src/main/java/com/iptvplayer/app/(data/AudioBadgeEvidence.kt|ui/(AudioBadgeUi|Home|MainViewModel|Screens).kt)$' changed-production.txt
+          mkdir candidate
+          gh release download candidate-turkish-recovery-381 -p F-TV.apk -O candidate/old.apk -R "$GITHUB_REPOSITORY"
+          echo '2bb40498c5191be3e739e5a1922eed1e60f7e61a997ba26f0408d647d6840cf3  candidate/old.apk' | sha256sum -c
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs candidate/old.apk | grep -Fi "Signer #1 certificate SHA-256 digest: $CERT"
+      - name: Original normal release signer, regular F TV package only
+        env:
+          KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          keyfile="$(mktemp "$RUNNER_TEMP/ftv382.XXXXXX")"
+          trap 'rm -f "$keyfile"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$keyfile"
+          unset KEYSTORE_BASE64
+          export RELEASE_STORE_FILE="$keyfile"
+          chmod +x gradlew
+          ./gradlew --no-daemon --max-workers=2 :app:assembleFtvRelease :app:assembleFtvDebugAndroidTest -PversionCode=382 -PupdateRepo=FatihKoc81/F_TV -PtestRunner=com.iptvplayer.app.TvPopulatedNavigationFixture
+          mapfile -t releaseapks < <(find app/build/outputs/apk/ftv/release -maxdepth 1 -name '*.apk')
+          test "${#releaseapks[@]}" = 1
+          cp "${releaseapks[0]}" candidate/new.apk
+          mapfile -t tests < <(find app/build/outputs/apk/androidTest/ftv/debug -maxdepth 1 -name '*.apk')
+          test "${#tests[@]}" = 1
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          "$BT/apksigner" sign --ks "$keyfile" --ks-key-alias "$RELEASE_KEY_ALIAS" --ks-pass env:RELEASE_STORE_PASSWORD --key-pass env:RELEASE_KEY_PASSWORD --out candidate/test.apk "${tests[0]}"
+          for apk in candidate/old.apk candidate/new.apk candidate/test.apk;do "$BT/apksigner" verify --print-certs "$apk" | grep -Fi "Signer #1 certificate SHA-256 digest: $CERT";done
+          "$BT/aapt" dump badging candidate/new.apk | grep -F "package: name='com.iptvplayer.app' versionCode='382' versionName='1.0.382'"
+          sha256sum candidate/new.apk | tee candidate/sha256.txt
+      - uses: actions/upload-artifact@v4
+        with: {name: ftv382-normal-native, path: candidate/, if-no-files-found: error}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ftv382-normal-signed
+          path: |
+            candidate/new.apk
+            candidate/sha256.txt
+          if-no-files-found: error
+  test:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {device: tv-240, api: 31, target: android-tv, arch: x86, profile: tv_1080p, density: '240'}
+          - {device: tv-320, api: 31, target: android-tv, arch: x86, profile: tv_1080p, density: '320'}
+          - {device: phone, api: 34, target: google_apis, arch: x86_64, profile: pixel_6, density: 'phone'}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/download-artifact@v4
+        with: {name: ftv382-normal-native, path: candidate}
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.target }}
+          arch: ${{ matrix.arch }}
+          profile: ${{ matrix.profile }}
+          emulator-boot-timeout: 600
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save
+          script: bash tools/smoke-rollback382.sh ${{ matrix.density }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: 'ftv382-normal-${{ matrix.device }}-evidence', path: evidence/, if-no-files-found: warn}
