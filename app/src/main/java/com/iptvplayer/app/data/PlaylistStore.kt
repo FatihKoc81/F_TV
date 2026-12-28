@@ -74,7 +74,46 @@ class PlaylistStore(private val context: Context) {
     fun channelsNow(p: Playlist): List<Channel> {
         val f = file(p.id)
         if (!f.exists()) rawText(p)
-        return f.bufferedReader(Charsets.UTF_8, 1 shl 16).use { M3uParser.parse(it.lineSequence()) }.filterNot { Adult.isAdult(it) }
+        val cached = f.bufferedReader(Charsets.UTF_8, 1 shl 16).use { M3uParser.parse(it.lineSequence()) }
+            .filterNot { Adult.isAdult(it) }
+        val evidence = readAudioEvidence(p)
+        if (evidence.length() == 0) return cached
+        return cached.map { c -> evidence.optString(audioKey(c.url)).takeIf { it.isNotBlank() }
+            ?.let { c.copy(language = it) } ?: c }
+    }
+
+    private fun audioKey(url: String): String = java.security.MessageDigest.getInstance("SHA-256")
+        .digest(url.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+    private fun audioFile(p: Playlist) = File(dir, "${p.id}-audio-${p.updatedAt}.json")
+    private fun readAudioEvidence(p: Playlist): JSONObject = runCatching {
+        JSONObject(audioFile(p).readText())
+    }.getOrElse { JSONObject() }
+
+    /** Upgrade old M3U metadata without replacing the account/list or downloading media.
+     * One successful or failed attempt per day per exact playlist. Only exact URL matches.
+     */
+    fun recoverAudioEvidence(p: Playlist): Boolean {
+        if (!XtreamSource.isXtream(p.source) && !p.source.startsWith("http://") && !p.source.startsWith("https://")) return false
+        val attempt = "audio379-attempt-${p.id}-${p.updatedAt}"
+        if (System.currentTimeMillis() - prefs.getLong(attempt, 0) < 86_400_000L) return false
+        val cached = channelsNow(p)
+        if (cached.none { (it.isVod || it.isSeries || it.kind == "movie") && !TurkishBrowse.verified(it) }) return false
+        prefs.edit().putLong(attempt, System.currentTimeMillis()).apply()
+        val urls = cached.mapTo(HashSet()) { it.url }
+        val fresh = M3uParser.parse(fetch(p.source)).filterNot { Adult.isAdult(it) }
+        val evidence = readAudioEvidence(p)
+        var changed = false
+        for (c in fresh) {
+            if (c.url !in urls) continue
+            val lang = c.language?.takeIf { it.isNotBlank() } ?: continue
+            val key = audioKey(c.url)
+            if (evidence.optString(key) != lang) { evidence.put(key, lang); changed = true }
+        }
+        if (!changed || playlists().none { it.id == p.id && it.updatedAt == p.updatedAt }) return false
+        val target = audioFile(p); val temp = File(target.path + ".tmp")
+        temp.writeText(evidence.toString())
+        if (!temp.renameTo(target)) { temp.delete(); return false }
+        return true
     }
 
     private fun rawText(p: Playlist): String {
