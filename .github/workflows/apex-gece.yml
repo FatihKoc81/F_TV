@@ -5,8 +5,7 @@ name: APEX gece bakımı
 # sanal TV ve telefon denemeleri → geçerse main ve sürüm, geçmezse yayın yok. Hata yoksa hiçbir şey değişmez.
 # Açıp kapatma ve son gecenin sonucu APEX'te (Görevler → F TV gece bakımı). Ayrıntı: tools/gece/README.md.
 on:
-  schedule:
-    - cron: '35 23 * * *' # 02:35 İstanbul; GitHub geciktirebildiği için erken başlar, 03:00'ü iş içinde bekler
+  # Otomatik yayın durduruldu; gece kontrolü yalnız salt okunur yapılır.
   workflow_dispatch:
     inputs:
       deneme: { description: 'Deneme: yayınlama, main''e yazma', type: boolean, default: true }
