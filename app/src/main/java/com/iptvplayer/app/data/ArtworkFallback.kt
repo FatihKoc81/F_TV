@@ -45,6 +45,7 @@ object ArtworkFallback {
     }
     internal fun valid(value:String):String?=runCatching{
         val v=value.trim()
+        if(ArtworkAccessPolicy.blocked(v))return@runCatching null
         val u=URI(v)
         val path=u.path.orEmpty().lowercase(java.util.Locale.ROOT)
         if(u.scheme?.lowercase() !in setOf("http","https")||u.host.isNullOrBlank()||u.userInfo!=null||
@@ -70,7 +71,7 @@ object ArtworkFallback {
     }
     fun sources(c:Channel,wide:Boolean):List<String>{
         val exact=catalogueArt(c)
-        return (provider[c.url].orEmpty()+listOfNotNull(if(wide)exact?.backdrop else null,exact?.poster)).distinct()
+        return (provider[c.url].orEmpty()+listOfNotNull(if(wide)exact?.backdrop else null,exact?.poster)).filter(ArtworkAccessPolicy::allowed).distinct()
     }
     fun has(c:Channel)=provider[c.url]?.isNotEmpty()==true||catalogueArt(c)?.poster!=null
 }
