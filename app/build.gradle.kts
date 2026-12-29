@@ -4,7 +4,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val prepareArtworkMetadata by tasks.registering(Copy::class) {
+val prepareArtworkMetadata by tasks.registering(Sync::class) {
     from(rootProject.file("paketler/tmdb.json.gz")){rename{"tmdb.json.pack"}}
     from(rootProject.file("paketler/tmdb-independent-artwork.json.gz")){rename{"tmdb-independent-artwork.json.pack"}}
     into(layout.buildDirectory.dir("generated/ftv-artwork"))
