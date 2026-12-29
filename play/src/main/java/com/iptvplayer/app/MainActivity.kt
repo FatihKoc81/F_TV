@@ -141,6 +141,7 @@ class MainActivity : ComponentActivity() {
     private fun startApp() {
         appStarted = true
         com.iptvplayer.app.ui.NoPoster.init(this)
+        com.iptvplayer.app.data.ArtworkFallback.load(this)
         setContent {
             IptvTheme {
                 Surface(Modifier.fillMaxSize(), color = Background) {
