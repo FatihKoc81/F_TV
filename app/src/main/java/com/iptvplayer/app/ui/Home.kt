@@ -1404,7 +1404,7 @@ private fun HeroCard(c: Channel, wide: Boolean, height: Dp, pad: Dp, focus: Focu
             if(e.type==androidx.compose.ui.input.key.KeyEventType.KeyDown&&dots.first>1){
                 when(e.key){androidx.compose.ui.input.key.Key.PageUp->{onPage((dots.second+dots.first-1)%dots.first);true};androidx.compose.ui.input.key.Key.PageDown->{onPage((dots.second+1)%dots.first);true};else->false}
             }else false
-        } else Modifier)
+        } else Modifier.testTag("ftv_phone_hero_frame"))
         .shadow(24.dp, shape, ambientColor = Accent1, spotColor = Accent1)
         .clip(shape).border(if (wide) 2.5.dp else 2.dp, neon, shape)) {
         // Use the same recoverable provider-art loader as actual film cards; the hero's
@@ -1505,6 +1505,7 @@ private fun HeroCard(c: Channel, wide: Boolean, height: Dp, pad: Dp, focus: Focu
             repeat(dots.first) { k ->
                 Box(Modifier.size(if (wide) 12.dp else 8.dp).clip(CircleShape)
                     .background(if (k == dots.second) Color(0xFFFF2A35) else Color.White.copy(alpha = 0.85f))
+                    .testTag("ftv_hero_dot_$k")
                     .then(if(!wide)Modifier.clickable{onPage(k)}else Modifier))
             }
         }
