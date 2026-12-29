@@ -4,7 +4,14 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose") version "2.0.21"
 }
 
+val prepareArtworkMetadata by tasks.registering(Copy::class) {
+    from(rootProject.file("../paketler/tmdb.json.gz"))
+    into(layout.buildDirectory.dir("generated/ftv-artwork"))
+}
+tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(prepareArtworkMetadata) }
+
 android {
+    sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/ftv-artwork"))
     namespace = "com.iptvplayer.app"
     compileSdk = 36
     defaultConfig {
