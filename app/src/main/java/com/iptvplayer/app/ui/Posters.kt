@@ -447,6 +447,9 @@ private const val FULL_WAIT_MS = 12_000L
 private const val ROUNDS = 3
 
 /** Filmin afişleri, önce asıl olan. */
-internal val Channel.posters: List<String?> get() = listOf(logo, logoAlt)
+internal val Channel.posters: List<String?> get() = (listOf(logoAlt,logo)+ArtworkFallback.sources(this,false)).distinct()
 /** Geniş resim: yoksa ya da sunucusu kapalıysa afiş. */
-internal fun Channel.wideArt(): String? = NoPoster.best(backdrop, logo, logoAlt)
+internal fun Channel.wideArt(): String? {
+    val independent=ArtworkFallback.catalogueArt(this)
+    return NoPoster.best(backdrop,independent?.backdrop,logoAlt,logo,independent?.poster,*ArtworkFallback.sources(this,true).toTypedArray())
+}
