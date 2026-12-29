@@ -1379,7 +1379,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
 private var screenH = 0.dp
 
 /** Geniş resmin sunucusu kapalıyken yerine dik afiş geldi: ekrana yayılıp bulanıklaşmaz, sağda bütün hâliyle durur (2026-12-26). */
-private fun Channel.spareFor(img: String?) = img != null && backdrop != null && img != backdrop
+private fun Channel.spareFor(img: String?) = img != null && backdrop != null && img != backdrop && img != com.iptvplayer.app.data.ArtworkFallback.catalogueArt(this)?.backdrop
 private const val SPARE_DIM = 0.3f
 @Composable
 private fun SpareArt(img: String?) = coil.compose.AsyncImage(model = img, contentDescription = null, contentScale = ContentScale.Fit,
@@ -2113,8 +2113,8 @@ private fun ExpandRow(title: String, list: List<Channel>, wide: Boolean, pad: Dp
                         // kenarlardaki boşluğu aynı afişin karartılmış hâli doldurur
                         // Sahip 2026-12-26 ("içleri boş"): geciken afişin yerinde filmin adı durur, gelmezse yedek afiş denenir (PosterArt)
                         PosterArt(c, c.posters, if (wide) displayTitle(c) else null, Modifier.fillMaxSize(), fill = true)
-                        if (expanded && c.backdrop != null) coil.compose.AsyncImage(
-                            model = coil.request.ImageRequest.Builder(LocalContext.current).data(c.backdrop).crossfade(false).build(),
+                        if (expanded && c.wideArt() != null) coil.compose.AsyncImage(
+                            model = coil.request.ImageRequest.Builder(LocalContext.current).data(c.wideArt()).crossfade(false).build(),
                             contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                         if (expanded || !wide) {
                             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.9f))))
@@ -2416,7 +2416,7 @@ private fun DetailsOverlay(vm: MainViewModel, c: Channel, wide: Boolean) {
                                     ) {
                                         Box(Modifier.width(if (wide) 200.dp else 130.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(6.dp)).background(SurfaceColor),
                                             contentAlignment = Alignment.Center) {
-                                            SubcomposeAsyncImage(model = NoPoster.best(ep.logo, c.backdrop, c.logo, c.logoAlt), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                            SubcomposeAsyncImage(model = NoPoster.best(ep.logo, c.wideArt()), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                                             Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(30.dp)
                                                 .background(Color.Black.copy(alpha = 0.45f), CircleShape).padding(3.dp))
                                         }
@@ -2856,7 +2856,7 @@ private fun PhoneDetails(vm: MainViewModel, c: Channel) {
                             Row(Modifier.fillMaxWidth().clickable { PlayerActivity.start(context, eps, i, dub = vm.shouldAutoDub(ep)) }
                                 .padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.Top) {
                                 Box(Modifier.width(130.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(6.dp)).background(SurfaceColor), contentAlignment = Alignment.Center) {
-                                    SubcomposeAsyncImage(model = NoPoster.best(ep.logo, c.backdrop, c.logo, c.logoAlt), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                    SubcomposeAsyncImage(model = NoPoster.best(ep.logo, c.wideArt()), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                                     Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(30.dp).background(Color.Black.copy(alpha = 0.45f), CircleShape).padding(3.dp))
                                 }
                                 Spacer(Modifier.width(12.dp))
