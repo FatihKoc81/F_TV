@@ -1,4 +1,4 @@
-name: F TV 386 stable channel 377 upgrades and Ibrahim
+name: F TV 387 stable channel 377 upgrades and Ibrahim
 on:
   push:
     branches: ['candidate/ftv-386-stable-ibrahim']
@@ -95,21 +95,16 @@ jobs:
           export RELEASE_STORE_FILE="$keyfile"
           chmod +x gradlew
           bash app/generate-player-fixture.sh app
-          ./gradlew --no-daemon --max-workers=2 ":app:assemble${TASK}Release" ":app:assemble${TASK}DebugAndroidTest" -PversionCode=386 -PupdateRepo=FatihKoc81/F_TV -PtestRunner=com.iptvplayer.app.TvPopulatedNavigationFixture
+          ./gradlew --no-daemon --max-workers=2 ":app:assemble${TASK}Release" ":app:assemble${TASK}DebugAndroidTest" -PversionCode=387 -PupdateRepo=FatihKoc81/F_TV -PtestRunner=com.iptvplayer.app.TvPopulatedNavigationFixture
           mapfile -t releaseapks < <(find "app/build/outputs/apk/$FLAVOR/release" -maxdepth 1 -name '*.apk')
           test "${#releaseapks[@]}" = 1
           cp "${releaseapks[0]}" candidate/new.apk
-          if [ "$FLAVOR" = ftv ]; then
-            GH_TOKEN=${{ github.token }} gh release download candidate-independent-tmdb-386 -p 'F-TV-386-TMDB-Test.apk' -O candidate/exact.apk -R "$GITHUB_REPOSITORY"
-            echo '3371e65dcaf5c6b61cc441ace05d514fbb33a85ad2fbd6987286041240050345  candidate/exact.apk' | sha256sum -c
-            mv candidate/exact.apk candidate/new.apk
-          fi
           mapfile -t tests < <(find "app/build/outputs/apk/androidTest/$FLAVOR/debug" -maxdepth 1 -name '*.apk')
           test "${#tests[@]}" = 1
           BT="$ANDROID_HOME/build-tools/35.0.0"
           "$BT/apksigner" sign --ks "$keyfile" --ks-key-alias "$RELEASE_KEY_ALIAS" --ks-pass env:RELEASE_STORE_PASSWORD --key-pass env:RELEASE_KEY_PASSWORD --out candidate/test.apk "${tests[0]}"
           for apk in candidate/old.apk candidate/new.apk candidate/test.apk;do "$BT/apksigner" verify --print-certs "$apk" | grep -Fi "Signer #1 certificate SHA-256 digest: $CERT";done
-          "$BT/aapt" dump badging candidate/new.apk | grep -F "package: name='$PKG' versionCode='386' versionName='1.0.386'"
+          "$BT/aapt" dump badging candidate/new.apk | grep -F "package: name='$PKG' versionCode='387' versionName='1.0.387'"
           sha256sum candidate/new.apk | tee candidate/sha256.txt
           test "$(unzip -p candidate/new.apk assets/tmdb-independent-artwork.json.pack | sha256sum | awk '{print $1}')" = "$(awk '{print $1}' candidate/pack-sha256.txt)"
           unzip -l candidate/new.apk | grep -F assets/tmdb-approved-logo.png.b64
@@ -127,10 +122,10 @@ jobs:
               print('Exactly two intended reference packs; gzip bytes preserved, no duplicate legacy asset.')
           PY
       - uses: actions/upload-artifact@v4
-        with: {name: 'ftv386-stable-native-${{ matrix.flavor }}', path: candidate/, if-no-files-found: error}
+        with: {name: 'ftv387-stable-native-${{ matrix.flavor }}', path: candidate/, if-no-files-found: error}
       - uses: actions/upload-artifact@v4
         with:
-          name: 'ftv386-stable-signed-${{ matrix.flavor }}'
+          name: 'ftv387-stable-signed-${{ matrix.flavor }}'
           path: |
             candidate/new.apk
             candidate/sha256.txt
@@ -157,7 +152,7 @@ jobs:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
       - uses: actions/download-artifact@v4
-        with: {name: 'ftv386-stable-native-${{ matrix.flavor }}', path: candidate}
+        with: {name: 'ftv387-stable-native-${{ matrix.flavor }}', path: candidate}
       - name: KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -172,12 +167,12 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save
           script: |
-            sed -i "s/^PKG=com.iptvplayer.app$/PKG=$PKG/;s/versionCode=385/versionCode=377/" tools/smoke-carousel386.sh
+            sed -i "s/^PKG=com.iptvplayer.app$/PKG=$PKG/;s/versionCode=385/versionCode=377/;s/versionCode=386/versionCode=387/" tools/smoke-carousel386.sh
             sed -i "s/^PKG=com.iptvplayer.app$/PKG=$PKG/" tools/smoke-official386.sh
             bash tools/smoke-official386.sh ${{ matrix.density }}
       - uses: actions/upload-artifact@v4
         if: always()
-        with: {name: 'ftv386-stable-${{ matrix.flavor }}-${{ matrix.device }}-evidence', path: evidence/, if-no-files-found: warn}
+        with: {name: 'ftv387-stable-${{ matrix.flavor }}-${{ matrix.device }}-evidence', path: evidence/, if-no-files-found: warn}
 
 # Native phone system immersive tutorial is pre-acknowledged in isolated fixture.
 
