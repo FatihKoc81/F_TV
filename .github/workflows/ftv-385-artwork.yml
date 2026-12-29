@@ -28,7 +28,7 @@ jobs:
       PREVIOUS_SHA: ${{ matrix.sha }}
     steps:
       - uses: actions/checkout@v4
-        with: {fetch-depth: 0, persist-credentials: false}
+        with: {fetch-depth: 1, persist-credentials: false}
       - uses: actions/setup-java@v4
         with: {distribution: temurin,java-version: 17}
       - uses: android-actions/setup-android@v3
@@ -39,6 +39,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          git fetch --no-tags --depth=1 origin 089af79689acf9ce49f179dd3f102155c3b7bfd4
           git diff --check 089af79689acf9ce49f179dd3f102155c3b7bfd4 HEAD
           git diff --name-only 089af79689acf9ce49f179dd3f102155c3b7bfd4 HEAD -- app/src/main app/src/ftv app/src/ibrahim app/build.gradle.kts | tee changed-production.txt
           test "$(wc -l < changed-production.txt)" = 5
