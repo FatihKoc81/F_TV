@@ -1,0 +1,93 @@
+name: F TV exact 387 populated TV recheck with local TLS fixture
+on:
+  push:
+    branches: ['verify/ftv-387-populated-recheck']
+    paths: ['.github/workflows/ftv-387-populated-recheck.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 1, persist-credentials: false}
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: 17}
+      - uses: android-actions/setup-android@v3
+        with: {packages: 'platform-tools platforms;android-36 build-tools;35.0.0'}
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Check exact production source and prior trusted artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git fetch --depth=1 origin 4a9f6890277c3bb0d4fad01f395c7c86c69cdb22
+          git diff --exit-code 4a9f6890277c3bb0d4fad01f395c7c86c69cdb22 HEAD -- play/src play/build.gradle.kts
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/52426782724 --jq .head_sha)" = 4a9f6890277c3bb0d4fad01f395c7c86c69cdb22
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/52426782724 --jq .conclusion)" = success
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/artifacts/18105192363 --jq .digest)" = 'sha256:7cdd2d2c385eafe5666ba1acc7e2a5830570a655dd56d413a65b008c3ae16fd3'
+      - uses: actions/download-artifact@v4
+        with: {name: ftv387-play-poster-native, path: baseline, github-token: "${{ github.token }}", run-id: 52426782724}
+      - name: Compile existing instrumentation only and sign disposable emulator copies
+        run: |
+          set -euo pipefail
+          bash play/generate-player-fixture.sh play
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          mkdir -p qa
+          keytool -genkeypair -storetype PKCS12 -keystore /tmp/ftv-fixture.p12 -storepass fixture-only -keypass fixture-only -alias fixture -dname CN=TVLifecycleFixture -keyalg RSA -keysize 2048 -validity 2
+          "$BT/apksigner" sign --ks /tmp/ftv-fixture.p12 --ks-pass pass:fixture-only --key-pass pass:fixture-only --out qa/app387.apk baseline/new.apk
+          "$BT/aapt" dump badging qa/app387.apk | grep -F "package: name='com.fatihkoc.ftvplayer' versionCode='387' versionName='1.1.0'"
+          python3 - <<'PY'
+          import zipfile
+          def payload(p):
+              with zipfile.ZipFile(p) as z:
+                  return {n:z.read(n) for n in z.namelist() if not n.upper().startswith("META-INF/")}
+          assert payload('baseline/new.apk')==payload('qa/app387.apk'), "Baseline production payload changed"
+          print("Exact 387 APK payload matches, only disposable fixture signature changed")
+          PY
+          keytool -J-Dkeystore.pkcs12.legacy -genkeypair -storetype PKCS12 -keystore play/src/androidTest/assets/fixture-tls.p12 -alias fixture -storepass fixture-only-password -keypass fixture-only-password -keyalg RSA -keysize 2048 -validity 2 -dname CN=localhost -ext SAN=dns:localhost
+          for test in TvPopulatedNavigationFixture; do
+            bash ./gradlew --max-workers=2 -p play assembleDebugAndroidTest -PftvVersionCode=387 -PftvVersionName=1.1.0 -PftvTestRunner=$test
+            mapfile -t p < <(find play/build/outputs/apk/androidTest/debug -type f -name '*.apk')
+            test "${#p[@]}" -eq 1
+            "$BT/apksigner" sign --ks /tmp/ftv-fixture.p12 --ks-pass pass:fixture-only --key-pass pass:fixture-only --out "qa/$test.apk" "${p[0]}"
+            "$BT/apksigner" verify "qa/$test.apk"
+            "$BT/aapt" dump xmltree "qa/$test.apk" AndroidManifest.xml | grep -F "com.iptvplayer.app.$test"
+          done
+          mv qa/TvPopulatedNavigationFixture.apk qa/populated.apk
+          sha256sum baseline/new.apk qa/*.apk | tee qa/sha256.txt
+      - uses: actions/upload-artifact@v4
+        with: {name: ftv387-populated-emulator-fixtures-only, path: qa, if-no-files-found: error}
+  native:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {density: '320', mode: populated}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/download-artifact@v4
+        with: {name: ftv387-populated-emulator-fixtures-only, path: qa}
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 31
+          target: android-tv
+          arch: x86
+          profile: tv_1080p
+          ram-size: 2048M
+          emulator-boot-timeout: 600
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save
+          script: bash play/smoke-lifecycle387.sh ${{ matrix.density }} ${{ matrix.mode }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: 'ftv387-${{ matrix.mode }}-${{ matrix.density }}-evidence', path: evidence/, if-no-files-found: warn}
