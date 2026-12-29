@@ -6,6 +6,7 @@ plugins {
 
 val prepareArtworkMetadata by tasks.registering(Copy::class) {
     from(rootProject.file("paketler/tmdb.json.gz"))
+    from(rootProject.file("paketler/tmdb-independent-artwork.json.gz"))
     into(layout.buildDirectory.dir("generated/ftv-artwork"))
 }
 tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(prepareArtworkMetadata) }
