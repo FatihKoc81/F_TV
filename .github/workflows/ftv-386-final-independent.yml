@@ -109,8 +109,9 @@ jobs:
           for apk in candidate/old.apk candidate/new.apk candidate/test.apk;do "$BT/apksigner" verify --print-certs "$apk" | grep -Fi "Signer #1 certificate SHA-256 digest: $CERT";done
           "$BT/aapt" dump badging candidate/new.apk | grep -F "package: name='$PKG' versionCode='386' versionName='1.0.386'"
           sha256sum candidate/new.apk | tee candidate/sha256.txt
-          test "$(unzip -p candidate/new.apk assets/tmdb-independent-artwork.json.gz | sha256sum | awk '{print $1}')" = "$(awk '{print $1}' candidate/pack-sha256.txt)"
+          test "$(unzip -p candidate/new.apk assets/tmdb-independent-artwork.json.pack | sha256sum | awk '{print $1}')" = "$(awk '{print $1}' candidate/pack-sha256.txt)"
           unzip -l candidate/new.apk | grep -F assets/tmdb-approved-logo.png.b64
+          unzip -l candidate/new.apk | grep -F assets/tmdb.json.pack
       - uses: actions/upload-artifact@v4
         with: {name: 'ftv386-poster-normal-native-${{ matrix.flavor }}', path: candidate/, if-no-files-found: error}
       - uses: actions/upload-artifact@v4
