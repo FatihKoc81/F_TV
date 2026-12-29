@@ -33,6 +33,11 @@ if [ "$1" = 320 ];then
     echo "IBRAHIM387 BASELINE: rotation present in this exact fixture run; source rule still corrected" | tee evidence/baseline-status.txt
   fi
   adb shell am force-stop "$PKG"
+  # Old diagnostic filled caches. Reset ONLY this isolated synthetic fixture, then seed the exact prior package again before upgrade.
+  adb shell pm clear "$PKG" | grep Success
+  adb shell am instrument -w -e seed382 1 -e poster383 1 -e carousel386 1 -e ibrahimHero388 1 "$RUNNER" | tee evidence/reseed.txt
+  grep -F "SEED382 PASSED" evidence/reseed.txt
+  adb shell am force-stop "$PKG"
 fi
 adb shell cmd package list packages -U "$PKG" | awk -v p="$PKG" '$1=="package:"p {print $2}' > evidence/uid-before.txt
 adb shell dumpsys package "$PKG" | grep -m1 firstInstallTime > evidence/first-before.txt
@@ -46,7 +51,8 @@ cmp evidence/first-before.txt evidence/first-after.txt
 adb shell dumpsys package "$PKG" | grep versionCode=388
 for phase in upgraded reopened;do
   adb shell am force-stop "$PKG"
-  adb shell am instrument -w -e rollback382 1 -e poster383 1 -e carousel386 1 -e ibrahimHero388 1 "$RUNNER" | tee "evidence/$phase.txt"
+  reopened=0; [ "$phase" != reopened ] || reopened=1
+  adb shell am instrument -w -e rollback382 1 -e poster383 1 -e carousel386 1 -e ibrahimHero388 1 -e ibrahimHeroReopened388 "$reopened" "$RUNNER" | tee "evidence/$phase.txt"
   grep -F 'IBRAHIM388 HERO PASSED' "evidence/$phase.txt"
   grep -F 'ARTWORK_POLICY386 PASSED' "evidence/$phase.txt"
   grep -F 'ROLLBACK382 PASSED' "evidence/$phase.txt"

@@ -42,6 +42,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
     private var artwork385 = false
     private var carousel386 = false
     private var ibrahimHero388 = false
+    private var ibrahimHeroReopened388 = false
     private var official386 = false
     private var observeBroken382 = false
     private var posterQueue383 = false
@@ -62,6 +63,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         artwork385=arguments?.getString("artwork385")=="1"
         carousel386=arguments?.getString("carousel386")=="1"
         ibrahimHero388=arguments?.getString("ibrahimHero388")=="1"
+        ibrahimHeroReopened388=ibrahimHero388&&arguments?.getString("ibrahimHeroReopened388")=="1"
         official386=arguments?.getString("official386")=="1"
         observeBroken382=arguments?.getString("observeBroken382")=="1"
         posterQueue383=arguments?.getString("posterQueue383")=="1"
@@ -1380,9 +1382,13 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             runningActivity=activity
             val vm=ViewModelProvider(activity)[MainViewModel::class.java]
             var ranked=emptyList<Channel>();val until=SystemClock.elapsedRealtime()+90_000
+            val expectedRank=(1..1000).map(::rollbackUrl)
             while(SystemClock.elapsedRealtime()<until){
-                runOnMainSync{ranked=vm.topFilms.filter{it.url.startsWith(rollbackBase)}}
-                if(ranked.size>=1000)break
+                var ready=false
+                runOnMainSync{ranked=vm.topFilms.filter{it.url.startsWith(rollbackBase)};ready=vm.catalogReady&&!vm.browseLoading}
+                // On a warm disk cache, the snapshot is shown before the asynchronous full
+                // catalogue rebuild; keep the strict identity/order check once it settles.
+                if(ranked.size>=1000&&(!ibrahimHeroReopened388||(ready&&(unknown384||ranked.map{it.url}==expectedRank))))break
                 SystemClock.sleep(200)
             }
             check(ranked.size==1000){"TOP1000 did not rebuild from preserved list: ${ranked.size}"}
@@ -1463,7 +1469,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                         SystemClock.sleep(200)
                     }
                     save("383-eight-recovered")
-                    check(count==8&&cdnRequests.get()>0&&artRequests.get()>0){"Native fallback did not paint all eight real rank cards: $count, CDN=${cdnRequests.get()} provider=${artRequests.get()}"}
+                    check(count==8&&(ibrahimHeroReopened388||(cdnRequests.get()>0&&artRequests.get()>0))){"Native fallback did not paint all eight real rank cards: $count, CDN=${cdnRequests.get()} provider=${artRequests.get()}"}
                     sendStatus(2,Bundle().apply{putString("stream","POSTER383 EIGHT NATIVE CARDS PAINTED via original provider fallback; CDN failures ${cdnRequests.get()}, provider image requests ${artRequests.get()}.\n")})
                 }
             }
@@ -1646,7 +1652,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                 if(painted<150)SystemClock.sleep(250)
             }
             if(painted<150)save("382-artwork-failure")
-            check(artRequests.get()>0&&painted>=150){"Provider artwork did not physically paint: image requests ${artRequests.get()}, pixels $painted"}
+            check((ibrahimHeroReopened388||artRequests.get()>0)&&painted>=150){"Provider artwork did not physically paint: image requests ${artRequests.get()}, pixels $painted"}
             check(actualLabels().any{it.contains("ROLLBACK-382-")}){"Saved synthetic title did not physically render"}
             if(unknown384){
                 val state=com.iptvplayer.app.data.AudioBadgeEvidence.states.value
@@ -1663,7 +1669,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             val badgeDeadline=SystemClock.elapsedRealtime()+40_000
             while(SystemClock.elapsedRealtime()<badgeDeadline){
                 val state=evidence.states.value
-                if(audioRequests.get()>=8&&state[evidence.key(rollbackUrl(1))]==evidence.MISSING&&
+                if((ibrahimHeroReopened388||audioRequests.get()>=8)&&state[evidence.key(rollbackUrl(1))]==evidence.MISSING&&
                     state[evidence.key(rollbackUrl(3))]==evidence.PRESENT)break
                 SystemClock.sleep(200)
             }
@@ -1733,7 +1739,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             if(unknown384)check(!mixed) else check(mixed){"Old category first 50 mixed-language browsing not restored"}
             save("382-restored-category")
             check(media.get()==0&&audioRequests.get() in 0..24){"Unexpected media request or unbounded audio metadata scan"}
-            if(poster383)check(cdnRequests.get()>0&&artRequests.get()>0){"No genuine CDN failure / provider fallback observed"}
+            if(poster383&&!ibrahimHeroReopened388)check(cdnRequests.get()>0&&artRequests.get()>0){"No genuine CDN failure / provider fallback observed"}
             if(artwork385){
                 val url="http://127.0.0.2:18632/recovery-poster.png?id=cache385"
                 val net=com.iptvplayer.app.ui.PosterNet
