@@ -550,13 +550,14 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
         else -> (vm.topFilms+vm.homeFilms+vm.allFilms)
     }}
     val desired=remember(kind,vm.topFilms,vm.homeFilms,vm.allFilms,vm.freeSeries,vm.allSeries,wide,NoPoster.version){
-        when(kind){
+        val arranged=when(kind){
             Tab.SERIES -> vm.freeSeries.take(8).ifEmpty{vm.allSeries.take(6)}
             Tab.FILMS -> vm.allFilms.drop(3).take(6).ifEmpty{vm.allFilms.take(6)}
             else -> (vm.topFilms.filter{(it.year?:0)>=HERO_MIN_YEAR}.take(20).filter{it.backdrop!=null}.shuffled(kotlin.random.Random(heroSeed)).take(6)+vm.homeFilms.filter{(it.year?:0)>=HERO_MIN_YEAR}.shuffled(kotlin.random.Random(heroSeed xor 31)).take(8)).distinctBy{it.url}.take(8)
         }.let{l->l.filter{(it.year?:0)>=HERO_MIN_YEAR}.ifEmpty{l}}
             .let{l->(if(wide)l.filter{it.backdrop!=null}else emptyList()).ifEmpty{l.filter{it.logo!=null}}.ifEmpty{l}}
-            .withPosters().ifEmpty{eligiblePool.withPosters().distinctBy{it.url}.take(8)}
+        arranged.withPosters().ifEmpty{eligiblePool.withPosters().distinctBy{it.url}.take(8)}
+            .ifEmpty{arranged.ifEmpty{eligiblePool.take(8)}.distinctBy{it.url}.take(8)}
     }
     var selectedHeroUrl by remember(kind){mutableStateOf<String?>(null)}
     val actualHero=desired.firstOrNull{it.url==selectedHeroUrl}
