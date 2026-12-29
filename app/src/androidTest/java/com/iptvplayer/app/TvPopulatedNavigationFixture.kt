@@ -1708,10 +1708,10 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         check(c.getSharedPreferences("iptv",0).edit().putString("playlists",plist.toString()).putBoolean("builtin_catalog",false).putBoolean("redirect_catalog",false).commit())
         val dir=java.io.File(c.filesDir,"playlists");dir.mkdirs()
         java.io.File(dir,"$id.m3u").writeText(buildString{
-            append("#EXTM3U\\n")
+            append("#EXTM3U\n")
             for((i,f) in films.withIndex()){
                 val o=rows.getJSONObject(i);val genre=o.optJSONArray("g")?.optString(0)?.ifBlank{"Film"}?:"Film"
-                append("#EXTINF:-1 kind=\\\"movie\\\" year=\\\"${f.year}\\\" group-title=\\\"$genre\\\",${f.name}\\n${f.url}\\n")
+                append("#EXTINF:-1 kind=\"movie\" year=\"${f.year}\" group-title=\"$genre\",${f.name}\n${f.url}\n")
             }
         })
         val dummy=org.json.JSONObject().put("pf","netflix").put("id","official-meta-index").put("t","Official test index").put("k","movie").put("y",2025).put("v",1.0).put("n",1)
@@ -1752,7 +1752,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             colors=sample.size
             check(colors>=100){"Native hero upper region lacks real image colors"}
         }finally{screenshot.recycle()}
-        sendStatus(2,Bundle().apply{putString("stream","OFFICIAL386 REAL ART PASSED: exact reported title/year matches $exactCount; actual Android official poster decodes, two backdrops, native home hero painted unique colors=$colors; no media or blocked-host requests.\\n")})
+        sendStatus(2,Bundle().apply{putString("stream","OFFICIAL386 REAL ART PASSED: exact reported title/year matches $exactCount; actual Android official poster decodes, two backdrops, native home hero painted unique colors=$colors; no media or blocked-host requests.\n")})
     }
 
     private fun testPlayer382(){
@@ -1986,7 +1986,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             }
             if(player382){testPlayer382();finish(Activity.RESULT_OK,Bundle().apply{putString("stream","PLAYER382 ALL GATES PASSED.\n")});return}
             if(reportPersist382){reportPersistence382();finish(Activity.RESULT_OK,Bundle().apply{putString("stream","REPORT382 RESTART PASSED.\n")});return}
-            if(official386){testOfficial386();finish(Activity.RESULT_OK,Bundle().apply{putString("stream","OFFICIAL386 NATIVE GATE PASSED.\\n")});return}
+            if(official386){testOfficial386();finish(Activity.RESULT_OK,Bundle().apply{putString("stream","OFFICIAL386 NATIVE GATE PASSED.\n")});return}
             if(seed382){seedRollback382();finish(Activity.RESULT_OK,Bundle().apply{putString("stream","SEED382 PASSED.\n")});return}
             if(rollback382){testRollback382();finish(Activity.RESULT_OK,Bundle().apply{putString("stream","RESTORE382 PASSED.\n")});return}
             if (!kiyas) testHttpPolicy()
