@@ -17,7 +17,7 @@ object ArtworkFallback {
     private val provider=java.util.concurrent.ConcurrentHashMap<String,List<String>>()
     private val started=java.util.concurrent.atomic.AtomicBoolean()
     private val main by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
-    private fun notifyChanged(){main.post{_revision.value++;}}
+    private fun notifyChanged(){main.post{_revision.value++;com.iptvplayer.app.ui.NoPoster.hostsChanged()}}
     private fun identity(title:String,year:Int)=TitleKey.of(title)+"|"+year
     fun load(context:Context){
         if(!started.compareAndSet(false,true))return
