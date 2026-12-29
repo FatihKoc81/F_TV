@@ -1,0 +1,41 @@
+name: F TV authorized official independent TMDB artwork reference pack
+on:
+  push:
+    branches: ['candidate/ftv-386-carousel-independent-art']
+    paths: ['.github/workflows/ftv-386-independent-tmdb-pack.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  metadata:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 1,persist-credentials: false}
+      - name: Official owner-authorized noncommercial TMDB metadata only
+        env:
+          TMDB_READ_ACCESS_TOKEN: ${{ secrets.TMDB_READ_ACCESS_TOKEN }}
+        run: |
+          set +x
+          set -euo pipefail
+          test -n "$TMDB_READ_ACCESS_TOKEN"
+          mkdir -p output
+          python3 tools/build-independent-artwork.py --license-confirmed --source paketler/stream.json.gz --output output/tmdb-independent-artwork.json.gz --limit 4500 --min-top-coverage .95 | tee output/coverage.txt
+          unset TMDB_READ_ACCESS_TOKEN
+          python3 - <<'PY'
+          import gzip,json,re
+          p='output/tmdb-independent-artwork.json.gz'
+          with gzip.open(p,'rt',encoding='utf-8') as f:d=json.load(f)
+          assert d['img']=='https://image.tmdb.org/t/p/'
+          assert len(d['items'])>=1000
+          assert 'justwatch' not in json.dumps(d).lower()
+          for key,v in d['items'].items():
+              assert v['t'] and isinstance(v['y'],int)
+              assert re.fullmatch(r'/[A-Za-z0-9_-]+\.(jpg|jpeg|png|webp)',v['p'],re.I)
+              if v['b']:assert re.fullmatch(r'/[A-Za-z0-9_-]+\.(jpg|jpeg|png|webp)',v['b'],re.I)
+          print('Verified official references only:',len(d['items']))
+          PY
+          (cd output;sha256sum tmdb-independent-artwork.json.gz | tee SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with: {name: ftv386-independent-tmdb-reference-pack,path: output/,if-no-files-found: error}
