@@ -81,9 +81,9 @@ object NoPoster {
     private val badArt = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
 
     /** Bu afiş adresi gösterilebilir mi: bozuk değil; sunucusu kapalıysa cihazda kayıtlı olmalı. */
-    fun artOk(url: String?): Boolean = !url.isNullOrBlank() && badArt[url] != true
+    fun artOk(url: String?): Boolean = com.iptvplayer.app.data.ArtworkAccessPolicy.allowed(url) && badArt[url] != true
 
-    fun ok(c: Channel): Boolean = c.url !in empty && (!(c.isVod || c.kind == "show") || (c.url !in failed && (artOk(c.logo) || artOk(c.logoAlt) || com.iptvplayer.app.data.ArtworkFallback.sources(c,false).any(::artOk))))
+    fun ok(c: Channel): Boolean = c.url !in empty && (!(c.isVod || c.kind == "show") || (c.url !in failed && (artOk(c.logo) || artOk(c.logoAlt) || com.iptvplayer.app.data.ArtworkFallback.sources(c,false).any(::artOk) || listOf(c.logo,c.logoAlt,c.backdrop).any(com.iptvplayer.app.data.ArtworkAccessPolicy::blocked))))
     /** İzlemeye devam et: sunucusu geçici kapalı diye kaldığı film listeden düşmez, afişi gelene kadar adı yazar. */
     fun okSaved(c: Channel): Boolean = c.url !in empty &&
         (!(c.isVod || c.kind == "show") || (c.url !in failed && ((!c.logo.isNullOrBlank() && badArt[c.logo] != true) || artOk(c.logoAlt))))
