@@ -27,7 +27,7 @@ class Stable387UpdaterProbe: Instrumentation() {
             downloaded.inputStream().use{input->val buf=ByteArray(65536);while(true){val n=input.read(buf);if(n<0)break;digest.update(buf,0,n)}}
             val fingerprint=digest.digest().joinToString(""){"%02x".format(it)}
             val pkgInfo=targetContext.packageManager.getPackageArchiveInfo(downloaded.path,0)?:error("APK could not be parsed")
-            check(pkgInfo.packageName==targetContext.packageName && pkgInfo.longVersionCode==387L && pkgInfo.versionName=="1.1.0")
+            check(pkgInfo.packageName==targetContext.packageName && pkgInfo.longVersionCode==387L && pkgInfo.versionName==(if(ibrahim)"1.0.387" else "1.1.0"))
             downloaded.copyTo(File(requireNotNull(targetContext.getExternalFilesDir("stable387-probe")),"downloaded.apk"),overwrite=true)
             finish(Activity.RESULT_OK,Bundle().apply{putString("stream","ACTUAL377 UPDATER387 PASSED $asset $fingerprint\n")})
         } catch(t:Throwable){finish(Activity.RESULT_CANCELED,Bundle().apply{putString("stream","ACTUAL377 UPDATER387 FAILED: ${t.message}\n")})}
