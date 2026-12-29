@@ -22,6 +22,10 @@ import coil.request.ImageRequest
 import coil.request.SuccessResult
 import com.iptvplayer.app.data.Channel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.channels.Channel as ResultChannel
+import com.iptvplayer.app.data.ArtworkFallback
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -53,6 +57,8 @@ internal object ArtworkRetryPolicy {
     const val attemptTimeoutMs=8_000L
     private val backoffs=listOf(0L,400L,1200L)
     private val permits=Semaphore(4)
+    private val originalSlots=Semaphore(4)
+    private val independentSlots=Semaphore(4)
 
     private fun host(url:String)=runCatching{java.net.URI(url).host?.lowercase()}.getOrNull()
     // Preserve the preferred image. If it fails, try an already-supplied independent host
@@ -66,21 +72,45 @@ internal object ArtworkRetryPolicy {
     }
 
     suspend fun <T> load(sources:List<String>,fetch:suspend(String)->T?):Pair<String,T>? {
-        val ordered=order(sources)
+        val ordered=order(sources).take(8)
         if(ordered.isEmpty())return null
         for(pause in backoffs){
             if(pause>0)delay(pause)
-            for(source in ordered){
-                val result=permits.withPermit{
-                    try{withTimeoutOrNull(attemptTimeoutMs){fetch(source)}}
-                    catch(e:CancellationException){throw e}
-                    catch(_:Exception){null}
-                }
-                if(result!=null)return source to result
+            val winner=coroutineScope{
+                val results=ResultChannel<Pair<String,T?>>(ordered.size)
+                val jobs=ordered.mapIndexed{index,source->launch{
+                    if(index>0)delay(minOf(index*180L,720L))
+                    val lane=when(host(source)){
+                        "images.justwatch.com" -> permits
+                        "image.tmdb.org" -> independentSlots
+                        else -> originalSlots
+                    }
+                    val result=lane.withPermit{
+                        try{withTimeoutOrNull(attemptTimeoutMs){fetch(source)}}
+                        catch(e:CancellationException){throw e}catch(_:Exception){null}
+                    }
+                    results.send(source to result)
+                }}
+                var found:Pair<String,T>?=null
+                repeat(ordered.size){if(found==null){val (u,value)=results.receive();if(value!=null)found=u to value}}
+                jobs.forEach{it.cancel()};results.close();found
             }
+            if(winner!=null)return winner
         }
         return null
     }
+    /** Offline-only read of already downloaded real artwork; no network requests. */
+    suspend fun cached(context:android.content.Context,source:String,size:Int):Drawable? {
+        val request=ImageRequest.Builder(context).data(source).size(size,size).allowHardware(false).crossfade(false)
+            .diskCachePolicy(coil.request.CachePolicy.READ_ONLY).networkCachePolicy(coil.request.CachePolicy.DISABLED).build()
+        return (Coil.imageLoader(context).execute(request) as? SuccessResult)?.drawable
+    }
+    suspend fun fetch(context:android.content.Context,source:String,size:Int):Drawable? {
+        cached(context,source,size)?.let{return it}
+        val request=ImageRequest.Builder(context).data(source).size(size,size).allowHardware(false).crossfade(false).build()
+        return (Coil.imageLoader(context).execute(request) as? SuccessResult)?.drawable
+    }
+
 }
 
 @Composable
@@ -88,7 +118,8 @@ internal fun ReliableArtwork(c:Channel, modifier:Modifier=Modifier, urls:List<St
     title:String=c.name, scale:ContentScale=ContentScale.Fit, shelf:Boolean=false, onArtworkReady:(()->Unit)?=null) {
     val context=LocalContext.current
     val originals by SourceArtwork.sources.collectAsState()
-    val sources=remember(urls,originals[c.url]){(urls.filterNotNull()+originals[c.url].orEmpty()).filter(String::isNotBlank).distinct()}
+    val revision by ArtworkFallback.revision.collectAsState()
+    val sources=remember(c,urls,originals[c.url],revision){(originals[c.url].orEmpty()+urls.filterNotNull()+ArtworkFallback.sources(c,true)).filter(String::isNotBlank).distinct()}
     // Retain an already painted, valid image when metadata arrives or a focused card expands.
     // Identity change gets a fresh state; this never paints the previous film on another card.
     var loaded by remember(c.url){mutableStateOf<Pair<String,Drawable>?>(null)}
@@ -97,31 +128,13 @@ internal fun ReliableArtwork(c:Channel, modifier:Modifier=Modifier, urls:List<St
         val prior=loaded?.first
         if(prior!=null&&prior !in sources)loaded=null
         if(loaded!=null&&loaded?.first==sources.firstOrNull())return@LaunchedEffect
-        val got=ArtworkRetryPolicy.load(sources){source->
-            val request=ImageRequest.Builder(context).data(source).size(if(shelf)512 else 1024,if(shelf)512 else 1024)
-                .allowHardware(false).crossfade(false).build()
-            (Coil.imageLoader(context).execute(request) as? SuccessResult)?.drawable
-        }
-        if(got!=null){
-            loaded=got
-            if(got.first==c.logo)NoPoster.measured(c,got.second.intrinsicWidth,got.second.intrinsicHeight)
-            NoPoster.markArtworkReady(c)
-            ready?.invoke()
-        }else if(loaded==null){
-            if(shelf)NoPoster.mark(c)
-            else if(sources.isNotEmpty()){
-                // A still-visible grid card gets one bounded recovery cycle after temporary failure.
-                delay(15_000L)
-                val retry=ArtworkRetryPolicy.load(sources){source->
-                    val request=ImageRequest.Builder(context).data(source).size(1024,1024).allowHardware(false).crossfade(false).build()
-                    (Coil.imageLoader(context).execute(request) as? SuccessResult)?.drawable
-                }
-                if(retry!=null){
-                    loaded=retry
-                    if(retry.first==c.logo)NoPoster.measured(c,retry.second.intrinsicWidth,retry.second.intrinsicHeight)
-                    NoPoster.markArtworkReady(c);ready?.invoke()
-                }
-            }
+        while(loaded==null&&sources.isNotEmpty()){
+            val got=ArtworkRetryPolicy.load(sources){source->ArtworkRetryPolicy.fetch(context,source,if(shelf)512 else 1024)}
+            if(got!=null){
+                loaded=got
+                if(got.first==c.logo)NoPoster.measured(c,got.second.intrinsicWidth,got.second.intrinsicHeight)
+                NoPoster.markArtworkReady(c);ready?.invoke()
+            }else delay(15_000L) // transient outage must not hide real films or discard genuine cache
         }
     }
     Box(modifier.background(Color(0xFF12141A)),contentAlignment=Alignment.Center) {
