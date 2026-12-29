@@ -9,6 +9,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -348,6 +350,12 @@ internal fun AddPlaylistDialog(onDismiss: () -> Unit, startXtream: Boolean = tru
 @Composable
 internal fun HelpDialog(vm: MainViewModel, onDismiss: () -> Unit) {
     var source by remember { mutableStateOf(vm.updateSource) }
+    val context=LocalContext.current
+    val tmdbLogo=remember(context){runCatching{
+        val encoded=context.assets.open("tmdb-approved-logo.png.b64").bufferedReader().use{it.readText()}
+        val bytes=android.util.Base64.decode(encoded,android.util.Base64.DEFAULT)
+        android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.size)?.asImageBitmap()
+    }.getOrNull()}
     AlertDialog(
         onDismissRequest = onDismiss,
         confirmButton = { TextButton(onClick = onDismiss) { Text("Kapat") } },
@@ -364,8 +372,13 @@ internal fun HelpDialog(vm: MainViewModel, onDismiss: () -> Unit) {
                     )
                 }
                 item { Text("Sürüm: v${Updater.currentName}", fontWeight = FontWeight.SemiBold) }
-                item { Text("Film afişleri ve bilgileri TMDB'den alınır. Bu ürün TMDB API'sini kullanır ancak TMDB tarafından onaylanmamış ya da sertifikalandırılmamıştır.",
-                    style = MaterialTheme.typography.bodySmall, color = Muted) }
+                item {
+                    Column(verticalArrangement=Arrangement.spacedBy(4.dp)){
+                        tmdbLogo?.let{Image(it,contentDescription="The Movie Database (TMDB)",modifier=Modifier.width(170.dp).aspectRatio(489.04f/35.4f),contentScale=ContentScale.Fit)}
+                        Text("Film bilgileri ve bağımsız afiş kaynaklarından biri: TMDB (themoviedb.org). Bu ürün TMDB API'sini kullanır ancak TMDB tarafından onaylanmamış veya sertifikalandırılmamıştır.",style=MaterialTheme.typography.bodySmall,color=Muted)
+                        Text("This product uses the TMDB API but is not endorsed or certified by TMDB.",style=MaterialTheme.typography.bodySmall,color=Muted)
+                    }
+                }
                 item {
                     OutlinedTextField(source, { source = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                         label = { Text("Güncelleme kaynağı") },
