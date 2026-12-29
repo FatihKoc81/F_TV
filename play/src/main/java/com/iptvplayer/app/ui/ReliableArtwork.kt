@@ -1,6 +1,10 @@
 package com.iptvplayer.app.ui
 
+import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
+import android.content.Context
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import android.graphics.drawable.Drawable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -52,6 +56,45 @@ internal object SourceArtwork {
     fun urls(c:Channel)=listOfNotNull(c.logo?.takeIf(String::isNotBlank),c.backdrop?.takeIf(String::isNotBlank)).distinct()
 }
 
+/** A verified decoded image cache independent of temporary transport quarantine.
+ * File names are SHA-256 of exact artwork URL+decode size, never account credentials.
+ * The existing Coil cache is untouched and remains a second cache source. */
+private object DecodedArtCache {
+    private const val LIMIT=64L*1024*1024
+    private val writes=java.util.concurrent.atomic.AtomicInteger()
+    private fun file(context:Context,url:String,w:Int):java.io.File{
+        val hash=java.security.MessageDigest.getInstance("SHA-256").digest("$url#$w".toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it)}
+        return java.io.File(java.io.File(context.cacheDir,"ftv-decoded-art-v1"),hash+".png")
+    }
+    fun exists(context:Context,url:String,w:Int)=runCatching{file(context,url,w).isFile}.getOrDefault(false)
+    suspend fun read(context:Context,url:String,w:Int):Bitmap?=withContext(Dispatchers.IO){
+        runCatching{
+            val f=file(context,url,w)
+            if(!f.isFile||f.length()>8L*1024*1024)return@runCatching null
+            android.graphics.BitmapFactory.decodeFile(f.path)?.also{f.setLastModified(System.currentTimeMillis())}
+        }.getOrNull()
+    }
+    suspend fun save(context:Context,url:String,w:Int,bitmap:Bitmap)=withContext(Dispatchers.IO){
+        runCatching{
+            if(bitmap.width<=0||bitmap.height<=0||bitmap.width.toLong()*bitmap.height>4_000_000L)return@runCatching
+            val f=file(context,url,w)
+            if(f.isFile)return@runCatching
+            val dir=requireNotNull(f.parentFile);dir.mkdirs()
+            val tmp=java.io.File.createTempFile("art-", ".tmp",dir)
+            try{
+                val ok=tmp.outputStream().use{bitmap.compress(Bitmap.CompressFormat.PNG,100,it)}
+                if(ok&&tmp.length() in 1L..8L*1024*1024)tmp.renameTo(f)
+            }finally{tmp.delete()}
+            if(writes.incrementAndGet()%16==0){
+                val files=dir.listFiles()?.filter{it.name.endsWith(".png")}?.sortedBy{it.lastModified()}.orEmpty()
+                var bytes=files.sumOf{it.length()}
+                for(old in files){if(bytes<=LIMIT)break;val n=old.length();if(old.delete())bytes-=n}
+            }
+        }
+        Unit
+    }
+}
+
 /** Bounded concurrent network/decode lane. Timeouts are for real attempts, not the permit queue. */
 internal object ArtworkRetryPolicy {
     const val attemptTimeoutMs=8_000L
@@ -101,14 +144,19 @@ internal object ArtworkRetryPolicy {
     }
     /** Offline-only read of already downloaded real artwork; no network requests. */
     suspend fun cached(context:android.content.Context,source:String,size:Int):Drawable? {
+        DecodedArtCache.read(context,source,size)?.let{return BitmapDrawable(context.resources,it)}
         val request=ImageRequest.Builder(context).data(source).size(size,size).allowHardware(false).crossfade(false)
             .diskCachePolicy(coil.request.CachePolicy.READ_ONLY).networkCachePolicy(coil.request.CachePolicy.DISABLED).build()
-        return (Coil.imageLoader(context).execute(request) as? SuccessResult)?.drawable
+        val art=(Coil.imageLoader(context).execute(request) as? SuccessResult)?.drawable
+        if(art is BitmapDrawable)DecodedArtCache.save(context,source,size,art.bitmap)
+        return art
     }
     suspend fun fetch(context:android.content.Context,source:String,size:Int):Drawable? {
         cached(context,source,size)?.let{return it}
         val request=ImageRequest.Builder(context).data(source).size(size,size).allowHardware(false).crossfade(false).build()
-        return (Coil.imageLoader(context).execute(request) as? SuccessResult)?.drawable
+        val art=(Coil.imageLoader(context).execute(request) as? SuccessResult)?.drawable
+        if(art is BitmapDrawable)DecodedArtCache.save(context,source,size,art.bitmap)
+        return art
     }
 
 }
