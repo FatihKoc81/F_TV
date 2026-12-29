@@ -23,7 +23,7 @@ object ArtworkFallback {
         if(!started.compareAndSet(false,true))return
         val ctx=context.applicationContext
         Thread({
-            val packs=listOf("tmdb-independent-artwork.json.gz","tmdb.json.gz").map{s->
+            val packs=listOf("tmdb-independent-artwork.json.pack","tmdb.json.pack").map{s->
                 runCatching{GZIPInputStream(ctx.assets.open(s)).use{TmdbPack.parse(it.readBytes().toString(Charsets.UTF_8))}}.getOrDefault(emptyMap())
             }
             val fresh=uniqueIndex(packs[0].values)
