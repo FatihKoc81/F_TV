@@ -112,6 +112,18 @@ jobs:
           test "$(unzip -p candidate/new.apk assets/tmdb-independent-artwork.json.pack | sha256sum | awk '{print $1}')" = "$(awk '{print $1}' candidate/pack-sha256.txt)"
           unzip -l candidate/new.apk | grep -F assets/tmdb-approved-logo.png.b64
           unzip -l candidate/new.apk | grep -F assets/tmdb.json.pack
+          python3 - <<'PY'
+          import zipfile,gzip
+          with zipfile.ZipFile('candidate/new.apk') as z:
+              names=z.namelist()
+              expected=['assets/tmdb.json.pack','assets/tmdb-independent-artwork.json.pack']
+              assert all(names.count(n)==1 for n in expected)
+              assert not any(n in names for n in ['assets/tmdb.json','assets/tmdb.json.gz','assets/tmdb-independent-artwork.json','assets/tmdb-independent-artwork.json.gz'])
+              for n in expected:
+                  b=z.read(n);assert b[:2]==bytes([31,139])
+                  assert gzip.decompress(b).startswith(b'{')
+              print('Exactly two intended reference packs; gzip bytes preserved, no duplicate legacy asset.')
+          PY
       - uses: actions/upload-artifact@v4
         with: {name: 'ftv386-poster-normal-native-${{ matrix.flavor }}', path: candidate/, if-no-files-found: error}
       - uses: actions/upload-artifact@v4
