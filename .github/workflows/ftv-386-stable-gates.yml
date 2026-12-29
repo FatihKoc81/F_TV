@@ -95,7 +95,7 @@ jobs:
           export RELEASE_STORE_FILE="$keyfile"
           chmod +x gradlew
           bash app/generate-player-fixture.sh app
-          ./gradlew --no-daemon --max-workers=2 ":app:assemble${TASK}Release" ":app:assemble${TASK}DebugAndroidTest" -PversionCode=387 -PupdateRepo=FatihKoc81/F_TV -PtestRunner=com.iptvplayer.app.TvPopulatedNavigationFixture
+          ./gradlew --no-daemon --max-workers=2 ":app:assemble${TASK}Release" ":app:assemble${TASK}DebugAndroidTest" -PversionCode=387 -PversionName=1.1.0 -PupdateRepo=FatihKoc81/F_TV -PtestRunner=com.iptvplayer.app.TvPopulatedNavigationFixture
           mapfile -t releaseapks < <(find "app/build/outputs/apk/$FLAVOR/release" -maxdepth 1 -name '*.apk')
           test "${#releaseapks[@]}" = 1
           cp "${releaseapks[0]}" candidate/new.apk
@@ -104,7 +104,7 @@ jobs:
           BT="$ANDROID_HOME/build-tools/35.0.0"
           "$BT/apksigner" sign --ks "$keyfile" --ks-key-alias "$RELEASE_KEY_ALIAS" --ks-pass env:RELEASE_STORE_PASSWORD --key-pass env:RELEASE_KEY_PASSWORD --out candidate/test.apk "${tests[0]}"
           for apk in candidate/old.apk candidate/new.apk candidate/test.apk;do "$BT/apksigner" verify --print-certs "$apk" | grep -Fi "Signer #1 certificate SHA-256 digest: $CERT";done
-          "$BT/aapt" dump badging candidate/new.apk | grep -F "package: name='$PKG' versionCode='387' versionName='1.0.387'"
+          "$BT/aapt" dump badging candidate/new.apk | grep -F "package: name='$PKG' versionCode='387' versionName='1.1.0'"
           sha256sum candidate/new.apk | tee candidate/sha256.txt
           test "$(unzip -p candidate/new.apk assets/tmdb-independent-artwork.json.pack | sha256sum | awk '{print $1}')" = "$(awk '{print $1}' candidate/pack-sha256.txt)"
           unzip -l candidate/new.apk | grep -F assets/tmdb-approved-logo.png.b64
