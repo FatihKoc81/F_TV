@@ -29,7 +29,7 @@ jobs:
       PREVIOUS_TAG: ${{ matrix.tag }}
     steps:
       - uses: actions/checkout@v4
-        with: {fetch-depth: 1, persist-credentials: false}
+        with: {fetch-depth: 2, persist-credentials: false}
       - uses: actions/setup-java@v4
         with: {distribution: temurin,java-version: 17}
       - uses: android-actions/setup-android@v3
@@ -40,7 +40,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$(git diff --name-only HEAD^ HEAD | wc -l)" = 1
+          test "$(git rev-parse HEAD:app/src/main)" = "$(git rev-parse 632a9edf0eb5e8762533432824bd40a30d634ba4:app/src/main)" || { git fetch --no-tags --depth=1 origin 632a9edf0eb5e8762533432824bd40a30d634ba4; test "$(git rev-parse HEAD:app/src/main)" = "$(git rev-parse 632a9edf0eb5e8762533432824bd40a30d634ba4:app/src/main)"; }
           mkdir candidate
           gh release download "$PREVIOUS_TAG" -p "$APK" -O candidate/old.apk -R "$GITHUB_REPOSITORY"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging candidate/old.apk | grep -F "package: name='$PKG' versionCode='377'"
