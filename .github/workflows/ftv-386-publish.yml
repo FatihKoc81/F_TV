@@ -1,0 +1,64 @@
+name: Publish F TV 386 verified independent poster and stable hero APK
+on:
+  push:
+    branches: ['candidate/ftv-386-carousel-independent-art']
+    paths: ['.github/workflows/ftv-386-publish.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 1,persist-credentials: false}
+      - name: Exact production source and official native gates
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin 632a9edf0eb5e8762533432824bd40a30d634ba4
+          git diff --exit-code 632a9edf0eb5e8762533432824bd40a30d634ba4 HEAD -- app/src/main app/src/ftv app/src/ibrahim app/build.gradle.kts
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/52423277153 --jq .head_sha)" = 632a9edf0eb5e8762533432824bd40a30d634ba4
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/52423277153 --jq .conclusion)" = success
+          gh api 'repos/'"$GITHUB_REPOSITORY"'/actions/runs/52423277153/jobs?per_page=100' | jq -e '.jobs|length==4 and all(.[];.conclusion=="success")'
+      - uses: actions/download-artifact@v4
+        with: {name: ftv386-poster-normal-signed-ftv,path: signed,github-token: "${{ github.token }}",run-id: 52423277153}
+      - uses: actions/download-artifact@v4
+        with: {name: ftv386-poster-normal-ftv-phone-evidence,path: phone,github-token: "${{ github.token }}",run-id: 52423277153}
+      - uses: actions/download-artifact@v4
+        with: {name: ftv386-poster-normal-ftv-tv-240-evidence,path: tv,github-token: "${{ github.token }}",run-id: 52423277153}
+      - uses: actions/download-artifact@v4
+        with: {name: ftv386-poster-normal-ftv-tv-320-evidence,path: tv320,github-token: "${{ github.token }}",run-id: 52423277153}
+      - uses: android-actions/setup-android@v3
+        with: {packages: 'platform-tools build-tools;35.0.0'}
+      - name: Verify signed APK, actual bundled official pack and all native evidence
+        run: |
+          set -euo pipefail
+          test "$(sha256sum signed/new.apk | awk '{print $1}')" = "$(awk '{print $1}' signed/sha256.txt)"
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          "$BT/apksigner" verify --print-certs signed/new.apk | grep -Fi "Signer #1 certificate SHA-256 digest: 67f222c237763bc8fcbd29d5ed3c8714b7ac5b8f67b695258b938d725748b604"
+          "$BT/aapt" dump badging signed/new.apk | grep -F "package: name='com.iptvplayer.app' versionCode='386' versionName='1.0.386'"
+          test "$(unzip -p signed/new.apk assets/tmdb-independent-artwork.json.pack | sha256sum | awk '{print $1}')" = '8b8ed5999730012108781c44799db5e445b48399fb4cb836a5b8c0da632589a4'
+          grep -F 'TOP coverage=985/1000' signed/coverage.txt
+          for dev in phone tv tv320;do
+            grep -F 'ARTWORK_POLICY386 PASSED' "$dev/recovered.txt"
+            grep -F 'OFFICIAL386 REAL ART PASSED' "$dev/official.txt"
+            grep -F 'OFFICIAL386 NATIVE GATE PASSED' "$dev/official.txt"
+          done
+          grep -F 'CAROUSEL386 PASSED' phone/recovered.txt
+          mkdir release
+          cp signed/new.apk release/F-TV-386-TMDB-Test.apk
+          (cd release && sha256sum *.apk > SHA256SUMS.txt)
+      - name: Publish isolated normal test only, no stable/other flavor or Play
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=candidate-independent-tmdb-386
+          if gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then echo 'Existing release, stop';exit 1;fi
+          gh release create "$tag" release/F-TV-386-TMDB-Test.apk release/SHA256SUMS.txt --prerelease --latest=false --target 632a9edf0eb5e8762533432824bd40a30d634ba4 --title 'F TV 1.0.386 – bağımsız gerçek TMDB afişleri ve 10 sn tanıtım süresi' --notes 'Engellenen eski afiş kaynağına istek gönderilmez. Sahibe ait resmi TMDB API kaynaklı 4.276 eşleşme, 7.877 afiş referansı; TOP1000 985/1000, tüm rapor edilen örnekler bağımsız doğrulandı. Gerçek Android telefon ve TV testleri, mevcut hesap/imza, 10 saniye gerçek afiş sonrası kararlı carousel. Fiziksel kullanıcı uygulamasında ayrıca denenecek. Stable, İBRAHİM ve Play değişmez.' -R "$GITHUB_REPOSITORY"
+          mkdir check
+          gh release download "$tag" -p '*.apk' -D check -R "$GITHUB_REPOSITORY"
+          cp release/SHA256SUMS.txt check
+          (cd check && sha256sum -c SHA256SUMS.txt)
