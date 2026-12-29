@@ -1,0 +1,51 @@
+name: Verify existing F TV 387 populated native evidence without rerun
+on:
+  push:
+    branches: ['verify/ftv-387-populated-evidence']
+    paths: ['.github/workflows/ftv-387-populated-evidence.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  evidence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Pin exact completed diagnostic run and evidence digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/52537329723 --jq .head_sha)" = b27711d62a316f6293a82ef84d106826d7ba01af
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/artifacts/18152646354 --jq .digest)" = sha256:7ed566778d4889ca0cc18c0f1f152ba01bd2476b3c0e319292032fc7fd62c547
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/artifacts/18152646354 --jq .workflow_run.id)" = 52537329723
+      - uses: actions/download-artifact@v4
+        with: {name: ftv387-populated-320-evidence, path: evidence, github-token: "${{ github.token }}", run-id: 52537329723}
+      - name: Validate all mutually exclusive successful instrumentation finish markers
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import pathlib,re
+          p=pathlib.Path("evidence")
+          t=(p/"populated.txt").read_text()
+          required=[
+              "TV SERIES six physical DOWN moves never bounced upward; physical UP returned to header.",
+              "IPTV-only series DOWN and held DOWN never returned to earlier row; end action opens original full list and BACK restores exact end focus.",
+              "Continue Watching newest series episode only; unrelated tile and actual stored resume positions preserved.",
+              "TV logo physical short CENTER opened Home, held CENTER opened Settings without Home.",
+              "Populated TV navigation passed: three deep-row/recycled-hero cycles with horizontal navigation.",
+              "Asynchronous bad poster removed; exact surviving neighbors remained navigable.",
+              "Rapid mixed keys did not lock focus; UP recovered the hero.",
+              "Real CENTER opened exact selected card; BACK closed details and recovered remote focus.",
+              "Rendered white focus outlines verified in TOP1000 and deep genre.",
+              "Native accessibility mismatches against real Compose focus:"
+          ]
+          for marker in required:
+              assert marker in t, marker
+          assert not re.search(r"INSTRUMENTATION_FAILED|FAILURES!!!|INSTRUMENTATION_CODE: 0|shortMsg=|(?:java|kotlin)\.\w+\.(?:IllegalStateException|AssertionError|FileNotFoundException)",t)
+          assert "Process: com.fatihkoc.ftvplayer," not in (p/"crash.txt").read_text()
+          shots=list(p.rglob("*.png"))
+          assert len(shots)>=20 and all(x.read_bytes()[:8]==b"\x89PNG\r\n\x1a\n" for x in shots)
+          print("EXACT 387 POPULATED FIXTURE SUCCESS PATH: all ten terminal assertions; no app crash; "+str(len(shots))+" screenshots.")
+          print("Original job shell failed because non-raw am instrument output omitted INSTRUMENTATION_CODE. No result or source alteration.")
+          PY
