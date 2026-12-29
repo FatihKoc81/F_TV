@@ -139,7 +139,9 @@ object AudioBadgeEvidence {
             if(status !in 200..299)throw java.io.IOException("Metadata unavailable")
             val out=java.io.ByteArrayOutputStream()
             conn.inputStream.use{input->val b=ByteArray(8192);while(true){val n=input.read(b);if(n<0)break;if(out.size()+n>1_000_000)throw java.io.IOException("Metadata too large");out.write(b,0,n)}}
-            return verdict(JSONObject(out.toString("UTF-8")))
+            val detail=JSONObject(out.toString("UTF-8"))
+            ArtworkFallback.observeProvider(c,detail)
+            return verdict(detail)
         }finally{conn.disconnect()}
     }
     /** Delayed single metadata request at a time; maximum 24/account per 15 minutes. No media requests. */
