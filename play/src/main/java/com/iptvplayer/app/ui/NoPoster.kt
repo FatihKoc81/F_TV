@@ -45,7 +45,7 @@ object NoPoster {
 
     private val artKeys=java.util.concurrent.ConcurrentHashMap<String,String>()
     private fun ratioKey(c:Channel):String?=c.logo?.takeIf{it.isNotBlank()}?.let{logo->artKeys[logo]?:java.security.MessageDigest.getInstance("SHA-256").digest(logo.toByteArray()).joinToString(""){"%02x".format(it)}.also{if(artKeys.size<25_000)artKeys[logo]=it}}
-    fun isWide(c: Channel): Boolean = c.isVod && ratioKey(c)?.let{it in wide}==true
+    fun isWide(c: Channel): Boolean = c.isVod && ratioKey(c)?.let{it in wide}==true && !com.iptvplayer.app.data.ArtworkFallback.has(c)
 
     private const val MAX_SAVED = 4000
     private val main by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
@@ -95,7 +95,7 @@ object NoPoster {
             version++
         }
     }
-    fun ok(c: Channel): Boolean = !playbackHidden(c) && (!c.isVod || ((!c.logo.isNullOrBlank()||!c.backdrop.isNullOrBlank()||SourceArtwork.has(c.url)) && artworkKey(c) !in failed))
+    fun ok(c: Channel): Boolean = !playbackHidden(c) && (!c.isVod || ((!c.logo.isNullOrBlank()||!c.backdrop.isNullOrBlank()||SourceArtwork.has(c.url)||com.iptvplayer.app.data.ArtworkFallback.has(c)) && artworkKey(c) !in failed))
 
     fun mark(c: Channel) { if (c.isVod && failed.add(artworkKey(c))) {
         version++
