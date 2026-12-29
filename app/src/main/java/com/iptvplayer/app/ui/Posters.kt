@@ -10,6 +10,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.channels.Channel as ResultChannel
 import com.iptvplayer.app.data.ArtworkFallback
@@ -96,6 +98,45 @@ internal class HostHealth(private val now: () -> Long = { android.os.SystemClock
             val e = url.indexOf('/', s + 3)
             return if (e < 0) null else url.substring(0, e + 1)
         }
+    }
+}
+
+/** A verified decoded image cache independent of temporary transport quarantine.
+ * File names are SHA-256 of exact artwork URL+decode size, never account credentials.
+ * The existing Coil cache is untouched and remains a second cache source. */
+private object DecodedArtCache {
+    private const val LIMIT=64L*1024*1024
+    private val writes=java.util.concurrent.atomic.AtomicInteger()
+    private fun file(context:Context,url:String,w:Int):java.io.File{
+        val hash=java.security.MessageDigest.getInstance("SHA-256").digest("$url#$w".toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it)}
+        return java.io.File(java.io.File(context.cacheDir,"ftv-decoded-art-v1"),hash+".png")
+    }
+    fun exists(context:Context,url:String,w:Int)=runCatching{file(context,url,w).isFile}.getOrDefault(false)
+    suspend fun read(context:Context,url:String,w:Int):Bitmap?=withContext(Dispatchers.IO){
+        runCatching{
+            val f=file(context,url,w)
+            if(!f.isFile||f.length()>8L*1024*1024)return@runCatching null
+            android.graphics.BitmapFactory.decodeFile(f.path)?.also{f.setLastModified(System.currentTimeMillis())}
+        }.getOrNull()
+    }
+    suspend fun save(context:Context,url:String,w:Int,bitmap:Bitmap)=withContext(Dispatchers.IO){
+        runCatching{
+            if(bitmap.width<=0||bitmap.height<=0||bitmap.width.toLong()*bitmap.height>4_000_000L)return@runCatching
+            val f=file(context,url,w)
+            if(f.isFile)return@runCatching
+            val dir=requireNotNull(f.parentFile);dir.mkdirs()
+            val tmp=java.io.File.createTempFile("art-", ".tmp",dir)
+            try{
+                val ok=tmp.outputStream().use{bitmap.compress(Bitmap.CompressFormat.PNG,100,it)}
+                if(ok&&tmp.length() in 1L..8L*1024*1024)tmp.renameTo(f)
+            }finally{tmp.delete()}
+            if(writes.incrementAndGet()%16==0){
+                val files=dir.listFiles()?.filter{it.name.endsWith(".png")}?.sortedBy{it.lastModified()}.orEmpty()
+                var bytes=files.sumOf{it.length()}
+                for(old in files){if(bytes<=LIMIT)break;val n=old.length();if(old.delete())bytes-=n}
+            }
+        }
+        Unit
     }
 }
 
@@ -198,9 +239,11 @@ internal object PosterNet {
     fun key(url: String, w: Int) = coil.memory.MemoryCache.Key("$url#$w")
     fun cached(context: Context, url: String, w: Int): Bitmap? = coil.Coil.imageLoader(context).memoryCache?.get(key(url, w))?.bitmap
 
+    fun hasDecoded(context:Context,url:String,w:Int)=DecodedArtCache.exists(context,url,w)
     suspend fun fetch(context: Context, url: String, w: Int, h: Int, waitMs: Long): Got {
-        // A real already-decoded image stays visible during a network outage.
-        cached(context,url,w)?.let{return Got.Ok(it,it.width,it.height)}
+        // A real already decoded image stays available across process restarts and quarantine.
+        cached(context,url,w)?.let{DecodedArtCache.save(context,url,w,it);return Got.Ok(it,it.width,it.height)}
+        DecodedArtCache.read(context,url,w)?.let{return Got.Ok(it,it.width,it.height)}
         val origin = HostHealth.origin(url)
         fun request(offline:Boolean)=coil.request.ImageRequest.Builder(context).data(url).size(w,h).scale(coil.size.Scale.FIT)
             .precision(coil.size.Precision.INEXACT).memoryCacheKey(key(url,w)).allowHardware(false).crossfade(false)
@@ -226,6 +269,7 @@ internal object PosterNet {
             }
             val d = result.drawable
             val b = runCatching { (d as? android.graphics.drawable.BitmapDrawable)?.bitmap ?: d.toBitmap() }.getOrNull() ?: return Got.Gone
+            DecodedArtCache.save(context,url,w,b)
             return Got.Ok(b, d.intrinsicWidth, d.intrinsicHeight)
         }
         val error = (result as? coil.request.ErrorResult)?.throwable
@@ -307,7 +351,7 @@ internal fun PosterArt(
         LaunchedEffect(urls, NoPoster.hostEpoch) {
             var round=0
             while(true){
-                val candidates=urls.filter{NoPoster.artOk(it)||PosterNet.cached(context,it,widthPx)!=null}
+                val candidates=urls.filter{NoPoster.artOk(it)||PosterNet.cached(context,it,widthPx)!=null||PosterNet.hasDecoded(context,it,widthPx)}
                 if(candidates.isEmpty()){NoPoster.artGone(c);return@LaunchedEffect}
                 // A black shelf is not allowed to wait behind eight sequential dead CDN requests.
                 // Independent existing sources race, with bounded per-host lanes and cancellation.
