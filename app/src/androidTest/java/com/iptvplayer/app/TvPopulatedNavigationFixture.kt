@@ -1325,6 +1325,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         val artRequests=java.util.concurrent.atomic.AtomicInteger()
         val cdnRequests=java.util.concurrent.atomic.AtomicInteger()
         val deadProvider=java.util.concurrent.atomic.AtomicInteger()
+        val cacheProbe=java.util.concurrent.atomic.AtomicInteger()
         val media=java.util.concurrent.atomic.AtomicInteger()
         val audioRequests=java.util.concurrent.atomic.AtomicInteger()
         fun art(w:Int,h:Int)=java.io.ByteArrayOutputStream().use{out->
@@ -1341,7 +1342,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                     val bytes=when(path.path){
                         "/cdn-poster.png","/cdn-backdrop.png","/cdn-probe-fail.png"->{cdnRequests.incrementAndGet();Thread.sleep(450);ByteArray(0)}
                         "/dead-provider.png"->{deadProvider.incrementAndGet();Thread.sleep(450);ByteArray(0)}
-                        "/recovery-poster.png"->{artRequests.incrementAndGet();poster}
+                        "/recovery-poster.png"->{artRequests.incrementAndGet();if(path.rawQuery=="id=cache385")cacheProbe.incrementAndGet();poster}
                         "/poster.png"->{artRequests.incrementAndGet();poster}
                         "/backdrop.png"->{artRequests.incrementAndGet();backdrop}
                         "/player_api.php"->{
@@ -1569,15 +1570,16 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             check(media.get()==0&&audioRequests.get() in 0..24){"Unexpected media request or unbounded audio metadata scan"}
             if(poster383)check(cdnRequests.get()>0&&artRequests.get()>0){"No genuine CDN failure / provider fallback observed"}
             if(artwork385){
-                val url="http://127.0.0.2:18632/recovery-poster.png?id=1"
+                val url="http://127.0.0.2:18632/recovery-poster.png?id=cache385"
                 val net=com.iptvplayer.app.ui.PosterNet
                 val cached=runBlocking{net.fetch(targetContext,url,332,498,12000)}
                 check(cached is com.iptvplayer.app.ui.PosterNet.Got.Ok)
                 coil.Coil.imageLoader(targetContext).memoryCache?.clear()
-                val before=artRequests.get()
+                val before=cacheProbe.get()
+                check(before==1){"Dedicated cache fixture was not actually fetched once"}
                 net.health.startDown(requireNotNull(com.iptvplayer.app.ui.HostHealth.origin(url)))
                 val recovered=runBlocking{net.fetch(targetContext,url,332,498,12000)}
-                check(recovered is com.iptvplayer.app.ui.PosterNet.Got.Ok && artRequests.get()==before){"Quarantined host must read existing real disk image, not network"}
+                check(recovered is com.iptvplayer.app.ui.PosterNet.Got.Ok && cacheProbe.get()==before){"Quarantined host must read existing real disk image, not network"}
                 val m=com.iptvplayer.app.data.TmdbPack.Meta("Exact title","https://image.tmdb.org/t/p/w342/a.jpg",null,null,emptyList(),2025,null)
                 val id=com.iptvplayer.app.data.ArtworkFallback.uniqueIndex(listOf(m,m.copy(poster="https://image.tmdb.org/t/p/w342/b.jpg")))
                 check(id.isEmpty()){"Ambiguous title/year must not show wrong poster"}
