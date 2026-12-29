@@ -24,7 +24,7 @@ android {
         testInstrumentationRunner = (project.findProperty("testRunner") as String?) ?: "com.iptvplayer.app.TvPopulatedNavigationFixture"
         // CI her derlemede numarayı artırır, böylece yeni APK eskisinin üzerine kurulur
         versionCode = (project.findProperty("versionCode") as String?)?.toInt() ?: 1
-        versionName = "1.0." + ((project.findProperty("versionCode") as String?) ?: "0")
+        versionName = (project.findProperty("versionName") as String?) ?: ("1.0." + ((project.findProperty("versionCode") as String?) ?: "0"))
         // Güncellemelerin alınacağı GitHub deposu (CI kendi deposunu otomatik yazar)
         val repo = (project.findProperty("updateRepo") as String?) ?: "FatihKoc81/F_TV"
         buildConfigField("String", "UPDATE_REPO", "\"$repo\"")
