@@ -140,6 +140,7 @@ class MainActivity : ComponentActivity() {
 
     private fun startApp() {
         appStarted = true
+        com.iptvplayer.app.ui.ArtworkTransport.install(this)
         com.iptvplayer.app.ui.NoPoster.init(this)
         com.iptvplayer.app.data.ArtworkFallback.load(this)
         setContent {

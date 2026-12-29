@@ -23,10 +23,13 @@ object ArtworkFallback {
         if(!started.compareAndSet(false,true))return
         val ctx=context.applicationContext
         Thread({
-            val pack=runCatching{
-                GZIPInputStream(ctx.assets.open("tmdb.json.gz")).use{TmdbPack.parse(it.readBytes().toString(Charsets.UTF_8))}
-            }.getOrDefault(emptyMap())
-            catalogue=uniqueIndex(pack.values)
+            val packs=listOf("tmdb-independent-artwork.json.pack","tmdb.json.pack").map{s->
+                runCatching{GZIPInputStream(ctx.assets.open(s)).use{TmdbPack.parse(it.readBytes().toString(Charsets.UTF_8))}}.getOrDefault(emptyMap())
+            }
+            val fresh=uniqueIndex(packs[0].values)
+            val legacy=uniqueIndex(packs[1].values)
+            // Official current exact pack wins; legacy only fills identities it does not contain.
+            catalogue=legacy+fresh
             notifyChanged()
         },"ftv-independent-art").apply{isDaemon=true;priority=Thread.MIN_PRIORITY}.start()
     }
@@ -45,6 +48,7 @@ object ArtworkFallback {
     }
     internal fun valid(value:String):String?=runCatching{
         val v=value.trim()
+        if(ArtworkAccessPolicy.blocked(v))return@runCatching null
         val u=URI(v)
         val path=u.path.orEmpty().lowercase(java.util.Locale.ROOT)
         if(u.scheme?.lowercase() !in setOf("http","https")||u.host.isNullOrBlank()||u.userInfo!=null||
@@ -70,7 +74,7 @@ object ArtworkFallback {
     }
     fun sources(c:Channel,wide:Boolean):List<String>{
         val exact=catalogueArt(c)
-        return (provider[c.url].orEmpty()+listOfNotNull(if(wide)exact?.backdrop else null,exact?.poster)).distinct()
+        return (provider[c.url].orEmpty()+listOfNotNull(if(wide)exact?.backdrop else null,exact?.poster)).filter(ArtworkAccessPolicy::allowed).distinct()
     }
     fun has(c:Channel)=provider[c.url]?.isNotEmpty()==true||catalogueArt(c)?.poster!=null
 }

@@ -30,6 +30,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.channels.Channel as ResultChannel
 import com.iptvplayer.app.data.ArtworkFallback
+import com.iptvplayer.app.data.ArtworkAccessPolicy
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -95,11 +96,55 @@ private object DecodedArtCache {
     }
 }
 
+/** Enforce the artwork-host decision before Coil reads any cache or network data.
+ * No alternative resolver/routing; redirects are checked before they can be contacted. */
+internal object ArtworkTransport {
+    @Volatile private var installed=false
+    private class RejectedArtwork:java.io.IOException("Artwork source rejected")
+    @Synchronized fun install(context:Context){
+        if(installed)return
+        installed=true
+        val ctx=context.applicationContext
+        Coil.setImageLoader(coil.ImageLoaderFactory {
+            coil.ImageLoader.Builder(ctx).components{
+                add(object:coil.intercept.Interceptor{
+                    override suspend fun intercept(chain:coil.intercept.Interceptor.Chain):coil.request.ImageResult{
+                        if(ArtworkAccessPolicy.blocked(chain.request.data.toString()))return coil.request.ErrorResult(null,chain.request,RejectedArtwork())
+                        return chain.proceed(chain.request)
+                    }
+                })
+            }.callFactory{
+                okhttp3.OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+                    .connectTimeout(5,java.util.concurrent.TimeUnit.SECONDS).readTimeout(6,java.util.concurrent.TimeUnit.SECONDS)
+                    .callTimeout(20,java.util.concurrent.TimeUnit.SECONDS)
+                    .addInterceptor{chain->
+                        var r=chain.request()
+                        repeat(5){
+                            if(ArtworkAccessPolicy.blockedHost(r.url.host))throw RejectedArtwork()
+                            val response=chain.proceed(r)
+                            if(response.isRedirect&&r.method in setOf("GET","HEAD")){
+                                val next=response.header("Location")?.let{r.url.resolve(it)}
+                                response.close()
+                                if(next==null||ArtworkAccessPolicy.blockedHost(next.host)||r.url.isHttps&&!next.isHttps)throw RejectedArtwork()
+                                val builder=r.newBuilder().url(next)
+                                if(next.host!=r.url.host){builder.removeHeader("Authorization");builder.removeHeader("Cookie");builder.removeHeader("Proxy-Authorization");builder.removeHeader("Referer")}
+                                r=builder.build()
+                            }else{
+                                if(response.isSuccessful&&response.body?.contentType()?.let{it.type=="text"&&it.subtype=="html"}==true){response.close();throw RejectedArtwork()}
+                                return@addInterceptor response
+                            }
+                        }
+                        throw java.io.IOException("Artwork redirect limit")
+                    }.build()
+            }.respectCacheHeaders(false).build()
+        })
+    }
+}
+
 /** Bounded concurrent network/decode lane. Timeouts are for real attempts, not the permit queue. */
 internal object ArtworkRetryPolicy {
     const val attemptTimeoutMs=8_000L
     private val backoffs=listOf(0L,400L,1200L)
-    private val permits=Semaphore(4)
     private val originalSlots=Semaphore(4)
     private val independentSlots=Semaphore(4)
 
@@ -107,7 +152,7 @@ internal object ArtworkRetryPolicy {
     // Preserve the preferred image. If it fails, try an already-supplied independent host
     // before a second image on the same failed CDN. Never fabricate/modify image URLs.
     fun order(sources:List<String>):List<String>{
-        val list=sources.distinct()
+        val list=sources.filterNot(ArtworkAccessPolicy::blocked).distinct()
         val first=list.firstOrNull()?:return emptyList()
         val origin=host(first)?:return list
         val rest=list.drop(1)
@@ -124,7 +169,6 @@ internal object ArtworkRetryPolicy {
                 val jobs=ordered.mapIndexed{index,source->launch{
                     if(index>0)delay(minOf(index*180L,720L))
                     val lane=when(host(source)){
-                        "images.justwatch.com" -> permits
                         "image.tmdb.org" -> independentSlots
                         else -> originalSlots
                     }
@@ -144,6 +188,7 @@ internal object ArtworkRetryPolicy {
     }
     /** Offline-only read of already downloaded real artwork; no network requests. */
     suspend fun cached(context:android.content.Context,source:String,size:Int):Drawable? {
+        if(ArtworkAccessPolicy.blocked(source))return null
         DecodedArtCache.read(context,source,size)?.let{return BitmapDrawable(context.resources,it)}
         val request=ImageRequest.Builder(context).data(source).size(size,size).allowHardware(false).crossfade(false)
             .diskCachePolicy(coil.request.CachePolicy.READ_ONLY).networkCachePolicy(coil.request.CachePolicy.DISABLED).build()
@@ -152,6 +197,7 @@ internal object ArtworkRetryPolicy {
         return art
     }
     suspend fun fetch(context:android.content.Context,source:String,size:Int):Drawable? {
+        if(ArtworkAccessPolicy.blocked(source))return null
         cached(context,source,size)?.let{return it}
         val request=ImageRequest.Builder(context).data(source).size(size,size).allowHardware(false).crossfade(false).build()
         val art=(Coil.imageLoader(context).execute(request) as? SuccessResult)?.drawable
@@ -163,11 +209,14 @@ internal object ArtworkRetryPolicy {
 
 @Composable
 internal fun ReliableArtwork(c:Channel, modifier:Modifier=Modifier, urls:List<String?> = listOf(c.logo,c.backdrop),
-    title:String=c.name, scale:ContentScale=ContentScale.Fit, shelf:Boolean=false, onArtworkReady:(()->Unit)?=null) {
+    title:String=c.name, scale:ContentScale=ContentScale.Fit, shelf:Boolean=false, onArtworkReady:(()->Unit)?=null, wideFirst:Boolean=false) {
     val context=LocalContext.current
     val originals by SourceArtwork.sources.collectAsState()
     val revision by ArtworkFallback.revision.collectAsState()
-    val sources=remember(c,urls,originals[c.url],revision){(originals[c.url].orEmpty()+urls.filterNotNull()+ArtworkFallback.sources(c,true)).filter(String::isNotBlank).distinct()}
+    val sources=remember(c,urls,originals[c.url],revision,wideFirst){
+        val official=ArtworkFallback.sources(c,wideFirst)
+        (if(wideFirst)listOfNotNull(ArtworkFallback.catalogueArt(c)?.backdrop)+urls.filterNotNull()+official+originals[c.url].orEmpty() else urls.filterNotNull()+official+originals[c.url].orEmpty()).filter(ArtworkAccessPolicy::allowed).distinct()
+    }
     // Retain an already painted, valid image when metadata arrives or a focused card expands.
     // Identity change gets a fresh state; this never paints the previous film on another card.
     var loaded by remember(c.url){mutableStateOf<Pair<String,Drawable>?>(null)}
@@ -175,7 +224,7 @@ internal fun ReliableArtwork(c:Channel, modifier:Modifier=Modifier, urls:List<St
     LaunchedEffect(c.url,sources,shelf) {
         val prior=loaded?.first
         if(prior!=null&&prior !in sources)loaded=null
-        if(loaded!=null&&loaded?.first==sources.firstOrNull())return@LaunchedEffect
+        if(loaded!=null){ready?.invoke();return@LaunchedEffect}
         while(loaded==null&&sources.isNotEmpty()){
             val got=ArtworkRetryPolicy.load(sources){source->ArtworkRetryPolicy.fetch(context,source,if(shelf)512 else 1024)}
             if(got!=null){

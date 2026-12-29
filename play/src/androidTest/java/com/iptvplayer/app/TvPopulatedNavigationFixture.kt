@@ -40,6 +40,8 @@ class TvPopulatedNavigationFixture : Instrumentation() {
     private var poster383 = false
     private var unknown384 = false
     private var artwork385 = false
+    private var carousel386 = false
+    private var official386 = false
     private var observeBroken382 = false
     private var posterQueue383 = false
     private var seed382 = false
@@ -54,6 +56,8 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         poster383=arguments?.getString("poster383")=="1"
         unknown384=arguments?.getString("unknown384")=="1"
         artwork385=arguments?.getString("artwork385")=="1"
+        carousel386=arguments?.getString("carousel386")=="1"
+        official386=arguments?.getString("official386")=="1"
         observeBroken382=arguments?.getString("observeBroken382")=="1"
         posterQueue383=arguments?.getString("posterQueue383")=="1"
         seed382 = arguments?.getString("seed382") == "1"
@@ -1337,6 +1341,93 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         android.util.Log.i("FTV-fixture","Seeded synthetic 1000-film account, favorites, progress and cache on 381")
         sendStatus(2,Bundle().apply{putString("stream","ROLLBACK382 SEED: actual saved config, 1000 cached films, favorite, list and playback position.\n")})
     }
+    private fun testOfficial386(){
+        val c=targetContext
+        val rows=org.json.JSONArray(context.assets.open("official386-fixture.json").bufferedReader().use{it.readText()})
+        check(rows.length()>=7)
+        val films=(0 until rows.length()).map{i->
+            val o=rows.getJSONObject(i)
+            Channel(name=o.getString("t"),url="https://fixture.invalid/movie/official/$i.mp4",kind="movie",year=o.getInt("y"),
+                originalName=o.optString("o").ifBlank{null})
+        }
+        runOnMainSync{com.iptvplayer.app.ui.ArtworkTransport.install(c);com.iptvplayer.app.data.ArtworkFallback.load(c)}
+        val ready=SystemClock.elapsedRealtime()+30000
+        while(films.any{com.iptvplayer.app.data.ArtworkFallback.catalogueArt(it)?.poster==null}&&SystemClock.elapsedRealtime()<ready)SystemClock.sleep(100)
+        var exactCount=0
+        for((i,film) in films.withIndex()){
+            val art=requireNotNull(com.iptvplayer.app.data.ArtworkFallback.catalogueArt(film)){"Reported title/year not matched: "+film.name}
+            val poster=requireNotNull(art.poster)
+            check(java.net.URI(poster).host=="image.tmdb.org"&&!com.iptvplayer.app.data.ArtworkAccessPolicy.blocked(poster))
+            val got=runBlocking{com.iptvplayer.app.ui.ArtworkRetryPolicy.fetch(c,poster,512)}
+            check(got is android.graphics.drawable.BitmapDrawable){"Official poster did not decode on Android for "+film.name}
+            val b=(got as android.graphics.drawable.BitmapDrawable).bitmap
+            val colors=HashSet<Int>()
+            for(y in 0 until b.height step maxOf(1,b.height/12))for(x in 0 until b.width step maxOf(1,b.width/12))colors+=b.getPixel(x,y)
+            check(colors.size>=20){"Official poster bitmap lacks real image variance"}
+            if(i<2){
+                val back=requireNotNull(art.backdrop){"Reported hero lacks independent backdrop"}
+                check(java.net.URI(back).host=="image.tmdb.org")
+                val wide=runBlocking{com.iptvplayer.app.ui.ArtworkRetryPolicy.fetch(c,back,1024)}
+                check(wide is android.graphics.drawable.BitmapDrawable)
+            }
+            exactCount++
+        }
+        // Materialize exactly the real title/year/rating metadata (no blocked URL fields)
+        // into an isolated native playlist fixture. No movie endpoints are requested.
+        val id="official386"
+        val plist=org.json.JSONArray().put(org.json.JSONObject().put("id",id).put("name","Official artwork diagnostic")
+            .put("source","https://fixture.invalid/official.m3u").put("updatedAt",1700000000000L).put("count",films.size))
+        check(c.getSharedPreferences("iptv",0).edit().putString("playlists",plist.toString()).putBoolean("builtin_catalog",false).putBoolean("redirect_catalog",false).commit())
+        val dir=java.io.File(c.filesDir,"playlists");dir.mkdirs()
+        java.io.File(dir,"$id.m3u").writeText(buildString{
+            append("#EXTM3U\n")
+            for((i,f) in films.withIndex()){
+                val o=rows.getJSONObject(i);val genre=o.optJSONArray("g")?.optString(0)?.ifBlank{"Film"}?:"Film"
+                append("#EXTINF:-1 kind=\"movie\" year=\"${f.year}\" group-title=\"$genre\",${f.name}\n${f.url}\n")
+            }
+        })
+        val dummy=org.json.JSONObject().put("pf","netflix").put("id","official-meta-index").put("t","Official test index").put("k","movie").put("y",2025).put("v",1.0).put("n",1)
+        val pack=java.io.File(c.filesDir,"stream.json.gz")
+        java.util.zip.GZIPOutputStream(pack.outputStream()).use{it.write(org.json.JSONObject().put("items",org.json.JSONArray().put(dummy)).put("meta",rows).toString().toByteArray())}
+        pack.setLastModified(System.currentTimeMillis()+3_600_000)
+        val activity=startActivitySync(Intent(c,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        runningActivity=activity
+        val vm=ViewModelProvider(activity)[MainViewModel::class.java]
+        val until=SystemClock.elapsedRealtime()+90000
+        var hero="" to ""
+        var rect=Rect()
+        var actualCount=0
+        while(SystemClock.elapsedRealtime()<until){
+            runOnMainSync{
+                actualCount=vm.allFilms.count{f->films.any{it.name==f.name&&it.year==f.year}}
+                val (_,root)=composeRoot(activity.window.decorView)?:return@runOnMainSync
+                fun visit(n:SemanticsNode){
+                    val tag=n.config.getOrNull(SemanticsProperties.TestTag)
+                    if(tag=="ftv_hero_identity")hero=n.config.getOrNull(SemanticsProperties.Text).orEmpty().joinToString(" "){it.text} to n.config.getOrNull(SemanticsProperties.StateDescription).orEmpty()
+                    if(tag=="ftv_phone_hero_frame"||tag=="ftv_tv_hero_frame"){
+                        val b=n.boundsInWindow;rect=Rect(b.left.toInt(),b.top.toInt(),b.right.toInt(),b.bottom.toInt())
+                    }
+                    n.children.forEach(::visit)
+                }
+                visit(root.semanticsOwner.unmergedRootSemanticsNode)
+            }
+            if(actualCount>=7&&hero.second=="Afiş hazır"&&!rect.isEmpty)break
+            SystemClock.sleep(200)
+        }
+        check(actualCount>=7&&hero.second=="Afiş hazır"&&!rect.isEmpty){"Actual native catalogue hero never painted official independent art"}
+        val screenshot=requireNotNull(uiAutomation.takeScreenshot())
+        var colors=0
+        try{
+            val sample=HashSet<Int>()
+            for(y in (rect.top+rect.height()/12).coerceAtLeast(0) until (rect.top+rect.height()/2).coerceAtMost(screenshot.height) step 4)
+                for(x in (rect.left+rect.width()/4).coerceAtLeast(0) until (rect.right-rect.width()/12).coerceAtMost(screenshot.width) step 4)sample+=screenshot.getPixel(x,y)
+            colors=sample.size
+            check(colors>=100){"Native hero upper region lacks real image colors"}
+        }finally{screenshot.recycle()}
+        sendStatus(2,Bundle().apply{putString("stream","OFFICIAL386 REAL ART PASSED: exact reported title/year matches $exactCount; actual Android official poster decodes, two backdrops, native home hero painted unique colors=$colors; no media or blocked-host requests.\n")})
+    }
+
+
     private fun testRollback382(){
         val store=com.iptvplayer.app.data.PlaylistStore(targetContext)
         check(store.playlists().any{it.id==rollbackId&&it.source==rollbackSource()})
@@ -1362,7 +1453,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                     val path=java.net.URI(line.split(' ').getOrElse(1){"/"})
                     var type="image/png"
                     val bytes=when(path.path){
-                        "/cdn-poster.png","/cdn-backdrop.png"->{cdnRequests.incrementAndGet();Thread.sleep(450);ByteArray(0)}
+                        "/cdn-poster.png","/cdn-backdrop.png","/cdn-probe-fail.png"->{cdnRequests.incrementAndGet();Thread.sleep(450);if(carousel386){type="text/html";"<html>access restriction fixture</html>".toByteArray()}else ByteArray(0)}
                         "/dead-provider.png"->{deadProvider.incrementAndGet();Thread.sleep(450);ByteArray(0)}
                         "/recovery-poster.png"->{artRequests.incrementAndGet();if(path.rawQuery=="id=cache385")cacheProbe.incrementAndGet();poster}
                         "/poster.png"->{artRequests.incrementAndGet();poster}
@@ -1379,7 +1470,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                         }
                         else->{if(path.path.startsWith("/movie/"))media.incrementAndGet();ByteArray(0)}
                     }
-                    val code=if(path.path.startsWith("/cdn-")||path.path=="/dead-provider.png")503 else if(bytes.isEmpty())404 else 200
+                    val code=if(path.path.startsWith("/cdn-")&&!carousel386||path.path=="/dead-provider.png")503 else if(bytes.isEmpty())404 else 200
                     sock.getOutputStream().apply{write("HTTP/1.1 $code OK\r\nContent-Type: $type\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray());write(bytes);flush()}
                 }catch(_:Exception){}}
             }}catch(_:java.net.SocketException){break}
@@ -1475,6 +1566,78 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                     check(count==8&&cdnRequests.get()>0&&artRequests.get()>0){"Native fallback did not paint all eight real rank cards: $count, CDN=${cdnRequests.get()} provider=${artRequests.get()}"}
                     sendStatus(2,Bundle().apply{putString("stream","POSTER383 EIGHT NATIVE CARDS PAINTED via original provider fallback; CDN failures ${cdnRequests.get()}, provider image requests ${artRequests.get()}.\n")})
                 }
+            }
+            if(carousel386){
+                val policy=com.iptvplayer.app.data.ArtworkAccessPolicy
+                check(policy.blockedHost("images.justwatch.com")&&policy.blockedHost("justwatch.com")&&!policy.blockedHost("image.tmdb.org")&&!policy.blockedHost("notjustwatch.com"))
+                // HTML notice is served only by the local fixture; no request is made to a blocked real host.
+                val probe=runBlocking{com.iptvplayer.app.ui.ArtworkRetryPolicy.fetch(targetContext,"http://localhost:18632/cdn-poster.png?id=386",480)}
+                check(probe==null){"HTTP 200 HTML must not be treated as artwork"}
+                if(!actualTv){
+                    fun heroState():Pair<String,String>{
+                        var value="" to ""
+                        runOnMainSync{
+                            val (_,root)=composeRoot(activity.window.decorView)?:return@runOnMainSync
+                            fun visit(n:SemanticsNode){
+                                if(n.config.getOrNull(SemanticsProperties.TestTag)=="ftv_hero_identity"){
+                                    value=n.config.getOrNull(SemanticsProperties.Text).orEmpty().joinToString(" "){it.text} to n.config.getOrNull(SemanticsProperties.StateDescription).orEmpty()
+                                }
+                                n.children.forEach(::visit)
+                            }
+                            visit(root.semanticsOwner.unmergedRootSemanticsNode)
+                        }
+                        return value
+                    }
+                    fun tapDot(index:Int):Boolean{
+                        var clicked=false
+                        runOnMainSync{
+                            val (_,root)=composeRoot(activity.window.decorView)?:return@runOnMainSync
+                            fun visit(n:SemanticsNode){
+                                if(n.config.getOrNull(SemanticsProperties.TestTag)=="ftv_hero_dot_$index"){
+                                    clicked=n.config.getOrNull(androidx.compose.ui.semantics.SemanticsActions.OnClick)?.action?.invoke()==true
+                                }
+                                n.children.forEach(::visit)
+                            }
+                            visit(root.semanticsOwner.unmergedRootSemanticsNode)
+                        }
+                        return clicked
+                    }
+                    val before=heroState().first
+                    check(tapDot(1)){"Existing phone carousel dots did not support manual navigation"}
+                    val readyLimit=SystemClock.elapsedRealtime()+25000L
+                    var current=heroState()
+                    while((current.first.isBlank()||current.first==before||current.second!="Afiş hazır")&&SystemClock.elapsedRealtime()<readyLimit){SystemClock.sleep(100);current=heroState()}
+                    check(current.first.isNotBlank()&&current.first!=before&&current.second=="Afiş hazır"){"Manual real hero image did not paint: "+current.second}
+                    val identity=current.first
+                    val start=SystemClock.elapsedRealtime()
+                    repeat(16){
+                        runOnMainSync{com.iptvplayer.app.ui.NoPoster.sourceArtworkChanged()}
+                        SystemClock.sleep(300)
+                        check(heroState().first==identity){"Hero changed from metadata churn before its timer"}
+                    }
+                    while(SystemClock.elapsedRealtime()-start<8000){SystemClock.sleep(100);check(heroState().first==identity){"Hero changed under 8 seconds"}}
+                    val advanceLimit=start+16000L
+                    while(heroState().first==identity&&SystemClock.elapsedRealtime()<advanceLimit)SystemClock.sleep(100)
+                    val elapsed=SystemClock.elapsedRealtime()-start
+                    check(heroState().first!=identity&&elapsed in 8000..16000){"Painted idle hero must advance around 10 seconds; actual $elapsed"}
+                    // Pause while a real viewer holds the hero. No auto advance during touch.
+                    val touchHero=heroState().first
+                    val frame=tagged()["ftv_phone_hero_frame"]?.bounds?:error("Hero frame missing")
+                    val now=SystemClock.uptimeMillis()
+                    val down=android.view.MotionEvent.obtain(now,now,android.view.MotionEvent.ACTION_DOWN,frame.exactCenterX(),frame.top+frame.height()/4f,0)
+                    down.source=android.view.InputDevice.SOURCE_TOUCHSCREEN
+                    uiAutomation.injectInputEvent(down,true);down.recycle()
+                    SystemClock.sleep(12000)
+                    check(heroState().first==touchHero){"Hero rotated while user was touching it"}
+                    val up=android.view.MotionEvent.obtain(now,SystemClock.uptimeMillis(),android.view.MotionEvent.ACTION_UP,frame.exactCenterX(),frame.top+frame.height()/4f,0)
+                    up.source=android.view.InputDevice.SOURCE_TOUCHSCREEN
+                    uiAutomation.injectInputEvent(up,true);up.recycle()
+                    SystemClock.sleep(2500)
+                    check(heroState().first==touchHero){"Touch release did not restart idle period"}
+                    save("386-carousel")
+                    sendStatus(2,Bundle().apply{putString("stream","CAROUSEL386 PASSED: stable identity during 16 metadata changes, real painted idle advance after $elapsed ms, manual existing dots, touch hold pause.\n")})
+                }
+                sendStatus(2,Bundle().apply{putString("stream","ARTWORK_POLICY386 PASSED: blocked hostname classifier, local HTTP200 HTML rejected, independently authorized fixture art. No blocked source request.\n")})
             }
             fun dismissLauncherAnr(){
                 if(targetContext.packageManager.hasSystemFeature("android.software.leanback"))return
@@ -1835,6 +1998,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             }
             if(player382){testPlayer382();finish(Activity.RESULT_OK,Bundle().apply{putString("stream","PLAYER382 ALL GATES PASSED.\n")});return}
             if(reportPersist382){reportPersistence382();finish(Activity.RESULT_OK,Bundle().apply{putString("stream","REPORT382 RESTART PASSED.\n")});return}
+            if(official386){testOfficial386();finish(Activity.RESULT_OK,Bundle().apply{putString("stream","OFFICIAL386 NATIVE GATE PASSED.\n")});return}
             if(seed382){seedRollback382();finish(Activity.RESULT_OK,Bundle().apply{putString("stream","SEED382 PASSED.\n")});return}
             if(rollback382){testRollback382();finish(Activity.RESULT_OK,Bundle().apply{putString("stream","RESTORE382 PASSED.\n")});return}
             testSecureInput()
