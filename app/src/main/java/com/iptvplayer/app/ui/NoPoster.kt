@@ -39,7 +39,7 @@ object NoPoster {
         version++
     }
 
-    fun isWide(c: Channel): Boolean = c.isVod && c.url in wide
+    fun isWide(c: Channel): Boolean = c.isVod && c.url in wide && !com.iptvplayer.app.data.ArtworkFallback.has(c) && !artOk(c.logoAlt)
 
     fun isWideArt(w: Int, h: Int) = w > 0 && h > 0 && w.toFloat() / h > 0.8f
 
@@ -83,7 +83,7 @@ object NoPoster {
     /** Bu afiş adresi gösterilebilir mi: bozuk değil; sunucusu kapalıysa cihazda kayıtlı olmalı. */
     fun artOk(url: String?): Boolean = !url.isNullOrBlank() && badArt[url] != true
 
-    fun ok(c: Channel): Boolean = c.url !in empty && (!(c.isVod || c.kind == "show") || (c.url !in failed && (artOk(c.logo) || artOk(c.logoAlt))))
+    fun ok(c: Channel): Boolean = c.url !in empty && (!(c.isVod || c.kind == "show") || (c.url !in failed && (artOk(c.logo) || artOk(c.logoAlt) || com.iptvplayer.app.data.ArtworkFallback.sources(c,false).any(::artOk))))
     /** İzlemeye devam et: sunucusu geçici kapalı diye kaldığı film listeden düşmez, afişi gelene kadar adı yazar. */
     fun okSaved(c: Channel): Boolean = c.url !in empty &&
         (!(c.isVod || c.kind == "show") || (c.url !in failed && ((!c.logo.isNullOrBlank() && badArt[c.logo] != true) || artOk(c.logoAlt))))
