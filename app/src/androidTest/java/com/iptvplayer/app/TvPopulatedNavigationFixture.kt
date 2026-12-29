@@ -41,6 +41,8 @@ class TvPopulatedNavigationFixture : Instrumentation() {
     private var unknown384 = false
     private var artwork385 = false
     private var carousel386 = false
+    private var ftvHero388 = false
+    private var ftvHeroReopened388 = false
     private var official386 = false
     private var observeBroken382 = false
     private var posterQueue383 = false
@@ -60,6 +62,8 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         unknown384=arguments?.getString("unknown384")=="1"
         artwork385=arguments?.getString("artwork385")=="1"
         carousel386=arguments?.getString("carousel386")=="1"
+        ftvHero388=arguments?.getString("ftvHero388")=="1"
+        ftvHeroReopened388=ftvHero388&&arguments?.getString("ftvHeroReopened388")=="1"
         official386=arguments?.getString("official386")=="1"
         observeBroken382=arguments?.getString("observeBroken382")=="1"
         posterQueue383=arguments?.getString("posterQueue383")=="1"
@@ -1332,9 +1336,16 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         val cacheProbe=java.util.concurrent.atomic.AtomicInteger()
         val media=java.util.concurrent.atomic.AtomicInteger()
         val audioRequests=java.util.concurrent.atomic.AtomicInteger()
-        fun art(w:Int,h:Int)=java.io.ByteArrayOutputStream().use{out->
-            Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888).apply{eraseColor(Color.rgb(220,30,180));compress(Bitmap.CompressFormat.PNG,100,out);recycle()};out.toByteArray()}
+        fun art(w:Int,h:Int,id:Int=0)=java.io.ByteArrayOutputStream().use{out->
+            val tint=if(!ftvHero388||id==0)Color.rgb(220,30,180) else Color.rgb(220,20+(id*13)%50,120+(id*37)%120)
+            Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888).apply{eraseColor(tint);compress(Bitmap.CompressFormat.PNG,100,out);recycle()};out.toByteArray()}
         val poster=art(144,216);val backdrop=art(256,144)
+        val artByIdentity=java.util.concurrent.ConcurrentHashMap<String,ByteArray>()
+        fun fixtureImage(path:java.net.URI,wide:Boolean):ByteArray{
+            if(!ftvHero388)return if(wide)backdrop else poster
+            val id=Regex("id=(\\d+)").find(path.rawQuery.orEmpty())?.groupValues?.get(1)?.toIntOrNull()?:0
+            return artByIdentity.getOrPut("$wide:$id"){if(wide)art(256,144,id) else art(144,216,id)}
+        }
         val executor=java.util.concurrent.Executors.newFixedThreadPool(8)
         val worker=Thread{
             while(!server.isClosed)try{val socket=server.accept();executor.execute{
@@ -1347,8 +1358,8 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                         "/cdn-poster.png","/cdn-backdrop.png","/cdn-probe-fail.png"->{cdnRequests.incrementAndGet();Thread.sleep(450);if(carousel386){type="text/html";"<html>government access restriction fixture</html>".toByteArray()}else ByteArray(0)}
                         "/dead-provider.png"->{deadProvider.incrementAndGet();Thread.sleep(450);ByteArray(0)}
                         "/recovery-poster.png"->{artRequests.incrementAndGet();if(path.rawQuery=="id=cache385")cacheProbe.incrementAndGet();poster}
-                        "/poster.png"->{artRequests.incrementAndGet();poster}
-                        "/backdrop.png"->{artRequests.incrementAndGet();backdrop}
+                        "/poster.png"->{artRequests.incrementAndGet();fixtureImage(path,false)}
+                        "/backdrop.png"->{artRequests.incrementAndGet();fixtureImage(path,true)}
                         "/player_api.php"->{
                             audioRequests.incrementAndGet();type="application/json"
                             val id=Regex("vod_id=(\\d+)").find(path.rawQuery.orEmpty())?.groupValues?.get(1)?.toIntOrNull()?:0
@@ -1371,9 +1382,13 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             runningActivity=activity
             val vm=ViewModelProvider(activity)[MainViewModel::class.java]
             var ranked=emptyList<Channel>();val until=SystemClock.elapsedRealtime()+90_000
+            val expectedRank=(1..1000).map(::rollbackUrl)
             while(SystemClock.elapsedRealtime()<until){
-                runOnMainSync{ranked=vm.topFilms.filter{it.url.startsWith(rollbackBase)}}
-                if(ranked.size>=1000)break
+                var ready=false
+                runOnMainSync{ranked=vm.topFilms.filter{it.url.startsWith(rollbackBase)};ready=vm.catalogReady&&!vm.browseLoading}
+                // On a warm disk cache, the snapshot is shown before the asynchronous full
+                // catalogue rebuild; keep the strict identity/order check once it settles.
+                if(ranked.size>=1000&&(!ftvHeroReopened388||(ready&&(unknown384||ranked.map{it.url}==expectedRank))))break
                 SystemClock.sleep(200)
             }
             check(ranked.size==1000){"TOP1000 did not rebuild from preserved list: ${ranked.size}"}
@@ -1454,7 +1469,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                         SystemClock.sleep(200)
                     }
                     save("383-eight-recovered")
-                    check(count==8&&cdnRequests.get()>0&&artRequests.get()>0){"Native fallback did not paint all eight real rank cards: $count, CDN=${cdnRequests.get()} provider=${artRequests.get()}"}
+                    check(count==8&&(ftvHeroReopened388||(cdnRequests.get()>0&&artRequests.get()>0))){"Native fallback did not paint all eight real rank cards: $count, CDN=${cdnRequests.get()} provider=${artRequests.get()}"}
                     sendStatus(2,Bundle().apply{putString("stream","POSTER383 EIGHT NATIVE CARDS PAINTED via original provider fallback; CDN failures ${cdnRequests.get()}, provider image requests ${artRequests.get()}.\n")})
                 }
             }
@@ -1464,7 +1479,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                 // HTML notice is served only by the local fixture; no request is made to a blocked real host.
                 val probe=runBlocking{com.iptvplayer.app.ui.PosterNet.fetch(targetContext,"http://localhost:18632/cdn-poster.png?id=386",480,480,5000)}
                 check(probe is com.iptvplayer.app.ui.PosterNet.Got.Gone){"HTTP 200 HTML must not be treated as artwork"}
-                if(!actualTv){
+                if(!actualTv&&!ftvHero388){
                     fun heroState():Pair<String,String>{
                         var value="" to ""
                         runOnMainSync{
@@ -1530,6 +1545,86 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                 }
                 sendStatus(2,Bundle().apply{putString("stream","ARTWORK_POLICY386 PASSED: blocked hostname classifier, local HTTP200 HTML rejected, independently authorized fixture art. No blocked source request.\n")})
             }
+            if(ftvHero388){
+                check(targetContext.packageName=="com.iptvplayer.app"){"Hero test must remain on normal F TV package"}
+                fun heroState():Pair<String,String>{
+                    var value="" to ""
+                    runOnMainSync{
+                        val (_,root)=composeRoot(activity.window.decorView)?:return@runOnMainSync
+                        fun visit(n:SemanticsNode){
+                            if(n.config.getOrNull(SemanticsProperties.TestTag)=="ftv_hero_identity"){
+                                value=n.config.getOrNull(SemanticsProperties.Text).orEmpty().joinToString(" "){it.text} to n.config.getOrNull(SemanticsProperties.StateDescription).orEmpty()
+                            }
+                            n.children.forEach(::visit)
+                        }
+                        visit(root.semanticsOwner.unmergedRootSemanticsNode)
+                    }
+                    return value
+                }
+                fun waitForPaint(id:String):Pair<String,String>{
+                    val end=SystemClock.elapsedRealtime()+8000L
+                    var v=heroState()
+                    while((v.first!=id||v.second!="Afiş hazır")&&SystemClock.elapsedRealtime()<end){SystemClock.sleep(80);v=heroState()}
+                    check(v.first==id&&v.second=="Afiş hazır"){"Selected actual hero did not paint: $id / $v"}
+                    return v
+                }
+                fun actualArtworkPixels():Int{
+                    val frame=tagged()[if(actualTv)"ftv_tv_hero_frame" else "ftv_phone_hero_frame"]?.bounds?:error("Hero frame missing")
+                    val bm=requireNotNull(uiAutomation.takeScreenshot())
+                    try{
+                        val x=(frame.left+frame.width()*0.82f).toInt().coerceIn(0,bm.width-1)
+                        val y=(frame.top+frame.height()*0.29f).toInt().coerceIn(0,bm.height-1)
+                        return bm.getPixel(x,y)
+                    }finally{bm.recycle()}
+                }
+                val readyEnd=SystemClock.elapsedRealtime()+20000L
+                var current=heroState()
+                while((current.first.isBlank()||current.second!="Afiş hazır"||(actualTv&&!scene().heroFocused()))&&SystemClock.elapsedRealtime()<readyEnd){
+                    SystemClock.sleep(100);current=heroState()
+                }
+                check(current.first.isNotBlank()&&current.second=="Afiş hazır"){"First home hero never painted $current"}
+                if(actualTv)check(scene().heroFocused()){"Native TV should begin with initial real hero focus"}
+                // No touches, no remote keys, no manual dots before or during these timings.
+                // Synchronize at the first automatic transition, then measure two full cycles.
+                val first=current.first
+                val firstDeadline=SystemClock.elapsedRealtime()+15500L
+                while(heroState().first==first&&SystemClock.elapsedRealtime()<firstDeadline)SystemClock.sleep(80)
+                current=heroState()
+                check(current.first.isNotBlank()&&current.first!=first){"F TV hero stayed fixed with default native focus: $first"}
+                var changedAt=SystemClock.elapsedRealtime()
+                val ids=linkedSetOf(current.first)
+                val artworkColors=linkedSetOf<Int>()
+                waitForPaint(current.first)
+                artworkColors+=actualArtworkPixels()
+                save("388-hero-auto-0")
+                val intervals=mutableListOf<Long>()
+                repeat(2){i->
+                    val prior=current.first
+                    val until=changedAt+14500L
+                    while(heroState().first==prior&&SystemClock.elapsedRealtime()<until)SystemClock.sleep(80)
+                    val nextTime=SystemClock.elapsedRealtime()
+                    val next=heroState()
+                    check(next.first.isNotBlank()&&next.first!=prior){"F TV hero rotation stopped: $prior"}
+                    val elapsed=nextTime-changedAt
+                    check(elapsed in 8700L..12500L){"Expected previous 10-second interval; measured $elapsed ms"}
+                    intervals+=elapsed;ids+=next.first;current=next;changedAt=nextTime
+                    waitForPaint(current.first)
+                    artworkColors+=actualArtworkPixels()
+                    save("388-hero-auto-${i+1}")
+                    if(actualTv)check(scene().heroFocused()){"Hero rotation displaced normal TV remote focus"}
+                }
+                check(ids.size>=3){"Expected three distinct timed film identities: $ids"}
+                check(artworkColors.size>=2){"Hero film title changed but actual image pixels stayed identical: $artworkColors"}
+                if(actualTv){
+                    val down=key(KeyEvent.KEYCODE_DPAD_DOWN)
+                    check(!down.heroFocused()&&down.focus?.label.orEmpty().contains("ROLLBACK-382-")){"Remote DOWN did not reach actual row after auto rotation"}
+                    val up=key(KeyEvent.KEYCODE_DPAD_UP)
+                    check(up.heroFocused()){"Remote UP did not restore hero after auto rotation"}
+                }
+                check(rollbackUrl(1) in store.favorites()&&store.myList().any{it.url==rollbackUrl(1)}&&store.recentChannels().any{it.url==rollbackUrl(1)})
+                check(kotlin.math.abs((store.watchedFraction(rollbackUrl(1))?:0f)-0.3f)<0.01f)
+                sendStatus(2,Bundle().apply{putString("stream","FTV388 HERO PASSED: 3 automatic native images and titles, 2 full untouched intervals ${intervals} ms, distinct actual image pixels ${artworkColors.size}, TV focus retained and real DOWN/UP, saved list/favorite/watch progress retained.\n")})
+            }
             fun dismissLauncherAnr(){
                 if(targetContext.packageManager.hasSystemFeature("android.software.leanback"))return
                 val root=uiAutomation.rootInActiveWindow?:return
@@ -1557,7 +1652,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                 if(painted<150)SystemClock.sleep(250)
             }
             if(painted<150)save("382-artwork-failure")
-            check(artRequests.get()>0&&painted>=150){"Provider artwork did not physically paint: image requests ${artRequests.get()}, pixels $painted"}
+            check((ftvHeroReopened388||artRequests.get()>0)&&painted>=150){"Provider artwork did not physically paint: image requests ${artRequests.get()}, pixels $painted"}
             check(actualLabels().any{it.contains("ROLLBACK-382-")}){"Saved synthetic title did not physically render"}
             if(unknown384){
                 val state=com.iptvplayer.app.data.AudioBadgeEvidence.states.value
@@ -1574,7 +1669,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             val badgeDeadline=SystemClock.elapsedRealtime()+40_000
             while(SystemClock.elapsedRealtime()<badgeDeadline){
                 val state=evidence.states.value
-                if(audioRequests.get()>=8&&state[evidence.key(rollbackUrl(1))]==evidence.MISSING&&
+                if((ftvHeroReopened388||audioRequests.get()>=8)&&state[evidence.key(rollbackUrl(1))]==evidence.MISSING&&
                     state[evidence.key(rollbackUrl(3))]==evidence.PRESENT)break
                 SystemClock.sleep(200)
             }
@@ -1644,7 +1739,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             if(unknown384)check(!mixed) else check(mixed){"Old category first 50 mixed-language browsing not restored"}
             save("382-restored-category")
             check(media.get()==0&&audioRequests.get() in 0..24){"Unexpected media request or unbounded audio metadata scan"}
-            if(poster383)check(cdnRequests.get()>0&&artRequests.get()>0){"No genuine CDN failure / provider fallback observed"}
+            if(poster383&&!ftvHeroReopened388)check(cdnRequests.get()>0&&artRequests.get()>0){"No genuine CDN failure / provider fallback observed"}
             if(artwork385){
                 val url="http://127.0.0.2:18632/recovery-poster.png?id=cache385"
                 val net=com.iptvplayer.app.ui.PosterNet

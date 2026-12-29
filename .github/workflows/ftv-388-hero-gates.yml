@@ -1,0 +1,201 @@
+name: F TV 1.1.1 original 10-second Home hero native upgrade
+on:
+  push:
+    branches: ['candidate/ftv-388-home-hero']
+    paths: ['.github/workflows/ftv-388-hero-gates.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ftv-388-hero-gates
+  cancel-in-progress: true
+env:
+  CERT: 67f222c237763bc8fcbd29d5ed3c8714b7ac5b8f67b695258b938d725748b604
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {flavor: ftv, task: Ftv, apk: F-TV.apk, pkg: com.iptvplayer.app, tag: v1.0.387}
+    env:
+      FLAVOR: ${{ matrix.flavor }}
+      TASK: ${{ matrix.task }}
+      APK: ${{ matrix.apk }}
+      PKG: ${{ matrix.pkg }}
+      PREVIOUS_TAG: ${{ matrix.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 2, persist-credentials: false}
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin,java-version: 17}
+      - uses: android-actions/setup-android@v3
+        with: {packages: 'platform-tools platforms;android-35 build-tools;35.0.0'}
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Exact prior F TV 387 and narrowly scoped hero source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin bcb3193c8834fd382293eafaf32f097646866e2e
+          git diff --check bcb3193c8834fd382293eafaf32f097646866e2e HEAD
+          test "$(git diff --name-only bcb3193c8834fd382293eafaf32f097646866e2e HEAD -- app/src/main app/build.gradle.kts)" = app/src/main/java/com/iptvplayer/app/ui/Home.kt
+          test "$(git diff --name-only bcb3193c8834fd382293eafaf32f097646866e2e HEAD -- app/src/androidTest)" = app/src/androidTest/java/com/iptvplayer/app/TvPopulatedNavigationFixture.kt
+          mkdir candidate
+          gh release download "$PREVIOUS_TAG" -p "$APK" -O candidate/old.apk -R "$GITHUB_REPOSITORY"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging candidate/old.apk | grep -F "package: name='$PKG' versionCode='387'"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs candidate/old.apk | grep -Fi "Signer #1 certificate SHA-256 digest: $CERT"
+      - name: Exact owner-authorized official metadata workflow succeeded
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/52421064017 --jq .head_sha)" = 762297b07d64e612caa8ca8dab8a6db6f52ede9a
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/52421064017 --jq .conclusion)" = success
+      - uses: actions/download-artifact@v4
+        with: {name: ftv386-independent-tmdb-reference-pack,path: licensed,github-token: "${{ github.token }}",run-id: 52421064017}
+      - name: Validate official references and prepare exact reported title fixtures (no artwork bytes)
+        run: |
+          set -euo pipefail
+          (cd licensed && sha256sum -c SHA256SUMS.txt)
+          cp licensed/tmdb-independent-artwork.json.gz paketler/tmdb-independent-artwork.json.gz
+          cp licensed/coverage.txt candidate/coverage.txt
+          cp licensed/SHA256SUMS.txt candidate/pack-sha256.txt
+          mkdir -p app/src/androidTest/assets
+          python3 - <<'PY'
+          import gzip,json,unicodedata
+          def norm(s):return ''.join(c for c in unicodedata.normalize('NFKC',s or '').casefold().replace('\u0307','').replace('ı','i') if c.isalnum())
+          x=json.load(gzip.open('paketler/stream.json.gz'))
+          p=json.load(gzip.open('paketler/tmdb-independent-artwork.json.gz'))
+          names=['VOL·İ','Jai Bhim','Dövüş Kulübü','Forrest Gump','Yüzüklerin Efendisi: Yüzük Kardeşliği','Yüzüklerin Efendisi: İki Kule','Yüzüklerin Efendisi: Kralın Dönüşü']
+          rows=[]
+          for n in names:
+              allrows=[a for a in x['meta']+x['items'] if norm(a.get('t'))==norm(n)]
+              a=max(allrows,key=lambda a:a.get('n')or 0)
+              rows.append({k:a[k] for k in ['t','o','y','v','n','g'] if k in a})
+              refs=[v for v in p['items'].values() if norm(v.get('t')) in {norm(a.get('t')),norm(a.get('o'))} and v.get('y')==a.get('y') and v.get('p')]
+              assert refs, f'Reported title/year independent ref missing: {n}'
+          with open('app/src/androidTest/assets/official386-fixture.json','w',encoding='utf-8') as f:json.dump(rows,f,ensure_ascii=False)
+          print('Verified exact seven reported title/year identities from authorized pack.')
+          PY
+      - name: Existing normal F TV normal release signer only
+        env:
+          KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          keyfile="$(mktemp "$RUNNER_TEMP/ftv382.XXXXXX")"
+          trap 'rm -f "$keyfile"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$keyfile"
+          unset KEYSTORE_BASE64
+          export RELEASE_STORE_FILE="$keyfile"
+          chmod +x gradlew
+          bash app/generate-player-fixture.sh app
+          ./gradlew --no-daemon --max-workers=2 ":app:assemble${TASK}Release" ":app:assemble${TASK}DebugAndroidTest" -PversionCode=388 -PversionName=1.1.1 -PupdateRepo=FatihKoc81/F_TV -PtestRunner=com.iptvplayer.app.TvPopulatedNavigationFixture
+          mapfile -t releaseapks < <(find "app/build/outputs/apk/$FLAVOR/release" -maxdepth 1 -name '*.apk')
+          test "${#releaseapks[@]}" = 1
+          cp "${releaseapks[0]}" candidate/new.apk
+          mapfile -t tests < <(find "app/build/outputs/apk/androidTest/$FLAVOR/debug" -maxdepth 1 -name '*.apk')
+          test "${#tests[@]}" = 1
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          "$BT/apksigner" sign --ks "$keyfile" --ks-key-alias "$RELEASE_KEY_ALIAS" --ks-pass env:RELEASE_STORE_PASSWORD --key-pass env:RELEASE_KEY_PASSWORD --out candidate/test.apk "${tests[0]}"
+          for apk in candidate/old.apk candidate/new.apk candidate/test.apk;do "$BT/apksigner" verify --print-certs "$apk" | grep -Fi "Signer #1 certificate SHA-256 digest: $CERT";done
+          "$BT/aapt" dump badging candidate/new.apk | grep -F "package: name='$PKG' versionCode='388' versionName='1.1.1'"
+          sha256sum candidate/new.apk | tee candidate/sha256.txt
+          test "$(unzip -p candidate/new.apk assets/tmdb-independent-artwork.json.pack | sha256sum | awk '{print $1}')" = "$(awk '{print $1}' candidate/pack-sha256.txt)"
+          unzip -l candidate/new.apk | grep -F assets/tmdb-approved-logo.png.b64
+          unzip -l candidate/new.apk | grep -F assets/tmdb.json.pack
+          python3 - <<'PY'
+          import zipfile,gzip
+          with zipfile.ZipFile('candidate/new.apk') as z:
+              names=z.namelist()
+              expected=['assets/tmdb.json.pack','assets/tmdb-independent-artwork.json.pack']
+              assert all(names.count(n)==1 for n in expected)
+              assert not any(n in names for n in ['assets/tmdb.json','assets/tmdb.json.gz','assets/tmdb-independent-artwork.json','assets/tmdb-independent-artwork.json.gz'])
+              for n in expected:
+                  b=z.read(n);assert b[:2]==bytes([31,139])
+                  assert gzip.decompress(b).startswith(b'{')
+              print('Exactly two intended reference packs; gzip bytes preserved, no duplicate legacy asset.')
+          PY
+      - uses: actions/upload-artifact@v4
+        with: {name: 'ftv388-hero-native-${{ matrix.flavor }}', path: candidate/, if-no-files-found: error}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 'ftv388-hero-signed-${{ matrix.flavor }}'
+          path: |
+            candidate/new.apk
+            candidate/sha256.txt
+            candidate/coverage.txt
+            candidate/pack-sha256.txt
+          if-no-files-found: error
+  test:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {flavor: ftv, pkg: com.iptvplayer.app, device: phone, api: 34, target: google_apis, arch: x86_64, profile: pixel_6, density: 'phone'}
+          - {flavor: ftv, pkg: com.iptvplayer.app, device: tv-240, api: 31, target: android-tv, arch: x86, profile: tv_1080p, density: '240'}
+          - {flavor: ftv, pkg: com.iptvplayer.app, device: tv-320, api: 31, target: android-tv, arch: x86, profile: tv_1080p, density: '320'}
+    env:
+      PKG: ${{ matrix.pkg }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/download-artifact@v4
+        with: {name: 'ftv388-hero-native-${{ matrix.flavor }}', path: candidate}
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.target }}
+          arch: ${{ matrix.arch }}
+          profile: ${{ matrix.profile }}
+          emulator-boot-timeout: 600
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save
+          script: |
+            bash tools/smoke-ftv388-hero.sh ${{ matrix.density }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: 'ftv388-hero-${{ matrix.flavor }}-${{ matrix.device }}-evidence', path: evidence/, if-no-files-found: warn}
+
+  publish:
+    needs: [build, test]
+    if: github.repository == 'FatihKoc81/F_TV' && github.ref == 'refs/heads/candidate/ftv-388-home-hero'
+    permissions:
+      contents: write
+      actions: read
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: android-actions/setup-android@v3
+        with: {packages: 'platform-tools platforms;android-35 build-tools;35.0.0'}
+      - uses: actions/download-artifact@v4
+        with: {name: ftv388-hero-signed-ftv, path: signed}
+      - name: Publish only exact signed F TV normal upgrade after every native gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd signed
+          sha="$(awk '{print $1}' sha256.txt)"
+          echo "$sha  new.apk" | sha256sum -c -
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs new.apk | grep -Fi "Signer #1 certificate SHA-256 digest: $CERT"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging new.apk | grep -F "package: name='com.iptvplayer.app' versionCode='388' versionName='1.1.1'"
+          mv new.apk F-TV.apk
+          ! gh release view v1.0.388 -R "$GITHUB_REPOSITORY"
+          gh release create v1.0.388 F-TV.apk --target "$GITHUB_SHA" --title "F TV 1.1.1" --notes "F TV ana sayfa büyük film geçişi önceki 10 saniyelik süreye döndü. Telefon ve Android TV testleri, aynı imzayla 387 üzerinden güncelleme ve kayıtlar doğrulandı. İbrahim ayrı kalır; bu APK Play paketinden ayrıdır." --latest=true -R "$GITHUB_REPOSITORY"
+          gh release download v1.0.388 -p F-TV.apk -O verify.apk -R "$GITHUB_REPOSITORY"
+          echo "$sha  verify.apk" | sha256sum -c -
+          echo "FTV388 VERIFIED DIRECT APK: https://github.com/$GITHUB_REPOSITORY/releases/download/v1.0.388/F-TV.apk"
