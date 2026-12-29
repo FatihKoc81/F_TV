@@ -1281,7 +1281,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         val json=org.json.JSONArray().put(org.json.JSONObject().put("id",rollbackId).put("name","Previously saved fixture account")
             .put("source",src).put("updatedAt",1700000000000L).put("count",1000))
         val url=rollbackUrl(1)
-        val saved=org.json.JSONObject().put("n",rollbackName(1)).put("u",url).put("l","$rollbackBase/poster.png?id=1")
+        val saved=org.json.JSONObject().put("n",rollbackName(1)).put("u",url).put("l","$rollbackBase/${if(artwork385) "dead-provider.png" else "poster.png"}?id=1")
             .put("g","Aksiyon").put("lang","en").put("y",2025).put("k","movie")
         check(p.edit().putString("playlists",json.toString()).putStringSet("favorites",setOf(url)).putString("recent",url)
             .putString("recent_ch",org.json.JSONArray().put(saved).toString()).putString("my_list",org.json.JSONArray().put(saved).toString())
