@@ -1,0 +1,73 @@
+name: Publish exact verified İBRAHİM 1.0.387 stable updater
+on:
+  push:
+    branches: ['candidate/ftv-386-stable-ibrahim']
+    paths: ['.github/workflows/ftv-387-ibrahim-stable-publish.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 1,persist-credentials: false}
+      - name: Exact source and all four matching flavor gates
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin 8813f8db95568110778eac39bdb028309d4b276d
+          git diff --exit-code 8813f8db95568110778eac39bdb028309d4b276d HEAD -- app/src/main app/src/ftv app/src/ibrahim app/build.gradle.kts
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/52426707189 --jq .head_sha)" = 8813f8db95568110778eac39bdb028309d4b276d
+          gh api 'repos/'"$GITHUB_REPOSITORY"'/actions/runs/52426707189/jobs?per_page=100' | jq -e '[.jobs[]|select(.name|contains("(ibrahim,"))]|length==4 and all(.[];.conclusion=="success")'
+      - uses: actions/download-artifact@v4
+        with: {name: ftv387-stable-signed-ibrahim,path: signed,github-token: "${{ github.token }}",run-id: 52426707189}
+      - uses: actions/download-artifact@v4
+        with: {pattern: 'ftv387-stable-ibrahim-*-evidence',path: gated,github-token: "${{ github.token }}",run-id: 52426707189}
+      - uses: android-actions/setup-android@v3
+        with: {packages: 'platform-tools build-tools;35.0.0'}
+      - name: Verify exact package original certificate and native evidence
+        run: |
+          set -euo pipefail
+          test "$(sha256sum signed/new.apk | awk '{print $1}')" = "$(awk '{print $1}' signed/sha256.txt)"
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          "$BT/apksigner" verify --print-certs signed/new.apk | grep -Fi "Signer #1 certificate SHA-256 digest: 67f222c237763bc8fcbd29d5ed3c8714b7ac5b8f67b695258b938d725748b604"
+          "$BT/aapt" dump badging signed/new.apk | grep -F "package: name='com.iptvplayer.ibrahim' versionCode='387' versionName='1.0.387'"
+          test "$(unzip -p signed/new.apk assets/tmdb-independent-artwork.json.pack | sha256sum | awk '{print $1}')" = '8b8ed5999730012108781c44799db5e445b48399fb4cb836a5b8c0da632589a4'
+          grep -F 'TOP coverage=985/1000' signed/coverage.txt
+          for dev in phone tv-240 tv-320;do
+            ev="gated/ftv387-stable-ibrahim-$dev-evidence"
+            grep -F 'ARTWORK_POLICY386 PASSED' "$ev/recovered.txt"
+            grep -F 'OFFICIAL386 REAL ART PASSED' "$ev/official.txt"
+            grep -F 'OFFICIAL386 NATIVE GATE PASSED' "$ev/official.txt"
+            cmp "$ev/uid-before.txt" "$ev/uid-after.txt"
+            cmp "$ev/first-before.txt" "$ev/first-after.txt"
+          done
+          grep -F 'CAROUSEL386 PASSED' gated/ftv387-stable-ibrahim-phone-evidence/recovered.txt
+          mkdir release
+          cp signed/new.apk release/IBRAHIM.apk
+          (cd release && sha256sum IBRAHIM.apk > SHA256SUMS.txt)
+      - name: Canonical distinct stable update tag, no Play
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=ibrahim-v1.0.387
+          if gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1;then echo 'Existing tag; stop';exit 1;fi
+          notes='1.0.387 (kod 387). Gerçek TMDB afişleri, kararlı 10 saniyelik tanıtım. 377 üzerine aynı imzayla telefon ve TV güncelleme testleri, kayıtlar korunur.'
+          gh release create "$tag" release/IBRAHIM.apk release/SHA256SUMS.txt --draft --latest=false --target 8813f8db95568110778eac39bdb028309d4b276d --title 'İBRAHİM 1.0.387' --notes "$notes" -R "$GITHUB_REPOSITORY"
+          mkdir check
+          gh release download "$tag" -p 'IBRAHIM.apk' -D check -R "$GITHUB_REPOSITORY"
+          cp release/SHA256SUMS.txt check
+          (cd check && sha256sum -c SHA256SUMS.txt)
+          gh release edit "$tag" --draft=false --latest=false -R "$GITHUB_REPOSITORY"
+          for i in $(seq 1 12);do
+            gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" > current.json
+            if jq -e '[.[]|select(.tag_name|startswith("ibrahim-"))|select(.draft|not)]|max_by(.tag_name|split(".")|last|tonumber)|.tag_name=="ibrahim-v1.0.387" and (.assets|any(.name=="IBRAHIM.apk"))' current.json;then break;fi
+            sleep 5
+          done
+          jq -e '[.[]|select(.tag_name|startswith("ibrahim-"))|select(.draft|not)]|max_by(.tag_name|split(".")|last|tonumber)|.tag_name=="ibrahim-v1.0.387" and (.assets|any(.name=="IBRAHIM.apk"))' current.json
+          gh release download "$tag" -p 'IBRAHIM.apk' -D check --clobber -R "$GITHUB_REPOSITORY"
+          (cd check && sha256sum -c SHA256SUMS.txt)
+          gh release view "$tag" --json url,tagName,isDraft,isPrerelease -R "$GITHUB_REPOSITORY"
