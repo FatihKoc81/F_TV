@@ -15,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.channels.Channel as ResultChannel
 import com.iptvplayer.app.data.ArtworkFallback
+import com.iptvplayer.app.data.ArtworkAccessPolicy
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -159,18 +160,37 @@ internal object PosterNet {
 
     /** Kapalı sunucuya sırada bekleyen istek gönderilmez. */
     private class Resting : IOException("afiş sunucusu cevap vermiyor")
+    private class RetiredArtwork:IOException("retired artwork domain")
+    private class HtmlArtwork:IOException("non-image HTML response")
 
     private fun build(): OkHttpClient {
         val base = OkHttpClient.Builder()
-            // Bozuk IPv6 yolu olan evlerde her afiş önce IPv6'yı bekliyordu
-            .dns(object : Dns { override fun lookup(hostname: String) = Dns.SYSTEM.lookup(hostname).sortedBy { if (it is java.net.Inet4Address) 0 else 1 } })
+            // Respect device system DNS; no alternate DNS or routing.
+            .followRedirects(false).followSslRedirects(false)
             .connectTimeout(5, TimeUnit.SECONDS).readTimeout(6, TimeUnit.SECONDS).writeTimeout(8, TimeUnit.SECONDS).callTimeout(20, TimeUnit.SECONDS)
             // TV uykudan uyanınca kopmuş ama açık görünen bağlantı fark edilir
             .pingInterval(10, TimeUnit.SECONDS)
             .addInterceptor { chain ->
-                val r = chain.request()
-                if (r.tag(String::class.java) != PROBE && health.isDown(r.url.toString())) throw Resting()
-                chain.proceed(r)
+                var r=chain.request()
+                repeat(5){
+                    if(ArtworkAccessPolicy.blockedHost(r.url.host))throw RetiredArtwork()
+                    if(r.tag(String::class.java)!=PROBE&&health.isDown(r.url.toString()))throw Resting()
+                    val response=chain.proceed(r)
+                    if(response.isRedirect && r.method in setOf("GET","HEAD")){
+                        val next=response.header("Location")?.let{r.url.resolve(it)}
+                        response.close()
+                        if(next==null||ArtworkAccessPolicy.blockedHost(next.host)||r.url.isHttps&&!next.isHttps)throw RetiredArtwork()
+                        val builder=r.newBuilder().url(next)
+                        if(next.host!=r.url.host){builder.removeHeader("Authorization");builder.removeHeader("Cookie");builder.removeHeader("Proxy-Authorization");builder.removeHeader("Referer")}
+                        r=builder.build()
+                    }else{
+                        if(response.isSuccessful && response.body?.contentType()?.let{it.type=="text"&&it.subtype=="html"}==true){
+                            response.close();throw HtmlArtwork()
+                        }
+                        return@addInterceptor response
+                    }
+                }
+                throw IOException("Artwork redirect limit")
             }.build()
         // Katalog sunucusunun kendi sırası var: takılınca IPTV afişlerini bekletmez
         val catalog = base.newBuilder().dispatcher(Dispatcher().apply { maxRequestsPerHost = 10 }).build()
@@ -183,7 +203,14 @@ internal object PosterNet {
         val ctx = context.applicationContext; app = ctx
         ArtworkFallback.load(ctx)
         coil.Coil.setImageLoader(coil.ImageLoaderFactory {
-            coil.ImageLoader.Builder(ctx).callFactory {
+            coil.ImageLoader.Builder(ctx).components {
+                add(object:coil.intercept.Interceptor{
+                    override suspend fun intercept(chain:coil.intercept.Interceptor.Chain):coil.request.ImageResult {
+                        if(ArtworkAccessPolicy.blocked(chain.request.data.toString()))return coil.request.ErrorResult(null,chain.request,RetiredArtwork())
+                        return chain.proceed(chain.request)
+                    }
+                })
+            }.callFactory {
                 val base = build(); val catalog = clients[1]
                 Call.Factory { r: Request -> (if (r.url.host == CATALOG_HOST) catalog else base).newCall(r) }
             }
@@ -241,6 +268,7 @@ internal object PosterNet {
 
     fun hasDecoded(context:Context,url:String,w:Int)=DecodedArtCache.exists(context,url,w)
     suspend fun fetch(context: Context, url: String, w: Int, h: Int, waitMs: Long): Got {
+        if(ArtworkAccessPolicy.blocked(url))return Got.Gone
         // A real already decoded image stays available across process restarts and quarantine.
         cached(context,url,w)?.let{DecodedArtCache.save(context,url,w,it);return Got.Ok(it,it.width,it.height)}
         DecodedArtCache.read(context,url,w)?.let{return Got.Ok(it,it.width,it.height)}
@@ -274,6 +302,7 @@ internal object PosterNet {
         }
         val error = (result as? coil.request.ErrorResult)?.throwable
         if (error is Resting) return Got.Busy
+        if(error is RetiredArtwork||error is HtmlArtwork)return Got.Gone
         val code = (error as? coil.network.HttpException)?.response?.code
         val gone = if (code != null) code in 400..499 && code != 403 && code != 408 && code != 429 else error != null && error !is IOException
         if (gone) { if (origin != null) up(origin); return Got.Gone }
@@ -331,6 +360,7 @@ internal object PosterNet {
 internal fun PosterArt(
     c: Channel, sources: List<String?>, title: String?, modifier: Modifier = Modifier, scale: ContentScale = ContentScale.Fit, fill: Boolean = false,
     widthPx: Int = POSTER_W, heightPx: Int = POSTER_H, wideFirst: Boolean = false, alignment: Alignment = Alignment.Center, wideSource: String? = if(wideFirst)sources.firstOrNull()else null,
+    onArtworkReady: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val recoveryRevision by ArtworkFallback.revision.collectAsState()
@@ -340,7 +370,7 @@ internal fun PosterArt(
         // Real stored provider image starts immediately, beside the preferred catalogue image.
         // Independent metadata is used only for the exact film identity.
         (listOfNotNull(if(wideFirst)wideSource else null,own)+sources.filterNotNull()+extra)
-            .filter(String::isNotBlank).distinct().take(8)
+            .filter(ArtworkAccessPolicy::allowed).distinct().take(8)
     }
     var art by remember(c.url,widthPx,heightPx) {
         mutableStateOf(urls.firstNotNullOfOrNull { u -> PosterNet.cached(context,u,widthPx)?.let { u to it.asImageBitmap() } })
@@ -393,6 +423,9 @@ internal fun PosterArt(
         }
     }
     val shown = art
+    LaunchedEffect(c.url,shown!=null){
+        if(shown!=null){androidx.compose.runtime.withFrameNanos{};onArtworkReady?.invoke()}
+    }
     Box(modifier) {
         if (shown != null) {
             val photo = wideFirst && (shown.first == wideSource || shown.second.width.toFloat()/shown.second.height > 0.8f)
