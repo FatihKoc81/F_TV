@@ -1178,7 +1178,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
                 onReady = { heroReady.value = it }, dots = heroes.size to heroIndex,
                 onArtworkReady = { if(selectedHeroUrl==hero.url)paintedHeroUrl=hero.url },
                 artworkReady = paintedHeroUrl==hero.url,
-                onPage = { page -> heroes.getOrNull(page)?.let{selectedHeroUrl=it.url;paintedHeroUrl=null;interactionEpoch++} },
+                onPage = { page -> heroes.getOrNull(page)?.let{if(selectedHeroUrl!=it.url){selectedHeroUrl=it.url;paintedHeroUrl=null};interactionEpoch++} },
                 inList = vm.inMyList(hero), onList = { vm.toggleMyList(hero) },
                 onPlay = { if (hero.isSeries) open(hero) else vm.playQueue(hero).let { (q, qi) -> PlayerActivity.start(context, q, qi, dub = vm.shouldAutoDub(hero)) } },
                 onInfo = { open(hero) })
