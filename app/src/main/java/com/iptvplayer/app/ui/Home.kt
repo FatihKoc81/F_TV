@@ -543,6 +543,7 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
     val pad = if (wide) 36.dp else 12.dp
     // The catalogue may update while artwork resolves. Keep the selected identity
     // and stable deterministic order; a host/metadata update must not shuffle/reset the hero.
+    val ibrahimHomeCarousel = com.iptvplayer.app.BuildConfig.FLAVOR == "ibrahim" && kind == Tab.HOME
     val heroSeed=remember(kind){kotlin.random.Random.nextInt()}
     val eligiblePool=remember(kind,vm.topFilms,vm.homeFilms,vm.allFilms,vm.freeSeries,vm.allSeries){when(kind){
         Tab.SERIES -> vm.freeSeries.ifEmpty{vm.allSeries}
@@ -556,8 +557,11 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
             else -> (vm.topFilms.filter{(it.year?:0)>=HERO_MIN_YEAR}.take(20).filter{it.backdrop!=null}.shuffled(kotlin.random.Random(heroSeed)).take(6)+vm.homeFilms.filter{(it.year?:0)>=HERO_MIN_YEAR}.shuffled(kotlin.random.Random(heroSeed xor 31)).take(8)).distinctBy{it.url}.take(8)
         }.let{l->l.filter{(it.year?:0)>=HERO_MIN_YEAR}.ifEmpty{l}}
             .let{l->(if(wide)l.filter{it.backdrop!=null}else emptyList()).ifEmpty{l.filter{it.logo!=null}}.ifEmpty{l}}
-        arranged.withPosters().ifEmpty{eligiblePool.withPosters().distinctBy{it.url}.take(8)}
+        val preferred=arranged.withPosters().ifEmpty{eligiblePool.withPosters().distinctBy{it.url}.take(8)}
             .ifEmpty{arranged.ifEmpty{eligiblePool.take(8)}.distinctBy{it.url}.take(8)}
+        // When the preferred year/backdrop filter leaves only one candidate, an
+        // actually available image elsewhere in the same catalogue keeps Ibrahim Home rotating.
+        if(ibrahimHomeCarousel&&preferred.size==1)(preferred+eligiblePool.withPosters()).distinctBy{it.url}.take(8) else preferred
     }
     var selectedHeroUrl by remember(kind){mutableStateOf<String?>(null)}
     val actualHero=desired.firstOrNull{it.url==selectedHeroUrl}
@@ -638,15 +642,17 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
     }?:false
     val currentCandidates by rememberUpdatedState(heroes)
     val mayRotate=carouselActive&&heroVisible&&!touchActive&&!listState.isScrollInProgress&&
-        (!wide||(!heroHasFocus.value&&!firstRowHasFocus.value))&&vm.details==null&&!vm.searchOpen&&!vm.settingsOpen&&
+        (ibrahimHomeCarousel||!wide||(!heroHasFocus.value&&!firstRowHasFocus.value))&&vm.details==null&&!vm.searchOpen&&!vm.settingsOpen&&
         actualHero!=null&&heroes.size>1
-    // Full ten seconds of visible, successfully painted, idle hero; any interaction or
-    // lost visibility cancels the wait. Metadata-only list changes never advance the image.
-    LaunchedEffect(actualHero?.url,mayRotate,interactionEpoch,paintedHeroUrl==actualHero?.url){
+    // Ibrahim Home 367/377 used a 10-second interval. Its automatic TV initial focus
+    // is not viewer interaction, and an image-loader callback must not restart the clock.
+    // Real touch, DPAD activity, scrolling, overlays and lost visibility still suspend it.
+    val paintedRotationKey=ibrahimHomeCarousel||paintedHeroUrl==actualHero?.url
+    LaunchedEffect(actualHero?.url,mayRotate,interactionEpoch,paintedRotationKey){
         if(mayRotate){
             // An unreachable poster cannot lock carousel forever. Give it longer than
             // a painted image, keep the real title, and allow manual dots at any time.
-            delay(if(paintedHeroUrl==actualHero?.url)10_000L else 15_000L)
+            delay(if(ibrahimHomeCarousel||paintedHeroUrl==actualHero?.url)10_000L else 15_000L)
             val order=currentCandidates
             val at=order.indexOfFirst{it.url==actualHero?.url}
             if(at>=0&&order.size>1){selectedHeroUrl=order[(at+1)%order.size].url;paintedHeroUrl=null}
