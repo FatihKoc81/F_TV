@@ -139,7 +139,9 @@ object AudioBadgeEvidence {
             if(status !in 200..299)throw java.io.IOException("Metadata unavailable")
             val out=java.io.ByteArrayOutputStream()
             conn.inputStream.use{input->val b=ByteArray(8192);while(true){val n=input.read(b);if(n<0)break;if(out.size()+n>1_000_000)throw java.io.IOException("Metadata too large");out.write(b,0,n)}}
-            return verdict(JSONObject(out.toString("UTF-8")))
+            val detail=JSONObject(out.toString("UTF-8"))
+            ArtworkFallback.observeProvider(c,detail)
+            return verdict(detail)
         }finally{conn.disconnect()}
     }
     /** Delayed single metadata request at a time; maximum 24/account per 15 minutes. No media requests. */
@@ -147,7 +149,7 @@ object AudioBadgeEvidence {
         initialize(context)
         val prefs=autoPrefs(context)
         for(p in lists.filter{XtreamSource.isXtream(it.source)}){
-            val label="budget-"+hash(p.id+":"+p.updatedAt)
+            val label="budget-385-"+hash(p.id+":"+p.updatedAt)
             val now=System.currentTimeMillis()
             if(now-prefs.getLong("$label-time",0)>=WINDOW)prefs.edit().putLong("$label-time",now).putInt("$label-count",0).apply()
             var used=prefs.getInt("$label-count",0)
@@ -157,7 +159,7 @@ object AudioBadgeEvidence {
                 if(used>=24||errors>=3)break
                 val k=key(c.url)
                 val previous=prefs.getString(k,null)?.substringAfter(':')?.toLongOrNull()?:0
-                if(now-previous<TTL)continue
+                if(now-previous<TTL&&ArtworkFallback.has(c))continue
                 if(!PlaylistStore(context).playlists().any{it.id==p.id&&it.updatedAt==p.updatedAt})break
                 used++;prefs.edit().putInt("$label-count",used).apply()
                 val result=try{probe(p.source,c)}
