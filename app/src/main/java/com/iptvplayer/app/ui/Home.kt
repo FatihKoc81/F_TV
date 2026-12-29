@@ -72,6 +72,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.unit.isSpecified
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -536,22 +540,32 @@ private fun LogoMenu(vm: MainViewModel, wide: Boolean, onSettings: () -> Unit, o
 private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, firstFocus: FocusRequester, heroReady: androidx.compose.runtime.MutableState<Boolean>) {
     val context = LocalContext.current
     val pad = if (wide) 36.dp else 12.dp
-    // Ana sayfa: katalog arkada yenilenince büyük film birden değişmesin (önbellekten açılış, sahip 2026-12-14)
-    val heroKey: Any = if (kind == Tab.HOME) (vm.catalogReady to vm.topFilms.isEmpty()) else (vm.allFilms to vm.allSeries)
-    val heroes = remember(heroKey, kind, NoPoster.version) {
-        when (kind) {
-            Tab.SERIES -> vm.freeSeries.take(8).ifEmpty { vm.allSeries.take(6) }
-            Tab.FILMS -> vm.allFilms.drop(3).take(6)
-            else -> (vm.topFilms.filter { (it.year ?: 0) >= HERO_MIN_YEAR }.take(20).filter { it.backdrop != null }.shuffled().take(6) + vm.homeFilms.filter { (it.year ?: 0) >= HERO_MIN_YEAR }.take(8).shuffled()).distinctBy { it.url }.take(8).ifEmpty { (vm.topFilms + vm.homeFilms + vm.allFilms).withPosters().distinctBy { it.url }.take(8) }
-        }.let { l -> l.filter { (it.year ?: 0) >= HERO_MIN_YEAR }.ifEmpty { l } } // ön gösterimde 2000 öncesi film yok (sahip 2026-12-15)
-            .let { l -> (if (wide) l.filter { it.backdrop != null } else emptyList()).ifEmpty { l.filter { it.logo != null } }.ifEmpty { l } }
-            .withPosters().ifEmpty {
-                if (kind == Tab.SERIES) vm.allSeries.withPosters().take(8)
-                else (vm.topFilms + vm.homeFilms + vm.allFilms).withPosters().distinctBy { it.url }.take(8)
-            } // gerçek afişli içerik varsa boş tanıtım oluşturma
+    // The catalogue may update while artwork resolves. Keep the selected identity
+    // and stable deterministic order; a host/metadata update must not shuffle/reset the hero.
+    val eligiblePool=when(kind){
+        Tab.SERIES -> vm.freeSeries.ifEmpty{vm.allSeries}
+        Tab.FILMS -> vm.allFilms
+        else -> (vm.topFilms+vm.homeFilms+vm.allFilms)
     }
-    var heroIndex by remember(heroes) { mutableIntStateOf(0) }
-    LaunchedEffect(heroes) { while (heroes.size > 1) { delay(10000); heroIndex = (heroIndex + 1) % heroes.size } }
+    val desired=remember(kind,vm.topFilms,vm.homeFilms,vm.allFilms,vm.freeSeries,vm.allSeries,wide,NoPoster.version){
+        when(kind){
+            Tab.SERIES -> vm.freeSeries.take(8).ifEmpty{vm.allSeries.take(6)}
+            Tab.FILMS -> vm.allFilms.drop(3).take(6).ifEmpty{vm.allFilms.take(6)}
+            else -> (vm.topFilms.filter{(it.year?:0)>=HERO_MIN_YEAR}.take(20).filter{it.backdrop!=null}.take(6)+vm.homeFilms.filter{(it.year?:0)>=HERO_MIN_YEAR}.take(8)).distinctBy{it.url}.take(8)
+        }.let{l->l.filter{(it.year?:0)>=HERO_MIN_YEAR}.ifEmpty{l}}
+            .let{l->(if(wide)l.filter{it.backdrop!=null}else emptyList()).ifEmpty{l.filter{it.logo!=null}}.ifEmpty{l}}
+            .withPosters().ifEmpty{eligiblePool.withPosters().distinctBy{it.url}.take(8)}
+    }
+    var selectedHeroUrl by remember(kind){mutableStateOf<String?>(null)}
+    val actualHero=desired.firstOrNull{it.url==selectedHeroUrl}
+        ?: eligiblePool.firstOrNull{it.url==selectedHeroUrl}
+        ?: desired.firstOrNull()
+    val heroes=if(actualHero!=null&&desired.none{it.url==actualHero.url})listOf(actualHero)+desired.take(7)else desired
+    val heroIndex=heroes.indexOfFirst{it.url==actualHero?.url}.coerceAtLeast(0)
+    SideEffect{if(selectedHeroUrl!=actualHero?.url)selectedHeroUrl=actualHero?.url}
+    var paintedHeroUrl by remember(kind){mutableStateOf<String?>(null)}
+    var interactionEpoch by remember(kind){mutableIntStateOf(0)}
+    var touchActive by remember(kind){mutableStateOf(false)}
     // Aşağı ok: tanıtım kartından ilk sıranın (En yüksek puanlı 1000 film / Yeni diziler) ilk kartına
     val rowFocus = remember { FocusRequester() }
     val rowReady = remember { mutableStateOf(false) }
@@ -607,6 +621,33 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
     }
     val pinnedSeries = vm.seriesSections
     val firstRowHasFocus = remember { mutableStateOf(false) }
+    val carouselOwner=androidx.compose.ui.platform.LocalLifecycleOwner.current
+    var carouselActive by remember(carouselOwner){mutableStateOf(carouselOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))}
+    androidx.compose.runtime.DisposableEffect(carouselOwner){
+        val observer=androidx.lifecycle.LifecycleEventObserver{_,_->carouselActive=carouselOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)}
+        carouselOwner.lifecycle.addObserver(observer)
+        onDispose{carouselOwner.lifecycle.removeObserver(observer)}
+    }
+    val heroVisible= listState.layoutInfo.visibleItemsInfo.firstOrNull{it.index==0}?.let{
+        val viewport=listState.layoutInfo
+        val visible=(minOf(it.offset+it.size,viewport.viewportEndOffset)-maxOf(it.offset,viewport.viewportStartOffset)).coerceAtLeast(0)
+        visible>=it.size*0.6f
+    }?:false
+    val currentCandidates by rememberUpdatedState(heroes)
+    val mayRotate=carouselActive&&heroVisible&&!touchActive&&!listState.isScrollInProgress&&
+        (!wide||(!heroHasFocus.value&&!firstRowHasFocus.value))&&vm.details==null&&!vm.searchOpen&&!vm.settingsOpen&&
+        actualHero!=null&&paintedHeroUrl==actualHero.url&&heroes.size>1
+    // Full ten seconds of visible, successfully painted, idle hero; any interaction or
+    // lost visibility cancels the wait. Metadata-only list changes never advance the image.
+    LaunchedEffect(actualHero?.url,mayRotate,interactionEpoch){
+        if(mayRotate){
+            delay(10_000L)
+            val order=currentCandidates
+            val at=order.indexOfFirst{it.url==actualHero?.url}
+            if(at>=0&&order.size>1){selectedHeroUrl=order[(at+1)%order.size].url;paintedHeroUrl=null}
+        }
+    }
+
     // Hiç afişi kalmayan sıra (sahip 2026-12-19: afişsiz gösterilmez) başlığıyla birlikte kalkar: boş sırada seçilecek kart olmadığı
     // için aşağı basınca sayfa ona kayıp geri dönüyordu (2026-12-23). Afişler sonradan elendikçe NoPoster.version bunu yeniler.
     val shownSeries = remember(pinnedSeries, posterVersion) { pinnedSeries.filter { it.second.anyPoster() } }
@@ -1100,8 +1141,17 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
     }
 
     androidx.compose.runtime.CompositionLocalProvider(LocalRowSnap provides snap, androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides pinnedSpec) {
-    LazyColumn(Modifier.fillMaxSize().onPreviewKeyEvent { e ->
+    LazyColumn(Modifier.fillMaxSize().pointerInput(kind) {
+            awaitPointerEventScope {
+                while(true){
+                    val event=awaitPointerEvent(PointerEventPass.Initial)
+                    val pressed=event.changes.any{it.pressed}
+                    if(pressed!=touchActive){touchActive=pressed;interactionEpoch++}
+                }
+            }
+        }.onPreviewKeyEvent { e ->
             if (e.type != androidx.compose.ui.input.key.KeyEventType.KeyDown) return@onPreviewKeyEvent false
+            interactionEpoch++
             // Basılı tutulan ok tuşu (donma): tekrar olayları en çok ~6/sn işlenir, arası yutulur; kaydırmalar birikmez
             if ((e.key == androidx.compose.ui.input.key.Key.DirectionDown || e.key == androidx.compose.ui.input.key.Key.DirectionUp) && wide) {
                 val now = android.os.SystemClock.uptimeMillis()
@@ -1119,9 +1169,10 @@ private fun BrowsePage(vm: MainViewModel, kind: Tab, wide: Boolean, heroH: Dp, f
         }, state = listState,
         contentPadding = PaddingValues(top = if (wide) 0.dp else navHeight(wide), bottom = if (wide) screenH / 2 else 32.dp), verticalArrangement = Arrangement.spacedBy(if (wide) 0.dp else 16.dp)) {
         item {
-            val hero = heroes.getOrNull(heroIndex)
+            val hero = actualHero
             if (hero != null) HeroCard(hero, wide, heroH, pad, firstFocus, onFocused = { f -> heroHasFocus.value = f; if (f && !heroStolen()) { if (wide && kind != Tab.HOME) { scrollJob?.cancel(); scrollJob = scope.launch { listState.scrollToItem(0) } } else scrollTop() } }, down = if (rowReady.value) rowFocus else FocusRequester.Default,
                 onReady = { heroReady.value = it }, dots = heroes.size to heroIndex,
+                onArtworkReady = { if(selectedHeroUrl==hero.url)paintedHeroUrl=hero.url },
                 inList = vm.inMyList(hero), onList = { vm.toggleMyList(hero) },
                 onPlay = { if (hero.isSeries) open(hero) else vm.playQueue(hero).let { (q, qi) -> PlayerActivity.start(context, q, qi, dub = vm.shouldAutoDub(hero)) } },
                 onInfo = { open(hero) })
@@ -1333,7 +1384,7 @@ private const val HERO_RATIO_TV = 2.06f
 
 @Composable
 private fun HeroCard(c: Channel, wide: Boolean, height: Dp, pad: Dp, focus: FocusRequester, onFocused: (Boolean) -> Unit, down: FocusRequester, onReady: (Boolean) -> Unit,
-                     dots: Pair<Int, Int>, inList: Boolean = false, onList: () -> Unit = {}, onPlay: () -> Unit, onInfo: () -> Unit) {
+                     dots: Pair<Int, Int>, inList: Boolean = false, onList: () -> Unit = {}, onPlay: () -> Unit, onInfo: () -> Unit, onArtworkReady: () -> Unit = {}) {
     androidx.compose.runtime.DisposableEffect(Unit) { onReady(true); onDispose { onReady(false) } }
     // TV (sahibin tasarımı 2026-11-30): tam genişlik, üst bar resmin içinde; solda "ÖNE ÇIKAN", büyük ad, bilgi satırı,
     // kırmızı Oynat + Detaylar + Listeme Ekle; altta sayfa noktaları. Telefonda yuvarlak köşeli kart.
@@ -1351,7 +1402,7 @@ private fun HeroCard(c: Channel, wide: Boolean, height: Dp, pad: Dp, focus: Focu
         Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF3A3A3A), Color(0xFF111111))))) {
             PosterArt(c,if(wide)listOf(c.backdrop,c.logo,c.logoAlt)else listOf(c.logo,c.logoAlt,c.backdrop),
                 null,Modifier.fillMaxSize(),scale=ContentScale.Crop,widthPx=1280,heightPx=720,wideFirst=wide,
-                alignment=androidx.compose.ui.BiasAlignment(0.3f,-0.4f))
+                alignment=androidx.compose.ui.BiasAlignment(0.3f,-0.4f),onArtworkReady=onArtworkReady)
         }
         if (wide) {
             Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Background.copy(alpha = 0.92f), 0.3f to Background.copy(alpha = 0.55f), 0.6f to Color.Transparent)))
