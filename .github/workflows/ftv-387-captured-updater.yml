@@ -1,0 +1,108 @@
+name: Native 377 exact public response selector and local verified APK transport fixture
+on:
+  push:
+    branches: ['candidate/ftv-386-stable-ibrahim']
+    paths: ['.github/workflows/ftv-387-captured-updater.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {flavor: ftv,task: Ftv,pkg: com.iptvplayer.app,oldtag: v1.0.377,tag: v1.0.387,apk: F-TV.apk}
+          - {flavor: ibrahim,task: Ibrahim,pkg: com.iptvplayer.ibrahim,oldtag: ibrahim-v1.0.377,tag: ibrahim-v1.0.387,apk: IBRAHIM.apk}
+    env:
+      FLAVOR: ${{ matrix.flavor }}
+      TASK: ${{ matrix.task }}
+      PKG: ${{ matrix.pkg }}
+      OLD_TAG: ${{ matrix.oldtag }}
+      TAG: ${{ matrix.tag }}
+      APK: ${{ matrix.apk }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin,java-version: 17}
+      - uses: android-actions/setup-android@v3
+        with: {packages: 'platform-tools platforms;android-35 build-tools;35.0.0'}
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Capture actual authorized canonical GitHub API response and signed asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p app/src/androidTest/assets release-fixture
+          if [ "$FLAVOR" = ftv ];then endpoint="releases/latest";else endpoint="releases?per_page=30";fi
+          gh api "repos/$GITHUB_REPOSITORY/$endpoint" > app/src/androidTest/assets/stable387-public.json
+          gh release download "$TAG" -p "$APK" -p SHA256SUMS.txt -D release-fixture -R "$GITHUB_REPOSITORY"
+          (cd release-fixture && sha256sum -c SHA256SUMS.txt)
+          nohup python3 -m http.server 18687 --bind 127.0.0.1 --directory release-fixture > "$RUNNER_TEMP/local-probe-http.log" 2>&1 </dev/null &
+      - name: Build test-only runner with original certificate
+        env:
+          KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +x
+          set -euo pipefail
+          mkdir candidate
+          gh release download "$OLD_TAG" -p "$APK" -O candidate/old.apk -R "$GITHUB_REPOSITORY"
+          umask 077
+          keyfile="$(mktemp "$RUNNER_TEMP/ftv387.XXXXXX")"
+          trap 'rm -f "$keyfile"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$keyfile"
+          unset KEYSTORE_BASE64
+          chmod +x gradlew
+          bash app/generate-player-fixture.sh app
+          ./gradlew --no-daemon --max-workers=2 ":app:assemble${TASK}DebugAndroidTest" -PversionCode=387 -PversionName=1.1.0 -PupdateRepo=FatihKoc81/F_TV -PtestRunner=com.iptvplayer.app.Stable387UpdaterProbe
+          mapfile -t tests < <(find "app/build/outputs/apk/androidTest/$FLAVOR/debug" -maxdepth 1 -name '*.apk')
+          test "${#tests[@]}" = 1
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          "$BT/apksigner" sign --ks "$keyfile" --ks-key-alias "$RELEASE_KEY_ALIAS" --ks-pass env:RELEASE_STORE_PASSWORD --key-pass env:RELEASE_KEY_PASSWORD --out candidate/test.apk "${tests[0]}"
+          for apk in candidate/old.apk candidate/test.apk;do "$BT/apksigner" verify --print-certs "$apk" | grep -Fi "Signer #1 certificate SHA-256 digest: 67f222c237763bc8fcbd29d5ed3c8714b7ac5b8f67b695258b938d725748b604";done
+      - name: Prepare separately verified checksum
+        run: cp release-fixture/SHA256SUMS.txt candidate/expected.txt
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 31
+          target: android-tv
+          arch: x86
+          profile: tv_1080p
+          emulator-boot-timeout: 600
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save
+          script: |
+            mkdir evidence
+            adb reverse tcp:18687 tcp:18687
+            adb install candidate/old.apk
+            adb install candidate/test.apk
+            adb shell dumpsys package "$PKG" | grep versionCode=377
+            adb shell cmd package list packages -U "$PKG" | awk -v p="$PKG" '$1=="package:"p {print $2}' > evidence/uid-before.txt
+            adb shell dumpsys package "$PKG" | grep -m1 firstInstallTime > evidence/first-before.txt
+            adb shell am instrument -w "$PKG.test/com.iptvplayer.app.Stable387UpdaterProbe" | tee evidence/actual-updater.txt
+            grep -F "CAPTURED377 PARSE AND LOCAL TRANSPORT UPDATER387 PASSED $APK $(awk '{print $1}' candidate/expected.txt)" evidence/actual-updater.txt
+            adb pull "/sdcard/Android/data/$PKG/files/stable387-probe/downloaded.apk" "candidate/$APK"
+            (cd candidate && sha256sum -c expected.txt)
+            adb install -r "candidate/$APK" | tee evidence/upgrade.txt
+            grep Success evidence/upgrade.txt
+            adb shell dumpsys package "$PKG" | grep versionCode=387
+            if [ "$FLAVOR" = ftv ];then version=1.1.0;else version=1.0.387;fi
+            adb shell dumpsys package "$PKG" | grep "versionName=$version"
+            adb shell cmd package list packages -U "$PKG" | awk -v p="$PKG" '$1=="package:"p {print $2}' > evidence/uid-after.txt
+            adb shell dumpsys package "$PKG" | grep -m1 firstInstallTime > evidence/first-after.txt
+            cmp evidence/uid-before.txt evidence/uid-after.txt
+            cmp evidence/first-before.txt evidence/first-after.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: 'ftv387-captured-updater-${{ matrix.flavor }}',path: evidence/,if-no-files-found: warn}
