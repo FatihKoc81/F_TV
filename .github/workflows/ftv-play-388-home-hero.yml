@@ -1,0 +1,178 @@
+name: F TV Play 1.1.1 Home ten-second native gates
+on:
+  push:
+    branches: ['candidate/ftv-play-388-home-hero']
+    paths: ['.github/workflows/ftv-play-388-home-hero.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ftv-play-388-home-hero
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 1, persist-credentials: false}
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: 17}
+      - uses: android-actions/setup-android@v3
+        with: {packages: 'platform-tools platforms;android-36 build-tools;35.0.0'}
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Narrow Play-specific 388 Home changes and exact prior version
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin 4a9f6890277c3bb0d4fad01f395c7c86c69cdb22
+          git diff --check 4a9f6890277c3bb0d4fad01f395c7c86c69cdb22 HEAD
+          git diff --name-only 4a9f6890277c3bb0d4fad01f395c7c86c69cdb22 HEAD -- play/src/main play/build.gradle.kts | tee changed-production.txt
+          test "$(wc -l < changed-production.txt)" = 2
+          ! grep -vE '^play/(build.gradle.kts|src/main/java/com/iptvplayer/app/ui/Home.kt)$' changed-production.txt
+      - name: Exact owner-authorized official metadata workflow succeeded
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/52421064017 --jq .head_sha)" = 762297b07d64e612caa8ca8dab8a6db6f52ede9a
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/52421064017 --jq .conclusion)" = success
+      - uses: actions/download-artifact@v4
+        with: {name: ftv386-independent-tmdb-reference-pack,path: licensed,github-token: "${{ github.token }}",run-id: 52421064017}
+      - name: Validate official references and prepare exact reported title fixtures (no artwork bytes)
+        run: |
+          set -euo pipefail
+          (cd licensed && sha256sum -c SHA256SUMS.txt)
+          cp licensed/tmdb-independent-artwork.json.gz paketler/tmdb-independent-artwork.json.gz
+          echo "8b8ed5999730012108781c44799db5e445b48399fb4cb836a5b8c0da632589a4  paketler/tmdb-independent-artwork.json.gz" | sha256sum -c
+          mkdir -p play/src/androidTest/assets
+          python3 - <<'PY'
+          import gzip,json,unicodedata
+          def norm(s):return ''.join(c for c in unicodedata.normalize('NFKC',s or '').casefold().replace('\u0307','').replace('ı','i') if c.isalnum())
+          x=json.load(gzip.open('paketler/stream.json.gz'))
+          p=json.load(gzip.open('paketler/tmdb-independent-artwork.json.gz'))
+          names=['VOL·İ','Jai Bhim','Dövüş Kulübü','Forrest Gump','Yüzüklerin Efendisi: Yüzük Kardeşliği','Yüzüklerin Efendisi: İki Kule','Yüzüklerin Efendisi: Kralın Dönüşü']
+          rows=[]
+          for n in names:
+              allrows=[a for a in x['meta']+x['items'] if norm(a.get('t'))==norm(n)]
+              a=max(allrows,key=lambda a:a.get('n')or 0)
+              rows.append({k:a[k] for k in ['t','o','y','v','n','g'] if k in a})
+              refs=[v for v in p['items'].values() if norm(v.get('t')) in {norm(a.get('t')),norm(a.get('o'))} and v.get('y')==a.get('y') and v.get('p')]
+              assert refs, f'Reported title/year independent ref missing: {n}'
+          with open('play/src/androidTest/assets/official386-fixture.json','w',encoding='utf-8') as f:json.dump(rows,f,ensure_ascii=False)
+          print('Verified exact seven reported title/year identities from authorized pack.')
+          PY
+      - name: Pin exact prior successful Play 387 source and artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/52426782724 --jq .head_sha)" = 4a9f6890277c3bb0d4fad01f395c7c86c69cdb22
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/52426782724 --jq .conclusion)" = success
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/artifacts/18105192363 --jq .digest)" = sha256:7cdd2d2c385eafe5666ba1acc7e2a5830570a655dd56d413a65b008c3ae16fd3
+      - uses: actions/download-artifact@v4
+        with: {name: ftv387-play-poster-native, path: old, github-token: "${{ github.token }}", run-id: 52426782724}
+      - name: Build exact source and test APK
+        run: |
+          set -euo pipefail
+          bash play/generate-player-fixture.sh play
+          bash ./gradlew --max-workers=2 -p play assembleDebug assembleDebugAndroidTest bundleRelease -PftvVersionCode=388 -PftvVersionName=1.1.1
+          python3 play/denetle.py 388 1.1.1
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          keytool -genkeypair -storetype PKCS12 -keystore /tmp/fixture-only.p12 -storepass fixture-only -keypass fixture-only -alias fixture -dname CN=RollbackFixture -keyalg RSA -keysize 2048 -validity 2
+          mkdir candidate
+          for v in old new test; do
+            if [ "$v" = old ]; then input=(old/new.apk); elif [ "$v" = new ]; then input=(play/build/outputs/apk/debug/*.apk); else input=(play/build/outputs/apk/androidTest/debug/*.apk);fi
+            test "${#input[@]}" = 1
+            "$BT/apksigner" sign --ks /tmp/fixture-only.p12 --ks-pass pass:fixture-only --key-pass pass:fixture-only --out "candidate/$v.apk" "${input[0]}"
+          done
+          echo "cd2f0c869cd40c009dbec3d03364ae72f3b3895ade37983fbb1ca3612723e1d5  old/new.apk" | sha256sum -c -
+          "$BT/aapt" dump badging candidate/old.apk | grep -F "package: name='com.fatihkoc.ftvplayer' versionCode='387'"
+          "$BT/aapt" dump badging candidate/new.apk | grep -F "package: name='com.fatihkoc.ftvplayer' versionCode='388' versionName='1.1.1'"
+          python3 - <<'PY'
+          import zipfile,gzip,hashlib,pathlib
+          known='8b8ed5999730012108781c44799db5e445b48399fb4cb836a5b8c0da632589a4'
+          for artifact,prefix in [(pathlib.Path('candidate/new.apk'),'assets/'),(next(pathlib.Path('play/build/outputs/bundle/release').glob('*.aab')),'base/assets/')]:
+              with zipfile.ZipFile(artifact) as z:
+                  names=z.namelist(); expected=[prefix+'tmdb.json.pack',prefix+'tmdb-independent-artwork.json.pack']
+                  assert all(names.count(n)==1 for n in expected)
+                  assert not any(prefix+n in names for n in ['tmdb.json','tmdb.json.gz','tmdb-independent-artwork.json','tmdb-independent-artwork.json.gz'])
+                  for n in expected:
+                      b=z.read(n);assert b[:2]==bytes([31,139])
+                      assert gzip.decompress(b).startswith(b'{')
+                  assert hashlib.sha256(z.read(expected[1])).hexdigest()==known
+                  assert prefix+'tmdb-approved-logo.png.b64' in names
+              print(artifact,'verified exact reference pack')
+          PY
+      - uses: actions/upload-artifact@v4
+        with: {name: ftv388-play-hero-native, path: candidate/, if-no-files-found: error}
+      - uses: actions/upload-artifact@v4
+        with: {name: ftv388-play-hero-unsigned, path: play/build/outputs/bundle/release/*.aab, if-no-files-found: error}
+  test:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {device: phone, api: 34, target: google_apis, arch: x86_64, profile: pixel_6, density: 'phone'}
+          - {device: tv-240, api: 31, target: android-tv, arch: x86, profile: tv_1080p, density: '240'}
+          - {device: tv-320, api: 31, target: android-tv, arch: x86, profile: tv_1080p, density: '320'}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/download-artifact@v4
+        with: {name: ftv388-play-hero-native, path: candidate}
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.target }}
+          arch: ${{ matrix.arch }}
+          profile: ${{ matrix.profile }}
+          emulator-boot-timeout: 600
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save
+          script: bash play/smoke-ftv388-hero.sh ${{ matrix.density }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: 'ftv388-play-hero-${{ matrix.device }}-evidence', path: evidence/, if-no-files-found: warn}
+  sign:
+    needs: [build,test]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin,java-version: 17}
+      - uses: actions/download-artifact@v4
+        with: {name: ftv388-play-hero-unsigned, path: unsigned}
+      - name: Sign exact gated AAB with original upload certificate only
+        env:
+          F_TV_PLAY_UPLOAD_P12_B64: ${{ secrets.F_TV_PLAY_UPLOAD_P12_B64 }}
+          F_TV_PLAY_UPLOAD_PASSWORD: ${{ secrets.F_TV_PLAY_UPLOAD_PASSWORD }}
+          FTV_UPLOAD_CERT_SHA256: '274BF145E8A7F9E4F6C2A9F94B68769449BE9A91BDFB2D7BB34A56BDE7402B8B'
+        run: |
+          set +x
+          set -euo pipefail
+          curl --fail --silent --show-error --location --max-time 60 https://raw.githubusercontent.com/FatihKoc81/F_TV/a4db67df4934df9f335a47945067349292d4e3b1/play/imzala.sh -o trusted-sign.sh
+          echo 'dd42e0ea340694fd181f993a265f30b051405ef277f65c8a2a532587dbaaa545  trusted-sign.sh' | sha256sum -c
+          mapfile -t aabs < <(find unsigned -type f -name '*.aab')
+          test "${#aabs[@]}" = 1
+          mkdir signed
+          bash trusted-sign.sh "${aabs[0]}" signed/F-TV-1.1.1-PLAY-388.aab
+          unset F_TV_PLAY_UPLOAD_P12_B64 F_TV_PLAY_UPLOAD_PASSWORD
+          python3 - signed/F-TV-1.1.1-PLAY-388.aab "${aabs[0]}" <<'PY'
+          import sys,zipfile
+          def payload(path):
+              with zipfile.ZipFile(path) as z:
+                  return {n:z.read(n) for n in z.namelist() if not n.upper().startswith("META-INF/")}
+          assert payload(sys.argv[1])==payload(sys.argv[2])
+          PY
+          keytool -J-Duser.language=en -printcert -jarfile signed/F-TV-1.1.1-PLAY-388.aab | grep SHA256
+          sha256sum signed/F-TV-1.1.1-PLAY-388.aab | tee signed/sha256.txt
+      - uses: actions/upload-artifact@v4
+        with: {name: ftv-play-388-hero-signed, path: signed/, if-no-files-found: error}
+
+# Separate Play candidate; no publication action.

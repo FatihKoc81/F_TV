@@ -24,8 +24,8 @@ android {
         resValue("string", "app_name", "F TV")
         buildConfigField("String", "APP_NAME", "\"F TV\"")
         buildConfigField("String", "FLAVOR", "\"ftv\"")
-        versionCode = providers.gradleProperty("ftvVersionCode").orNull?.toInt() ?: 387
-        versionName = providers.gradleProperty("ftvVersionName").orNull ?: "1.1.0"
+        versionCode = providers.gradleProperty("ftvVersionCode").orNull?.toInt() ?: 388
+        versionName = providers.gradleProperty("ftvVersionName").orNull ?: "1.1.1"
     }
     val upload = listOf("FTV_PLAY_UPLOAD_KEYSTORE", "FTV_PLAY_UPLOAD_STORE_PASSWORD",
         "FTV_PLAY_UPLOAD_KEY_ALIAS", "FTV_PLAY_UPLOAD_KEY_PASSWORD").map { System.getenv(it) }
