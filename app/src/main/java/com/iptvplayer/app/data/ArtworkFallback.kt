@@ -30,7 +30,7 @@ object ArtworkFallback {
             notifyChanged()
         },"ftv-independent-art").apply{isDaemon=true;priority=Thread.MIN_PRIORITY}.start()
     }
-    internal fun uniqueIndex(values:Collection<TmdbPack.Meta>):Map<String,Art>{
+    fun uniqueIndex(values:Collection<TmdbPack.Meta>):Map<String,Art>{
         val groups=HashMap<String,MutableSet<Art>>()
         for(v in values){
             val title=v.title?:continue
