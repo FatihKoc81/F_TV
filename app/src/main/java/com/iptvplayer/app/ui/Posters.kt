@@ -8,6 +8,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.channels.Channel as ResultChannel
+import com.iptvplayer.app.data.ArtworkFallback
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -107,6 +112,7 @@ internal object PosterNet {
     // Separate host lanes: waiting behind visible cards is not an attempted request.
     private val catalogueSlots=Semaphore(4)
     private val sourceSlots=Semaphore(4)
+    private val independentSlots=Semaphore(4)
     internal suspend fun <T> withArtworkSlot(catalogue:Boolean,waitMs:Long,fetch:suspend()->T?):T? =
         (if(catalogue)catalogueSlots else sourceSlots).withPermit{withTimeoutOrNull(waitMs){fetch()}}
 
@@ -134,6 +140,7 @@ internal object PosterNet {
     fun install(context: Context) {
         if (app != null) return
         val ctx = context.applicationContext; app = ctx
+        ArtworkFallback.load(ctx)
         coil.Coil.setImageLoader(coil.ImageLoaderFactory {
             coil.ImageLoader.Builder(ctx).callFactory {
                 val base = build(); val catalog = clients[1]
@@ -194,13 +201,23 @@ internal object PosterNet {
     suspend fun fetch(context: Context, url: String, w: Int, h: Int, waitMs: Long): Got {
         // A real already-decoded image stays visible during a network outage.
         cached(context,url,w)?.let{return Got.Ok(it,it.width,it.height)}
-        if (resting(url)) return Got.Busy
         val origin = HostHealth.origin(url)
-        val request = coil.request.ImageRequest.Builder(context).data(url).size(w, h).scale(coil.size.Scale.FIT).precision(coil.size.Precision.INEXACT)
-            .memoryCacheKey(key(url, w)).allowHardware(false).crossfade(false).build()
-        val result = withArtworkSlot(origin?.contains(CATALOG_HOST)==true,waitMs){
-            // Host may have become temporarily unavailable while this image was queued.
-            if(resting(url))null else coil.Coil.imageLoader(context).execute(request)
+        fun request(offline:Boolean)=coil.request.ImageRequest.Builder(context).data(url).size(w,h).scale(coil.size.Scale.FIT)
+            .precision(coil.size.Precision.INEXACT).memoryCacheKey(key(url,w)).allowHardware(false).crossfade(false)
+            .apply{if(offline){networkCachePolicy(coil.request.CachePolicy.DISABLED);diskCachePolicy(coil.request.CachePolicy.READ_ONLY)}}.build()
+        suspend fun diskOnly():coil.request.ImageResult?=withTimeoutOrNull(2500){coil.Coil.imageLoader(context).execute(request(true))}
+        // Even a quarantined host may have a genuine previously downloaded image on disk.
+        // Read it first without issuing any network request or relying on the shelf scan.
+        val disk=if(health.isDown(url))diskOnly()else null
+        val result=if(disk is coil.request.SuccessResult)disk else if(health.isDown(url))return Got.Busy else {
+            val lane=when {
+                origin?.contains(CATALOG_HOST)==true -> catalogueSlots
+                origin?.contains("image.tmdb.org")==true -> independentSlots
+                else -> sourceSlots
+            }
+            lane.withPermit{withTimeoutOrNull(waitMs){
+                if(health.isDown(url))diskOnly()else coil.Coil.imageLoader(context).execute(request(false))
+            }}
         }
         if (result is coil.request.SuccessResult) {
             if (origin != null && !health.isDown(url)) {
@@ -272,7 +289,15 @@ internal fun PosterArt(
     widthPx: Int = POSTER_W, heightPx: Int = POSTER_H, wideFirst: Boolean = false, alignment: Alignment = Alignment.Center, wideSource: String? = if(wideFirst)sources.firstOrNull()else null,
 ) {
     val context = LocalContext.current
-    val urls = remember(sources) { sources.mapNotNull { it?.takeIf(String::isNotBlank) }.distinct() }
+    val recoveryRevision by ArtworkFallback.revision.collectAsState()
+    val urls = remember(c, sources, recoveryRevision) {
+        val own=c.logoAlt?.takeIf{it in sources}
+        val extra=ArtworkFallback.sources(c,wideFirst)
+        // Real stored provider image starts immediately, beside the preferred catalogue image.
+        // Independent metadata is used only for the exact film identity.
+        (listOfNotNull(if(wideFirst)wideSource else null,own)+sources.filterNotNull()+extra)
+            .filter(String::isNotBlank).distinct().take(8)
+    }
     var art by remember(c.url,widthPx,heightPx) {
         mutableStateOf(urls.firstNotNullOfOrNull { u -> PosterNet.cached(context,u,widthPx)?.let { u to it.asImageBitmap() } })
     }
@@ -280,43 +305,53 @@ internal fun PosterArt(
     if (art == null) {
         LaunchedEffect(urls) { delay(TITLE_AFTER_MS); late = true }
         LaunchedEffect(urls, NoPoster.hostEpoch) {
-            var round = 0
-            while (true) {
-                for ((i, u) in urls.withIndex()) {
-                    if (!NoPoster.artOk(u) && PosterNet.cached(context,u,widthPx)==null) continue
-                    // Yedeği olan afiş uzun beklenmez
-                    val spare = urls.drop(i + 1).any(NoPoster::artOk)
-                    val got = try { PosterNet.fetch(context, u, widthPx, heightPx, if (spare) SPARE_WAIT_MS else FULL_WAIT_MS) }
-                        catch (e: CancellationException) { throw e } catch (_: Exception) { PosterNet.Got.Busy }
-                    when (got) {
-                        is PosterNet.Got.Ok -> {
-                            val upright = !(wideFirst && u==wideSource)
-                            if (upright && u == c.logo) NoPoster.measured(c, got.width, got.height)
-                            // Yedek afiş yataysa kart gösterilmez (sahip 2026-12-20); kalıcı yazılmaz, asıl afiş dönünce kart da döner
-                            else if (upright && NoPoster.isWideArt(got.width, got.height)) { NoPoster.artFailed(u, forGood = true); continue }
-                            art = u to got.bitmap.asImageBitmap()
-                            return@LaunchedEffect
+            var round=0
+            while(true){
+                val candidates=urls.filter{NoPoster.artOk(it)||PosterNet.cached(context,it,widthPx)!=null}
+                if(candidates.isEmpty()){NoPoster.artGone(c);return@LaunchedEffect}
+                // A black shelf is not allowed to wait behind eight sequential dead CDN requests.
+                // Independent existing sources race, with bounded per-host lanes and cancellation.
+                val winner=coroutineScope{
+                    val results=ResultChannel<Pair<String,PosterNet.Got>>(candidates.size)
+                    val jobs=candidates.mapIndexed{index,u->launch{
+                        if(index>0)delay(minOf(index*180L,720L))
+                        val result=try{PosterNet.fetch(context,u,widthPx,heightPx,FULL_WAIT_MS)}
+                            catch(e:CancellationException){throw e}catch(_:Exception){PosterNet.Got.Busy}
+                        results.send(u to result)
+                    }}
+                    var found:Pair<String,PosterNet.Got.Ok>?=null
+                    repeat(candidates.size){
+                        if(found==null){
+                            val (u,got)=results.receive()
+                            when(got){
+                                is PosterNet.Got.Ok -> {
+                                    val wideImage=NoPoster.isWideArt(got.width,got.height)
+                                    if(wideImage&&!wideFirst)NoPoster.artFailed(u,true)
+                                    else found=u to got
+                                }
+                                PosterNet.Got.Gone -> NoPoster.artFailed(u,true)
+                                PosterNet.Got.Busy -> {}
+                            }
                         }
-                        PosterNet.Got.Gone -> NoPoster.artFailed(u, forGood = true)
-                        PosterNet.Got.Busy -> {}
                     }
+                    jobs.forEach{it.cancel()};results.close();found
                 }
-                if (urls.none(NoPoster::artOk)) { NoPoster.artGone(c); return@LaunchedEffect }
-                late = true
-                // İnternet yoksa film elenmez: bağlantı gelince afiş de gelir
-                if (!PosterNet.alive || !PosterNet.online(context)) { delay(4_000); continue }
-                if (++round >= ROUNDS) {
-                    // All visible URLs were temporarily unavailable. A later successful
-                    // connection must restore the same cards without restarting the TV.
-                    round=0;delay(15_000L)
-                }else delay(round * 1_500L)
+                if(winner!=null){
+                    val (u,got)=winner
+                    art=u to got.bitmap.asImageBitmap()
+                    return@LaunchedEffect
+                }
+                if(urls.none(NoPoster::artOk)){NoPoster.artGone(c);return@LaunchedEffect}
+                late=true
+                if(!PosterNet.alive||!PosterNet.online(context)){delay(4000);continue}
+                if(++round>=ROUNDS){round=0;delay(15000L)}else delay(round*1500L)
             }
         }
     }
     val shown = art
     Box(modifier) {
         if (shown != null) {
-            val photo = wideFirst && shown.first == wideSource
+            val photo = wideFirst && (shown.first == wideSource || shown.second.width.toFloat()/shown.second.height > 0.8f)
             if (fill || (wideFirst && !photo)) Image(shown.second, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alpha = 0.35f)
             Image(shown.second, null, Modifier.fillMaxSize(), contentScale = if (wideFirst && !photo) ContentScale.Fit else scale, alignment = if (wideFirst && !photo) Alignment.Center else alignment)
         } else if (late && title != null) Box(Modifier.fillMaxSize().padding(8.dp), contentAlignment = Alignment.Center) {
