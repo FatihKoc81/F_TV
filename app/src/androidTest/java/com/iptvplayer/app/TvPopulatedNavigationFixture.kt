@@ -40,6 +40,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
     private var poster383 = false
     private var unknown384 = false
     private var artwork385 = false
+    private var carousel386 = false
     private var observeBroken382 = false
     private var posterQueue383 = false
     private var seed382 = false
@@ -57,6 +58,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         poster383=arguments?.getString("poster383")=="1"
         unknown384=arguments?.getString("unknown384")=="1"
         artwork385=arguments?.getString("artwork385")=="1"
+        carousel386=arguments?.getString("carousel386")=="1"
         observeBroken382=arguments?.getString("observeBroken382")=="1"
         posterQueue383=arguments?.getString("posterQueue383")=="1"
         seed382 = arguments?.getString("seed382") == "1"
@@ -1340,7 +1342,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                     val path=java.net.URI(line.split(' ').getOrElse(1){"/"})
                     var type="image/png"
                     val bytes=when(path.path){
-                        "/cdn-poster.png","/cdn-backdrop.png","/cdn-probe-fail.png"->{cdnRequests.incrementAndGet();Thread.sleep(450);ByteArray(0)}
+                        "/cdn-poster.png","/cdn-backdrop.png","/cdn-probe-fail.png"->{cdnRequests.incrementAndGet();Thread.sleep(450);if(carousel386){type="text/html";"<html>government access restriction fixture</html>".toByteArray()}else ByteArray(0)}
                         "/dead-provider.png"->{deadProvider.incrementAndGet();Thread.sleep(450);ByteArray(0)}
                         "/recovery-poster.png"->{artRequests.incrementAndGet();if(path.rawQuery=="id=cache385")cacheProbe.incrementAndGet();poster}
                         "/poster.png"->{artRequests.incrementAndGet();poster}
@@ -1357,7 +1359,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                         }
                         else->{if(path.path.startsWith("/movie/"))media.incrementAndGet();ByteArray(0)}
                     }
-                    val code=if(path.path.startsWith("/cdn-")||path.path=="/dead-provider.png")503 else if(bytes.isEmpty())404 else 200
+                    val code=if(path.path.startsWith("/cdn-")&&!carousel386||path.path=="/dead-provider.png")503 else if(bytes.isEmpty())404 else 200
                     sock.getOutputStream().apply{write("HTTP/1.1 $code OK\r\nContent-Type: $type\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray());write(bytes);flush()}
                 }catch(_:Exception){}}
             }}catch(_:java.net.SocketException){break}
@@ -1453,6 +1455,78 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                     check(count==8&&cdnRequests.get()>0&&artRequests.get()>0){"Native fallback did not paint all eight real rank cards: $count, CDN=${cdnRequests.get()} provider=${artRequests.get()}"}
                     sendStatus(2,Bundle().apply{putString("stream","POSTER383 EIGHT NATIVE CARDS PAINTED via original provider fallback; CDN failures ${cdnRequests.get()}, provider image requests ${artRequests.get()}.\n")})
                 }
+            }
+            if(carousel386){
+                val policy=com.iptvplayer.app.data.ArtworkAccessPolicy
+                check(policy.blockedHost("images.justwatch.com")&&policy.blockedHost("justwatch.com")&&!policy.blockedHost("image.tmdb.org")&&!policy.blockedHost("notjustwatch.com"))
+                // HTML notice is served only by the local fixture; no request is made to a blocked real host.
+                val probe=runBlocking{com.iptvplayer.app.ui.PosterNet.fetch(targetContext,"http://localhost:18632/cdn-poster.png?id=386",480,480,5000)}
+                check(probe is com.iptvplayer.app.ui.PosterNet.Got.Gone){"HTTP 200 HTML must not be treated as artwork"}
+                if(!actualTv){
+                    fun heroState():Pair<String,String>{
+                        var value="" to ""
+                        runOnMainSync{
+                            val (_,root)=composeRoot(activity.window.decorView)?:return@runOnMainSync
+                            fun visit(n:SemanticsNode){
+                                if(n.config.getOrNull(SemanticsProperties.TestTag)=="ftv_hero_identity"){
+                                    value=n.config.getOrNull(SemanticsProperties.Text).orEmpty().joinToString(" "){it.text} to n.config.getOrNull(SemanticsProperties.StateDescription).orEmpty()
+                                }
+                                n.children.forEach(::visit)
+                            }
+                            visit(root.semanticsOwner.unmergedRootSemanticsNode)
+                        }
+                        return value
+                    }
+                    fun tapDot(index:Int):Boolean{
+                        var clicked=false
+                        runOnMainSync{
+                            val (_,root)=composeRoot(activity.window.decorView)?:return@runOnMainSync
+                            fun visit(n:SemanticsNode){
+                                if(n.config.getOrNull(SemanticsProperties.TestTag)=="ftv_hero_dot_$index"){
+                                    clicked=n.config.getOrNull(androidx.compose.ui.semantics.SemanticsActions.OnClick)?.action?.invoke()==true
+                                }
+                                n.children.forEach(::visit)
+                            }
+                            visit(root.semanticsOwner.unmergedRootSemanticsNode)
+                        }
+                        return clicked
+                    }
+                    val before=heroState().first
+                    check(tapDot(1)){"Existing phone carousel dots did not support manual navigation"}
+                    val readyLimit=SystemClock.elapsedRealtime()+25000L
+                    var current=heroState()
+                    while((current.first.isBlank()||current.first==before||current.second!="Afiş hazır")&&SystemClock.elapsedRealtime()<readyLimit){SystemClock.sleep(100);current=heroState()}
+                    check(current.first.isNotBlank()&&current.first!=before&&current.second=="Afiş hazır"){"Manual real hero image did not paint: "+current.second}
+                    val identity=current.first
+                    val start=SystemClock.elapsedRealtime()
+                    repeat(16){
+                        runOnMainSync{com.iptvplayer.app.ui.NoPoster.hostsChanged()}
+                        SystemClock.sleep(300)
+                        check(heroState().first==identity){"Hero changed from metadata churn before its timer"}
+                    }
+                    while(SystemClock.elapsedRealtime()-start<8000){SystemClock.sleep(100);check(heroState().first==identity){"Hero changed under 8 seconds"}}
+                    val advanceLimit=start+16000L
+                    while(heroState().first==identity&&SystemClock.elapsedRealtime()<advanceLimit)SystemClock.sleep(100)
+                    val elapsed=SystemClock.elapsedRealtime()-start
+                    check(heroState().first!=identity&&elapsed in 8000..16000){"Painted idle hero must advance around 10 seconds; actual $elapsed"}
+                    // Pause while a real viewer holds the hero. No auto advance during touch.
+                    val touchHero=heroState().first
+                    val frame=tagged()["ftv_phone_hero_frame"]?.bounds?:error("Hero frame missing")
+                    val now=SystemClock.uptimeMillis()
+                    val down=android.view.MotionEvent.obtain(now,now,android.view.MotionEvent.ACTION_DOWN,frame.exactCenterX(),frame.top+frame.height()/4f,0)
+                    down.source=android.view.InputDevice.SOURCE_TOUCHSCREEN
+                    uiAutomation.injectInputEvent(down,true);down.recycle()
+                    SystemClock.sleep(12000)
+                    check(heroState().first==touchHero){"Hero rotated while user was touching it"}
+                    val up=android.view.MotionEvent.obtain(now,SystemClock.uptimeMillis(),android.view.MotionEvent.ACTION_UP,frame.exactCenterX(),frame.top+frame.height()/4f,0)
+                    up.source=android.view.InputDevice.SOURCE_TOUCHSCREEN
+                    uiAutomation.injectInputEvent(up,true);up.recycle()
+                    SystemClock.sleep(2500)
+                    check(heroState().first==touchHero){"Touch release did not restart idle period"}
+                    save("386-carousel")
+                    sendStatus(2,Bundle().apply{putString("stream","CAROUSEL386 PASSED: stable identity during 16 metadata changes, real painted idle advance after $elapsed ms, manual existing dots, touch hold pause.\n")})
+                }
+                sendStatus(2,Bundle().apply{putString("stream","ARTWORK_POLICY386 PASSED: blocked hostname classifier, local HTTP200 HTML rejected, independently authorized fixture art. No blocked source request.\n")})
             }
             fun dismissLauncherAnr(){
                 if(targetContext.packageManager.hasSystemFeature("android.software.leanback"))return
