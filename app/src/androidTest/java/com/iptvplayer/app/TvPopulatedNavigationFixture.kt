@@ -39,6 +39,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
     private var edge367 = false
     private var poster383 = false
     private var unknown384 = false
+    private var artwork385 = false
     private var observeBroken382 = false
     private var posterQueue383 = false
     private var seed382 = false
@@ -55,6 +56,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         edge367 = arguments?.getString("edge367") == "1"
         poster383=arguments?.getString("poster383")=="1"
         unknown384=arguments?.getString("unknown384")=="1"
+        artwork385=arguments?.getString("artwork385")=="1"
         observeBroken382=arguments?.getString("observeBroken382")=="1"
         posterQueue383=arguments?.getString("posterQueue383")=="1"
         seed382 = arguments?.getString("seed382") == "1"
@@ -1268,7 +1270,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         for(i in 1..1000){
             val lang=rollbackLanguage(i)?.let{" language=\"$it\""}?:""
             val group=if(i%2==0)"Dram" else "Aksiyon"
-            append("#EXTINF:-1 kind=\"movie\" year=\"2025\" rating=\"4.0\" tvg-logo=\"$rollbackBase/poster.png?id=$i\" group-title=\"$group\"$lang,${rollbackName(i)}\n${rollbackUrl(i)}\n")
+            append("#EXTINF:-1 kind=\"movie\" year=\"2025\" rating=\"4.0\" tvg-logo=\"$rollbackBase/${if(artwork385) "dead-provider.png" else "poster.png"}?id=$i\" group-title=\"$group\"$lang,${rollbackName(i)}\n${rollbackUrl(i)}\n")
         }
     }
     private fun rollbackSource()=com.iptvplayer.app.data.XtreamSource.encode(rollbackBase,rollbackUser,rollbackPass)
@@ -1319,9 +1321,10 @@ class TvPopulatedNavigationFixture : Instrumentation() {
         check(File(targetContext.filesDir,"playlists/$rollbackId.m3u").readText()==rollbackM3u()){"Saved cached list changed during APK upgrade"}
         check(rollbackUrl(1) in store.favorites()&&store.myList().any{it.url==rollbackUrl(1)}&&store.recentChannels().any{it.url==rollbackUrl(1)})
         check(kotlin.math.abs((store.watchedFraction(rollbackUrl(1))?:0f)-0.3f)<0.01f)
-        val server=java.net.ServerSocket(18632,50,java.net.InetAddress.getByName("127.0.0.1"))
+        val server=java.net.ServerSocket(18632,50,java.net.InetAddress.getByName(if(artwork385)"0.0.0.0" else "127.0.0.1"))
         val artRequests=java.util.concurrent.atomic.AtomicInteger()
         val cdnRequests=java.util.concurrent.atomic.AtomicInteger()
+        val deadProvider=java.util.concurrent.atomic.AtomicInteger()
         val media=java.util.concurrent.atomic.AtomicInteger()
         val audioRequests=java.util.concurrent.atomic.AtomicInteger()
         fun art(w:Int,h:Int)=java.io.ByteArrayOutputStream().use{out->
@@ -1337,6 +1340,8 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                     var type="image/png"
                     val bytes=when(path.path){
                         "/cdn-poster.png","/cdn-backdrop.png","/cdn-probe-fail.png"->{cdnRequests.incrementAndGet();Thread.sleep(450);ByteArray(0)}
+                        "/dead-provider.png"->{deadProvider.incrementAndGet();Thread.sleep(450);ByteArray(0)}
+                        "/recovery-poster.png"->{artRequests.incrementAndGet();poster}
                         "/poster.png"->{artRequests.incrementAndGet();poster}
                         "/backdrop.png"->{artRequests.incrementAndGet();backdrop}
                         "/player_api.php"->{
@@ -1347,11 +1352,11 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                                 0->"""{"info":{"audio_tracks":[{"language":"tur"},{"language":"eng"}]}}"""
                                 else->"""{"info":{"original_language":"tr","streams":[{"codec_type":"audio","tags":{"language":"eng"}},{"codec_type":"audio"},{"codec_type":"subtitle","tags":{"language":"tur"}}]}}"""
                             }
-                            reply.toByteArray()
+                            if(artwork385)org.json.JSONObject(reply).also{it.getJSONObject("info").put("movie_image","http://127.0.0.2:18632/recovery-poster.png?id=$id")}.toString().toByteArray() else reply.toByteArray()
                         }
                         else->{if(path.path.startsWith("/movie/"))media.incrementAndGet();ByteArray(0)}
                     }
-                    val code=if(path.path.startsWith("/cdn-"))503 else if(bytes.isEmpty())404 else 200
+                    val code=if(path.path.startsWith("/cdn-")||path.path=="/dead-provider.png")503 else if(bytes.isEmpty())404 else 200
                     sock.getOutputStream().apply{write("HTTP/1.1 $code OK\r\nContent-Type: $type\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray());write(bytes);flush()}
                 }catch(_:Exception){}}
             }}catch(_:java.net.SocketException){break}
@@ -1413,6 +1418,18 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             if(poster383){
                 check(ranked.first().logo?.contains("/cdn-poster.png")==true){"The existing enriched CDN preference was not retained"}
                 if(observeBroken382){
+                    if(artwork385){
+                        val deadline=SystemClock.elapsedRealtime()+24000L
+                        while((cdnRequests.get()<2||deadProvider.get()<2||audioRequests.get()<4)&&SystemClock.elapsedRealtime()<deadline)SystemClock.sleep(200)
+                        SystemClock.sleep(1500)
+                        val bitmap=requireNotNull(uiAutomation.takeScreenshot())
+                        var real=0
+                        try{for(y in bitmap.height/5 until bitmap.height step 5)for(x in 0 until bitmap.width step 5){val color=bitmap.getPixel(x,y);if(Color.red(color)>110&&Color.blue(color)>90&&Color.red(color)>Color.green(color)+45&&Color.blue(color)>Color.green(color)+40)real++}}finally{bitmap.recycle()}
+                        save("385-old-blank")
+                        check(real<30&&cdnRequests.get()>0&&deadProvider.get()>0&&audioRequests.get()>0&&artRequests.get()==0){"384 blank reproduction failed: pixels $real CDN ${cdnRequests.get()} provider ${deadProvider.get()} metadata ${audioRequests.get()} recovery ${artRequests.get()}"}
+                        sendStatus(2,Bundle().apply{putString("stream","ARTWORK385 OLD BLANK REPRODUCED: inaccessible CDN + original source; only unused genuine metadata fallback available.\n")})
+                        return
+                    }
                     check(actualTv)
                     val deadline=SystemClock.elapsedRealtime()+15_000
                     while(cdnRequests.get()<4&&SystemClock.elapsedRealtime()<deadline)SystemClock.sleep(100)
@@ -1449,7 +1466,7 @@ class TvPopulatedNavigationFixture : Instrumentation() {
                     SystemClock.sleep(300)
                 }
             }
-            val paintLimit=SystemClock.elapsedRealtime()+40_000;var painted=0
+            val paintLimit=SystemClock.elapsedRealtime()+(if(artwork385)90_000 else 40_000);var painted=0
             while(SystemClock.elapsedRealtime()<paintLimit&&painted<150){
                 dismissLauncherAnr()
                 val bitmap=uiAutomation.takeScreenshot()
@@ -1551,6 +1568,23 @@ class TvPopulatedNavigationFixture : Instrumentation() {
             save("382-restored-category")
             check(media.get()==0&&audioRequests.get() in 0..24){"Unexpected media request or unbounded audio metadata scan"}
             if(poster383)check(cdnRequests.get()>0&&artRequests.get()>0){"No genuine CDN failure / provider fallback observed"}
+            if(artwork385){
+                val url="http://127.0.0.2:18632/recovery-poster.png?id=1"
+                val net=com.iptvplayer.app.ui.PosterNet
+                val cached=runBlocking{net.fetch(targetContext,url,332,498,12000)}
+                check(cached is com.iptvplayer.app.ui.PosterNet.Got.Ok)
+                coil.Coil.imageLoader(targetContext).memoryCache?.clear()
+                val before=artRequests.get()
+                net.health.startDown(requireNotNull(com.iptvplayer.app.ui.HostHealth.origin(url)))
+                val recovered=runBlocking{net.fetch(targetContext,url,332,498,12000)}
+                check(recovered is com.iptvplayer.app.ui.PosterNet.Got.Ok && artRequests.get()==before){"Quarantined host must read existing real disk image, not network"}
+                val m=com.iptvplayer.app.data.TmdbPack.Meta("Exact title","https://image.tmdb.org/t/p/w342/a.jpg",null,null,emptyList(),2025,null)
+                val id=com.iptvplayer.app.data.ArtworkFallback.uniqueIndex(listOf(m,m.copy(poster="https://image.tmdb.org/t/p/w342/b.jpg")))
+                check(id.isEmpty()){"Ambiguous title/year must not show wrong poster"}
+                check(com.iptvplayer.app.data.ArtworkFallback.uniqueIndex(listOf(m)).size==1)
+                save("385-native-recovered")
+                sendStatus(2,Bundle().apply{putString("stream","ARTWORK385 RECOVERY PASSED: old blank case repaired by exact stored/provider art, native pixels $painted, disk cache while host down, no media, ambiguous identity rejected.\n")})
+            }
             sendStatus(2,Bundle().apply{putString("stream",if(unknown384)"CATALOG384 UNKNOWN PASSED: 1000 actual stored films with no rating/audio/backdrop metadata; genuine provider poster pixels $painted; native navigation and unchanged account.\n" else "ROLLBACK382 PASSED: actual preserved 381 config and history, 1000 saved films, mixed languages in first 50 home/category, native artwork pixels $painted, ${artRequests.get()} image requests, tiny verified no-TR badge only with unchanged rank; ${audioRequests.get()} bounded metadata-only queries, zero media.\n")})
         }finally{server.close();executor.shutdownNow();worker.join(1000)}
     }
