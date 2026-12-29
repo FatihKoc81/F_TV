@@ -1,0 +1,70 @@
+name: F TV diagnostic public artwork HTTPS on Android
+on:
+  push:
+    branches: ['diagnostic/ftv-public-artwork-transport']
+    paths: ['.github/workflows/ftv-public-artwork-transport.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  diagnostic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 1,persist-credentials: false}
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin,java-version: 17}
+      - uses: android-actions/setup-android@v3
+        with: {packages: 'platform-tools platforms;android-35 build-tools;35.0.0'}
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Exact previously delivered 385 production APK unchanged
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin d02c69e379df44f4fe70a582d07c6eaafdbb34dc
+          git diff --exit-code d02c69e379df44f4fe70a582d07c6eaafdbb34dc HEAD -- app/src/main app/build.gradle.kts
+          mkdir candidate
+          gh release download candidate-artwork-recovery-385 -p F-TV-385-Artwork-Test.apk -O candidate/app.apk -R "$GITHUB_REPOSITORY"
+          echo '8c385baf9b3650d29af45525c5f6f3eeae61de73473ba3a82c6d11ba99179b0f  candidate/app.apk' | sha256sum -c
+      - name: Original signing compatibility for diagnostic test APK only
+        env:
+          KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          keyfile="$(mktemp "$RUNNER_TEMP/ftvdiag.XXXXXX")"
+          trap 'rm -f "$keyfile"' EXIT
+          printf '%s' "$KEYSTORE_BASE64"|base64 -d > "$keyfile"
+          unset KEYSTORE_BASE64
+          export RELEASE_STORE_FILE="$keyfile"
+          chmod +x gradlew
+          bash app/generate-player-fixture.sh app
+          ./gradlew --no-daemon --max-workers=2 :app:assembleFtvDebugAndroidTest -PversionCode=385 -PtestRunner=com.iptvplayer.app.PublicArtworkTransportProbe
+          mapfile -t tests < <(find app/build/outputs/apk/androidTest/ftv/debug -maxdepth 1 -name '*.apk')
+          test "${#tests[@]}" = 1
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          "$BT/apksigner" sign --ks "$keyfile" --ks-key-alias "$RELEASE_KEY_ALIAS" --ks-pass env:RELEASE_STORE_PASSWORD --key-pass env:RELEASE_KEY_PASSWORD --out candidate/test.apk "${tests[0]}"
+          for apk in candidate/app.apk candidate/test.apk;do "$BT/apksigner" verify --print-certs "$apk" | grep -Fi 'Signer #1 certificate SHA-256 digest: 67f222c237763bc8fcbd29d5ed3c8714b7ac5b8f67b695258b938d725748b604';done
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-boot-timeout: 600
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save
+          script: bash -o pipefail -c 'mkdir -p evidence; adb install candidate/app.apk; adb install candidate/test.apk; adb shell am instrument -w com.iptvplayer.app.test/com.iptvplayer.app.PublicArtworkTransportProbe | tee evidence/result.txt; grep -F "PUBLIC_ART slot=0" evidence/result.txt; grep -F "PUBLIC_ART slot=1" evidence/result.txt'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: ftv-public-artwork-transport-redacted,path: evidence/result.txt,if-no-files-found: warn}
