@@ -18,9 +18,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - uses: actions/download-artifact@v4
         with: {name: ftv386-independent-tmdb-reference-pack,path: licensed,github-token: "${{ github.token }}",run-id: 52421064017}
-      - name: Install scoped private QA client config
-        env:
-          FK_METRICS_CONFIG: ${{ secrets.FK_METRICS_FTV_QA_CONFIG }}
+      - name: Install approved scoped client SDK options
         run: |
           set +x
           set -euo pipefail
