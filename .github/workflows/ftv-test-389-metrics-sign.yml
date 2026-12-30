@@ -1,0 +1,138 @@
+name: F TV Test389 existing signer and verified QA release
+on:
+  push:
+    branches: [candidate/ftv-test-389-metrics-sign]
+    paths: ['.github/workflows/ftv-test-389-metrics-sign.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  sign:
+    if: github.repository == 'FatihKoc81/F_TV' && github.ref == 'refs/heads/candidate/ftv-test-389-metrics-sign'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: android-actions/setup-android@v3
+        with: {packages: 'platform-tools build-tools;35.0.0'}
+      - name: Validate exact all-green configured candidate artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=FatihKoc81/F_TV
+          test "$(gh api repos/$repo/actions/runs/52791111989 --jq .head_sha)" = 2481992b51aed991d45ed82511c817d0da06ea6b
+          test "$(gh api repos/$repo/actions/runs/52791111989 --jq .conclusion)" = success
+          for j in build native; do test "$(gh api repos/$repo/actions/runs/52791111989/jobs --jq ".jobs[]|select(.name==\"$j\")|.conclusion")" = success;done
+          gh api repos/$repo/actions/runs/52791111989/artifacts --jq '.artifacts[]|select(.id==18258766344 and .name=="ftv-test389-configured" and .digest=="sha256:504738e45c13735d68bcf3ed8e331c5d8e718427506ab801f7385156e97e9601" and .expired==false)|.id'|grep -Fx 18258766344
+          gh api repos/$repo/actions/runs/52791111989/artifacts --jq '.artifacts[]|select(.id==18258351783 and .name=="ftv-test389-offline-native" and .digest=="sha256:d8207bc287f24bbb52fcee3635573400f6adef4b6963763c3011a7583f9e457c" and .expired==false)|.id'|grep -Fx 18258351783
+          gh api repos/$repo/actions/artifacts/18258766344/zip > "$RUNNER_TEMP/exact.zip"
+          echo "504738e45c13735d68bcf3ed8e331c5d8e718427506ab801f7385156e97e9601  $RUNNER_TEMP/exact.zip"|sha256sum -c
+          mkdir candidate
+          unzip -j "$RUNNER_TEMP/exact.zip" 'F-TV-Test389-unsigned.apk' 'SHA256SUMS' -d candidate
+          (cd candidate && sha256sum -c SHA256SUMS)
+          B="$ANDROID_HOME/build-tools/35.0.0"
+          "$B/aapt" dump badging candidate/F-TV-Test389-unsigned.apk|grep -F "package: name='com.fatihkoc.ftvtest' versionCode='389'"
+          unzip -Z1 candidate/F-TV-Test389-unsigned.apk|grep -Fx assets/fk-presence-test.json
+      - name: Sign exact candidate with established F TV Test identity
+        env:
+          KEYSTORE_BASE64: ${{ secrets.F_TV_TEST_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.F_TV_TEST_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.F_TV_TEST_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.F_TV_TEST_KEY_PASSWORD }}
+        run: |
+          set +x
+          set -euo pipefail
+          for name in KEYSTORE_BASE64 RELEASE_STORE_PASSWORD RELEASE_KEY_ALIAS RELEASE_KEY_PASSWORD; do test -n "${!name:-}";done
+          umask 077
+          key="$RUNNER_TEMP/existing-ftv-test-key"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$KEYSTORE_BASE64"|base64 -d > "$key"
+          unset KEYSTORE_BASE64
+          B="$ANDROID_HOME/build-tools/35.0.0"
+          "$B/zipalign" -f -P 16 4 candidate/F-TV-Test389-unsigned.apk "$RUNNER_TEMP/aligned.apk"
+          "$B/apksigner" sign --ks "$key" --ks-key-alias "$RELEASE_KEY_ALIAS" --ks-pass env:RELEASE_STORE_PASSWORD --key-pass env:RELEASE_KEY_PASSWORD --out F-TV-Test.apk "$RUNNER_TEMP/aligned.apk"
+          unset RELEASE_STORE_PASSWORD RELEASE_KEY_PASSWORD RELEASE_KEY_ALIAS
+          "$B/apksigner" verify --print-certs F-TV-Test.apk|grep -F 'Signer #1 certificate SHA-256 digest: 6120e0e237eb3da1b5c872ea2beddff3389e7a2fb7cddd3ae433618034935283'
+          "$B/aapt" dump badging F-TV-Test.apk|grep -F "package: name='com.fatihkoc.ftvtest' versionCode='389'"
+          python - <<'PY'
+          import hashlib,zipfile
+          def payload(p):
+           with zipfile.ZipFile(p) as z:
+            names=[n for n in z.namelist() if not n.endswith('/') and not (n.upper().startswith('META-INF/') and (n.upper().endswith(('.RSA','.DSA','.EC','.SF')) or n.upper()=='META-INF/MANIFEST.MF'))]
+            assert len(names)==len(set(names))
+            return {n:hashlib.sha256(z.read(n)).digest() for n in names}
+          assert payload('candidate/F-TV-Test389-unsigned.apk')==payload('F-TV-Test.apk')
+          PY
+          sha256sum F-TV-Test.apk > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with: {name: ftv-test389-signed, path: "F-TV-Test.apk\nSHA256SUMS",if-no-files-found: error,retention-days: 7}
+  upgrade:
+    needs: sign
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {device: phone, api: 34, target: google_apis, arch: x86_64, profile: pixel_6}
+          - {device: tv, api: 31, target: android-tv, arch: x86, profile: tv_1080p}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {name: ftv-test389-signed,path: signed}
+      - uses: android-actions/setup-android@v3
+        with: {packages: 'platform-tools build-tools;35.0.0'}
+      - name: Exact predecessor identity
+        run: |
+          curl -fsSL --retry 2 'https://github.com/FatihKoc81/F_TV/releases/download/candidate-turkish-test-373/F-TV-Test.apk' -o old.apk
+          echo 'f3fd18bae692d744176ba7866e7b7f6bcd6c3a17599101243cf1184d18a945e9  old.apk'|sha256sum -c
+          (cd signed && sha256sum -c SHA256SUMS)
+          B="$ANDROID_HOME/build-tools/35.0.0"
+          for f in old.apk signed/F-TV-Test.apk;do "$B/apksigner" verify --print-certs "$f"|grep -F 'Signer #1 certificate SHA-256 digest: 6120e0e237eb3da1b5c872ea2beddff3389e7a2fb7cddd3ae433618034935283';done
+          sudo chmod 666 /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.target }}
+          arch: ${{ matrix.arch }}
+          profile: ${{ matrix.profile }}
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save
+          script: |
+            set -euo pipefail
+            adb shell cmd connectivity airplane-mode enable || true
+            adb shell svc wifi disable
+            adb shell svc data disable
+            pkg=com.fatihkoc.ftvtest
+            adb install --no-incremental old.apk
+            adb shell dumpsys package "$pkg" > before.txt
+            grep -F 'versionCode=373' before.txt
+            adb install -r --no-incremental signed/F-TV-Test.apk
+            adb shell dumpsys package "$pkg" > after.txt
+            grep -F 'versionCode=389' after.txt
+            for f in firstInstallTime= userId=;do test "$(grep -m1 "$f" before.txt)" = "$(grep -m1 "$f" after.txt)";done
+            adb shell am start -W -n "$pkg/com.iptvplayer.app.MainActivity"|tee launch.txt
+            grep -F 'Status: ok' launch.txt
+            echo 'PASS exact same signer in-place Test373 to 389 device launch offline'
+  publish:
+    needs: [sign, upgrade]
+    runs-on: ubuntu-24.04
+    permissions: {contents: write,actions: read}
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {name: ftv-test389-signed,path: signed}
+      - name: Publish isolated immutable test release only
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          set -euo pipefail
+          cd signed
+          sha256sum -c SHA256SUMS
+          tag=ftv-test-v1.0.389
+          repo=FatihKoc81/F_TV
+          ! gh api "repos/$repo/releases/tags/$tag" >/dev/null 2>&1
+          ! gh api "repos/$repo/git/ref/tags/$tag" >/dev/null 2>&1
+          sha=$(sha256sum F-TV-Test.apk|awk '{print $1}')
+          gh release create "$tag" F-TV-Test.apk --repo "$repo" --target 2481992b51aed991d45ed82511c817d0da06ea6b --title 'F TV Test 389' --prerelease --latest=false --notes "Ayrı test kimliği, mevcut F TV 388 kaynaklarından. İsteğe bağlı anonim test ölçümü varsayılan kapalı, QA Firebase ayrı proje. Gerçek kullanım yalnız kullanıcı onayıyla; Play ve normal F TV değişmedi. SHA-256: $sha"
+          url="https://github.com/$repo/releases/download/$tag/F-TV-Test.apk"
+          code=$(curl -fsSL --retry 3 -w '%{http_code}' "$url" -o "$RUNNER_TEMP/public.apk")
+          test "$code" = 200 && cmp F-TV-Test.apk "$RUNNER_TEMP/public.apk"
+          echo "PUBLIC_APK_SHA256=$sha"
