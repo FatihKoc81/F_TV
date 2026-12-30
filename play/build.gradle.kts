@@ -24,8 +24,8 @@ android {
         resValue("string", "app_name", "F TV")
         buildConfigField("String", "APP_NAME", "\"F TV\"")
         buildConfigField("String", "FLAVOR", "\"ftv\"")
-        versionCode = providers.gradleProperty("ftvVersionCode").orNull?.toInt() ?: 388
-        versionName = providers.gradleProperty("ftvVersionName").orNull ?: "1.1.1"
+        versionCode = providers.gradleProperty("ftvVersionCode").orNull?.toInt() ?: 389
+        versionName = providers.gradleProperty("ftvVersionName").orNull ?: "1.1.2"
     }
     val upload = listOf("FTV_PLAY_UPLOAD_KEYSTORE", "FTV_PLAY_UPLOAD_STORE_PASSWORD",
         "FTV_PLAY_UPLOAD_KEY_ALIAS", "FTV_PLAY_UPLOAD_KEY_PASSWORD").map { System.getenv(it) }
@@ -49,6 +49,10 @@ android {
 }
 
 dependencies {
+    implementation("com.google.firebase:firebase-auth:24.0.1")
+    implementation("com.google.firebase:firebase-database:22.0.0")
+    implementation("com.google.firebase:firebase-appcheck-playintegrity:19.0.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")

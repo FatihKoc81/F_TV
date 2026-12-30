@@ -90,6 +90,7 @@ class PlayerActivity : ComponentActivity() {
     @SuppressLint("SetTextI18n")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.fk.playpresence.FkPlayPresence.install(this,"ftv","com.fatihkoc.ftvplayer")
         channels = queue
         if (channels.isEmpty()) { finish(); return }
         index = (savedInstanceState?.getInt(KEY_INDEX) ?: startIndex).coerceIn(channels.indices)
@@ -959,8 +960,8 @@ class PlayerActivity : ComponentActivity() {
     private val idle by lazy {
         com.iptvplayer.app.IdleExit.Watcher(this) { player?.let { it.isPlaying || (it.playWhenReady && it.playbackState == Player.STATE_BUFFERING) } == true }
     }
-    override fun onResume() { super.onResume(); com.iptvplayer.app.IdleExit.touch(); idle.resume(); com.iptvplayer.app.FreezeWatch.foreground = true }
-    override fun onPause() { idle.pause(); com.iptvplayer.app.FreezeWatch.foreground = false; super.onPause() }
+    override fun onResume() { super.onResume(); com.fk.playpresence.FkPlayPresence.foreground(true); com.iptvplayer.app.IdleExit.touch(); idle.resume(); com.iptvplayer.app.FreezeWatch.foreground = true }
+    override fun onPause() { com.fk.playpresence.FkPlayPresence.foreground(false); idle.pause(); com.iptvplayer.app.FreezeWatch.foreground = false; super.onPause() }
     override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean { com.iptvplayer.app.IdleExit.touch(); return super.dispatchGenericMotionEvent(ev) }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {

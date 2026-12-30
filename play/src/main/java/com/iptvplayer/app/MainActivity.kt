@@ -102,6 +102,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        com.fk.playpresence.FkPlayPresence.foreground(false)
         super.onPause()
         idle.pause()
         FreezeWatch.foreground = false
@@ -116,6 +117,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        com.fk.playpresence.FkPlayPresence.foreground(true)
         IdleExit.touch()
         idle.resume()
         FreezeWatch.foreground = true
@@ -124,6 +126,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.fk.playpresence.FkPlayPresence.install(this,"ftv","com.fatihkoc.ftvplayer")
         startApp()
     }
 

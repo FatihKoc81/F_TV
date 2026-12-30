@@ -92,6 +92,7 @@ fun SettingsScreen(vm: MainViewModel, openDubSettings: () -> Unit, openHelp: () 
                     else -> {
                         item { SettingRow(Icons.Rounded.ViewList, "Listeler ve hesaplar", "Kendi M3U listelerin ve IPTV hesapların") { vm.settingsOpen = false; vm.selectTab(Tab.LISTS) } }
                         item { SettingRow(Icons.Rounded.Info, "Gizlilik Politikası", "F TV verileri nasıl kullanır?") { openPlayPrivacy(privacyContext) } }
+                        if (com.fk.playpresence.FkPlayPresence.available()) item { SettingRow(Icons.Rounded.Shield, "Anonim kullanım ölçümü", "İsteğe bağlı · Varsayılan kapalı") { (privacyContext as? android.app.Activity)?.let { com.fk.playpresence.FkPlayPresence.showConsent(it) } } }
                         item { SettingRow(Icons.Rounded.SystemUpdate, "Güncelleme", "Sürüm v${com.iptvplayer.app.BuildConfig.VERSION_NAME} · denetle") { openPlayUpdateListing(privacyContext) } }
                         item { Text("Film adı, puan ve resim bilgileri TMDB'den alınır. Bu ürün TMDB API'sini kullanır ancak TMDB tarafından onaylanmamış ya da sertifikalandırılmamıştır.",
                             color = Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)) }
