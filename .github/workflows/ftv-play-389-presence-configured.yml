@@ -86,7 +86,7 @@ jobs:
             "$BT/apksigner" sign --ks /tmp/fixture-only.p12 --ks-pass pass:fixture-only --key-pass pass:fixture-only --out "candidate/$v.apk" "${input[0]}"
           done
           bash ./gradlew --max-workers=2 -p play assembleDebugAndroidTest -PftvVersionCode=389 -PftvVersionName=1.1.2 -PftvTestRunner=FkPlayPresenceGateProbe
-          "$BT/apksigner" sign --ks /tmp/fixture-only.p12 --ks-pass pass:fixture-only --key-pass pass:fixture-only --out "candidate/presence-test.apk" "$(find play/build/outputs/apk/androidTest/debug -name '*.apk')" 
+          "$BT/apksigner" sign --ks /tmp/fixture-only.p12 --ks-pass pass:fixture-only --key-pass pass:fixture-only --out "candidate/presence-test.apk" "$(find play/build/outputs/apk/androidTest/debug -name '*.apk')"
           "$BT/aapt" dump badging candidate/old.apk | grep -F "package: name='com.fatihkoc.ftvplayer' versionCode='388'"
           "$BT/aapt" dump badging candidate/new.apk | grep -F "package: name='com.fatihkoc.ftvplayer' versionCode='389' versionName='1.1.2'"
           unzip -Z1 candidate/new.apk | grep -Fx assets/fk-play-presence.json
