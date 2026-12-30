@@ -1,0 +1,79 @@
+name: F TV Test389 isolated configured metrics consent-off gate
+on:
+  push:
+    branches: [candidate/ftv-test-389-metrics-configured]
+    paths: ['.github/workflows/ftv-test-389-metrics-configured.yml','app/**']
+permissions: {contents: read, actions: read}
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin,java-version: 17}
+      - uses: android-actions/setup-android@v3
+        with: {packages: 'platform-tools platforms;android-35 build-tools;35.0.0'}
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/download-artifact@v4
+        with: {name: ftv386-independent-tmdb-reference-pack,path: licensed,github-token: "${{ github.token }}",run-id: 52421064017}
+      - name: Install scoped private QA client config
+        env:
+          FK_METRICS_CONFIG: ${{ secrets.FK_METRICS_FTV_QA_CONFIG }}
+        run: |
+          set +x
+          set -euo pipefail
+          python tools/fk-metrics-config.py app/src/main/assets/fk-presence-test.json ftv com.fatihkoc.ftvtest
+      - name: Preserve exact existing artifact pack and build unsigned test only
+        run: |
+          set -euo pipefail
+          (cd licensed && sha256sum -c SHA256SUMS.txt)
+          cp licensed/tmdb-independent-artwork.json.gz paketler/tmdb-independent-artwork.json.gz
+          chmod +x gradlew
+          ./gradlew --no-daemon --max-workers=2 :app:testFtvDebugUnitTest --tests com.fk.presence.FkPresenceEngineTest -PtestApp -PfkPresenceTest=true -PversionCode=389 -PversionName=1.1.2-test -PtestRunner=com.iptvplayer.app.FkPresenceConfigFreeProbe
+          ./gradlew --no-daemon --max-workers=2 :app:assembleFtvRelease :app:assembleFtvDebug :app:assembleFtvDebugAndroidTest -PtestApp -PfkPresenceTest=true -PversionCode=389 -PversionName=1.1.2-test -PtestRunner=com.iptvplayer.app.FkPresenceConfigFreeProbe
+          mkdir candidate
+          cp "$(find app/build/outputs/apk/ftv/release -name '*.apk' | head -1)" candidate/F-TV-Test389-unsigned.apk
+          cp "$(find app/build/outputs/apk/ftv/debug -name '*.apk' | head -1)" candidate/debug.apk
+          cp "$(find app/build/outputs/apk/androidTest/ftv/debug -name '*.apk' | head -1)" candidate/test.apk
+          B="$ANDROID_HOME/build-tools/35.0.0"
+          "$B/aapt" dump badging candidate/F-TV-Test389-unsigned.apk | tee candidate/badging.txt | grep -F "package: name='com.fatihkoc.ftvtest' versionCode='389'"
+          "$B/aapt" dump xmltree candidate/F-TV-Test389-unsigned.apk AndroidManifest.xml > candidate/manifest.txt
+          ! grep -F FirebaseInitProvider candidate/manifest.txt
+          unzip -Z1 candidate/F-TV-Test389-unsigned.apk | grep -Fx 'assets/fk-presence-test.json'
+          test "$(unzip -p candidate/F-TV-Test389-unsigned.apk assets/tmdb-independent-artwork.json.pack | sha256sum | awk '{print $1}')" = "$(sha256sum licensed/tmdb-independent-artwork.json.gz | awk '{print $1}')"
+          (cd candidate && sha256sum F-TV-Test389-unsigned.apk > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with: {name: ftv-test389-configured, path: candidate/,if-no-files-found: error,retention-days: 7}
+  native:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {name: ftv-test389-configured, path: candidate}
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 31
+          target: google_apis
+          arch: x86_64
+          profile: pixel_4
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save
+          script: |
+            adb shell cmd connectivity airplane-mode enable || true
+            adb shell svc wifi disable
+            adb shell svc data disable
+            adb install candidate/debug.apk
+            adb install candidate/test.apk
+            mkdir -p evidence
+            adb shell am instrument -w com.fatihkoc.ftvtest.test/com.iptvplayer.app.FkPresenceConfigFreeProbe | tee evidence/result.txt
+            grep -F 'PASS: FTV configured consent-off no metrics SDK initialization' evidence/result.txt
+            grep -F 'INSTRUMENTATION_CODE: -1' evidence/result.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: ftv-test389-offline-native, path: evidence/,if-no-files-found: warn}
