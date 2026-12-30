@@ -70,3 +70,13 @@ grep -F 'OFFICIAL386 REAL ART PASSED' evidence/official.txt
 grep -F 'OFFICIAL386 NATIVE GATE PASSED' evidence/official.txt
 adb logcat -d -b crash > evidence/crash.txt
 ! grep -F "Process: $PKG," evidence/crash.txt
+
+# Exact same candidate after original native tests; configured production SDK must fail closed on this sideloaded emulator.
+adb shell am force-stop "$PKG"
+adb shell cmd connectivity airplane-mode enable || true
+adb shell svc wifi disable
+adb shell svc data disable || true
+adb install -r candidate/presence-test.apk
+adb shell am instrument -w "$PKG.test/com.iptvplayer.app.FkPlayPresenceGateProbe" | tee evidence/presence-gate.txt
+grep -F 'PASS configured Play package sideload fails closed' evidence/presence-gate.txt
+grep -F 'INSTRUMENTATION_CODE: -1' evidence/presence-gate.txt
