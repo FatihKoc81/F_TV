@@ -1,0 +1,90 @@
+name: F TV Test389 exact signed artifact upgrade retest and release
+on:
+  push:
+    branches: [candidate/ftv-test-389-metrics-sign]
+    paths: ['.github/workflows/ftv-test-389-metrics-retest.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  upgrade:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {device: phone, api: 34, target: google_apis, arch: x86_64, profile: pixel_6}
+          - {device: tv, api: 31, target: android-tv, arch: x86, profile: tv_1080p}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {name: ftv-test389-signed,path: signed,run-id: 52792879756,github-token: "${{ github.token }}"}
+      - uses: android-actions/setup-android@v3
+        with: {packages: 'platform-tools build-tools;35.0.0'}
+      - name: Exact predecessor identity
+        run: |
+          curl -fsSL --retry 2 'https://github.com/FatihKoc81/F_TV/releases/download/candidate-turkish-test-373/F-TV-Test.apk' -o old.apk
+          echo 'f3fd18bae692d744176ba7866e7b7f6bcd6c3a17599101243cf1184d18a945e9  old.apk'|sha256sum -c
+          (cd signed && sha256sum -c SHA256SUMS)
+          B="$ANDROID_HOME/build-tools/35.0.0"
+          for f in old.apk signed/F-TV-Test.apk;do "$B/apksigner" verify --print-certs "$f"|grep -F 'Signer #1 certificate SHA-256 digest: 6120e0e237eb3da1b5c872ea2beddff3389e7a2fb7cddd3ae433618034935283';done
+          sudo chmod 666 /dev/kvm
+      - name: Verify immutable signed artifact metadata and generate Bash upgrade script
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/FatihKoc81/F_TV/actions/runs/52792879756/jobs --jq '.jobs[]|select(.name=="sign")|.conclusion')" = success
+          gh api repos/FatihKoc81/F_TV/actions/runs/52792879756/artifacts --jq '.artifacts[]|select(.id==18259335061 and .name=="ftv-test389-signed" and .digest=="sha256:eeb470bd3ca4caff423a0bd9b9c823b707e2c9a49a707256cddf40b495f3cb55" and .expired==false)|.id'|grep -Fx 18259335061
+          gh api repos/FatihKoc81/F_TV/actions/artifacts/18259335061/zip > "$RUNNER_TEMP/exact.zip"
+          echo "eeb470bd3ca4caff423a0bd9b9c823b707e2c9a49a707256cddf40b495f3cb55  $RUNNER_TEMP/exact.zip"|sha256sum -c
+          unzip -p "$RUNNER_TEMP/exact.zip" F-TV-Test.apk > "$RUNNER_TEMP/exact.apk"
+          cmp signed/F-TV-Test.apk "$RUNNER_TEMP/exact.apk"
+          cat > "$RUNNER_TEMP/upgrade.sh" <<'BASH'
+          set -euo pipefail
+          adb shell cmd connectivity airplane-mode enable || true
+          adb shell svc wifi disable
+          adb shell svc data disable
+          pkg=com.fatihkoc.ftvtest
+          adb install --no-incremental old.apk
+          adb shell dumpsys package "$pkg" > before.txt
+          grep -F 'versionCode=373' before.txt
+          adb install -r --no-incremental signed/F-TV-Test.apk
+          adb shell dumpsys package "$pkg" > after.txt
+          grep -F 'versionCode=389' after.txt
+          for f in firstInstallTime= userId=;do test "$(grep -m1 "$f" before.txt)" = "$(grep -m1 "$f" after.txt)";done
+          adb shell am start -W -n "$pkg/com.iptvplayer.app.MainActivity"|tee launch.txt
+          grep -F 'Status: ok' launch.txt
+          echo 'PASS exact same signer in-place Test373 to 389 device launch offline'
+          BASH
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.target }}
+          arch: ${{ matrix.arch }}
+          profile: ${{ matrix.profile }}
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save
+          script: bash "$RUNNER_TEMP/upgrade.sh"
+  publish:
+    needs: upgrade
+    runs-on: ubuntu-24.04
+    permissions: {contents: write,actions: read}
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {name: ftv-test389-signed,path: signed,run-id: 52792879756,github-token: "${{ github.token }}"}
+      - name: Publish isolated immutable test release only
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          set -euo pipefail
+          cd signed
+          sha256sum -c SHA256SUMS
+          tag=ftv-test-v1.0.389
+          repo=FatihKoc81/F_TV
+          ! gh api "repos/$repo/releases/tags/$tag" >/dev/null 2>&1
+          ! gh api "repos/$repo/git/ref/tags/$tag" >/dev/null 2>&1
+          sha=$(sha256sum F-TV-Test.apk|awk '{print $1}')
+          gh release create "$tag" F-TV-Test.apk --repo "$repo" --target 2481992b51aed991d45ed82511c817d0da06ea6b --title 'F TV Test 389' --prerelease --latest=false --notes "Ayrı test kimliği, mevcut F TV 388 kaynaklarından. İsteğe bağlı anonim test ölçümü varsayılan kapalı, QA Firebase ayrı proje. Gerçek kullanım yalnız kullanıcı onayıyla; Play ve normal F TV değişmedi. SHA-256: $sha"
+          url="https://github.com/$repo/releases/download/$tag/F-TV-Test.apk"
+          code=$(curl -fsSL --retry 3 -w '%{http_code}' "$url" -o "$RUNNER_TEMP/public.apk")
+          test "$code" = 200 && cmp F-TV-Test.apk "$RUNNER_TEMP/public.apk"
+          echo "PUBLIC_APK_SHA256=$sha"
