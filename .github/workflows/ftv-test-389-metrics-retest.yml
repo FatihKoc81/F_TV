@@ -43,7 +43,7 @@ jobs:
           set -euo pipefail
           adb shell cmd connectivity airplane-mode enable || true
           adb shell svc wifi disable
-          adb shell svc data disable
+          adb shell svc data disable || true # Android TV has no phone service
           pkg=com.fatihkoc.ftvtest
           adb install --no-incremental old.apk
           adb shell dumpsys package "$pkg" > before.txt
