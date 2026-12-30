@@ -4,6 +4,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+require(project.hasProperty("testApp") && project.findProperty("fkPresenceTest") == "true") { "FK Presence QA candidate: regular/Play build forbidden" }
 val prepareArtworkMetadata by tasks.registering(Sync::class) {
     from(rootProject.file("paketler/tmdb.json.gz")){rename{"tmdb.json.pack"}}
     from(rootProject.file("paketler/tmdb-independent-artwork.json.gz")){rename{"tmdb-independent-artwork.json.pack"}}
@@ -18,7 +19,7 @@ android {
 
     defaultConfig {
         applicationId = "com.iptvplayer.app"
-        minSdk = 21
+        minSdk = 23
         targetSdk = 35
         // Kumanda testleri (app/src/androidTest): .github/workflows/tv-gezinme.yml; -PtestRunner=... ile öteki test seçilir
         testInstrumentationRunner = (project.findProperty("testRunner") as String?) ?: "com.iptvplayer.app.TvPopulatedNavigationFixture"
@@ -55,31 +56,7 @@ android {
         }
     }
 
-    // Signing credentials are supplied outside the repository.
-    val signingStorePath = providers.gradleProperty("RELEASE_STORE_FILE")
-        .orElse(providers.environmentVariable("RELEASE_STORE_FILE")).orNull
-    val signingStorePassword = providers.gradleProperty("RELEASE_STORE_PASSWORD")
-        .orElse(providers.environmentVariable("RELEASE_STORE_PASSWORD")).orNull
-    val signingKeyAlias = providers.gradleProperty("RELEASE_KEY_ALIAS")
-        .orElse(providers.environmentVariable("RELEASE_KEY_ALIAS")).orNull
-    val signingKeyPassword = providers.gradleProperty("RELEASE_KEY_PASSWORD")
-        .orElse(providers.environmentVariable("RELEASE_KEY_PASSWORD")).orNull
-
-    val hasReleaseSigning = !signingStorePath.isNullOrBlank() &&
-        !signingStorePassword.isNullOrBlank() && !signingKeyAlias.isNullOrBlank() &&
-        !signingKeyPassword.isNullOrBlank() && rootProject.file(signingStorePath).isFile
-
-    if (hasReleaseSigning) {
-        signingConfigs {
-            create("privateRelease") {
-                storeFile = rootProject.file(signingStorePath!!)
-                storePassword = signingStorePassword
-                keyAlias = signingKeyAlias
-                keyPassword = signingKeyPassword
-            }
-        }
-    }
-
+    // Unsigned QA candidate only; existing Test signer is separate after verification.
     buildTypes {
         release {
             // 2026-12-03: TV'de 1.0.73/74 hiç açılmadı (ekranda hiçbir şey olmadı); küçültme (R8) kapalı, test edilen kodla aynı
@@ -87,7 +64,7 @@ android {
             isShrinkResources = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // Without private signing inputs, Gradle produces an unsigned release APK.
-            if (hasReleaseSigning) signingConfig = signingConfigs.getByName("privateRelease")
+
         }
     }
 
@@ -114,6 +91,9 @@ android {
 }
 
 dependencies {
+    implementation("com.google.firebase:firebase-auth:24.0.1")
+    implementation("com.google.firebase:firebase-database:22.0.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
     implementation(composeBom)
     implementation("androidx.compose.ui:ui")

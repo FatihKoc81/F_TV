@@ -102,6 +102,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        com.fk.presence.FkPresenceAndroid.foreground(false)
         super.onPause()
         idle.pause()
         FreezeWatch.foreground = false
@@ -116,6 +117,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        com.fk.presence.FkPresenceAndroid.foreground(true)
         IdleExit.touch()
         idle.resume()
         FreezeWatch.foreground = true
@@ -124,6 +126,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.fk.presence.FkPresenceAndroid.install(this,"ftv")
         // 2026-12-03 (sahip: TV'de güncellemeden sonra "basıyorum, hiçbir şey olmuyor"): Google TV çökmeyi sessizce kapatır.
         // Çökme metni kaydedilir; sonraki açılışta Compose'dan önce düz bir ekranda gösterilir (fotoğrafı çekilebilsin),
         // "Verileri sıfırla" bozuk kayıtlı veriyi temizler.

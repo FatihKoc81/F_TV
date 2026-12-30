@@ -67,6 +67,7 @@ import com.iptvplayer.app.update.Updater
 /** Ayarlar: bölümler listesi ve alt sayfalar. */
 @Composable
 fun SettingsScreen(vm: MainViewModel, openDubSettings: () -> Unit, openHelp: () -> Unit) {
+    val fkContext=LocalContext.current
     BackHandler { vm.back() }
     if (vm.adultOpen) { AdultScreen(vm); return }
     Column(Modifier.fillMaxSize().background(Background)) {
@@ -95,6 +96,7 @@ fun SettingsScreen(vm: MainViewModel, openDubSettings: () -> Unit, openHelp: () 
                             "Başka siteye yönlendiren filmler: " + if (vm.redirectCatalog) "açık" else "kapalı",
                             "Netflix, Prime Video, HBO Max, Disney+, ücretsiz siteler · " + if (vm.redirectCatalog) "kapatmak için bas" else "açmak için bas") { vm.chooseRedirectCatalog(!vm.redirectCatalog) } }
                         // Ebeveyn denetimi gizli: Listem'deki "Dizi bölümü" kutusuna art arda 5 kez basınca açılır (sahip 2026-12-14)
+                        if(com.fk.presence.FkPresenceAndroid.available()) item { SettingRow(Icons.Rounded.Info,"Test ölçümü","İsteğe bağlı anonim test istatistiği") { fkPresenceActivity(fkContext)?.let{com.fk.presence.FkPresenceAndroid.showConsent(it)} } }
                         item { SettingRow(Icons.Rounded.Info, "Hakkında ve yardım", "Kullanım, TMDB bilgisi", openHelp) }
                     }
                 }
@@ -214,4 +216,9 @@ private fun AdultScreen(vm: MainViewModel) {
             }
         }
     }
+}
+
+private fun fkPresenceActivity(context: android.content.Context): android.app.Activity? {
+ var c=context
+ repeat(8){if(c is android.app.Activity)return c as android.app.Activity;val wrapped=c as? android.content.ContextWrapper ?: return null;val base=wrapped.baseContext;if(base===c)return null;c=base};return null
 }
