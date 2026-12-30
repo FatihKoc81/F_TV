@@ -70,7 +70,7 @@ jobs:
           test "$(gh api repos/$GITHUB_REPOSITORY/actions/artifacts/18160814001 --jq .digest)" = sha256:1d8e3b12d624bf243f1536b9ba67241437314f5f82188a1f0f080913814edc9a
       - uses: actions/download-artifact@v4
         with: {name: ftv388-play-hero-native, path: old, github-token: "${{ github.token }}", run-id: 52562358106}
-      - name: Build exact source and test APK
+      - name: Retry exact dependency resolution after Maven cooldown; build updated consent wording
         run: |
           set -euo pipefail
           bash play/generate-player-fixture.sh play
