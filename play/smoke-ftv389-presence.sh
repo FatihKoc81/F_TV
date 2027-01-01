@@ -48,7 +48,7 @@ adb shell dumpsys package "$PKG" | grep -m1 firstInstallTime > evidence/first-af
 test -s evidence/uid-before.txt
 cmp evidence/uid-before.txt evidence/uid-after.txt
 cmp evidence/first-before.txt evidence/first-after.txt
-adb shell dumpsys package "$PKG" | grep versionCode=389
+adb shell dumpsys package "$PKG" | grep versionCode=390
 for phase in upgraded reopened;do
   adb shell am force-stop "$PKG"
   reopened=0; [ "$phase" != reopened ] || reopened=1

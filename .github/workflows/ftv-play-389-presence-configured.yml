@@ -1,9 +1,8 @@
-name: F TV Play389 presence configured build and preserved native gates
+name: F TV Play390 (sayım düzeltmeli, Play yükleme yok) presence configured build and preserved native gates
 on:
   push:
     branches: ['candidate/ftv-play-389-presence-configured', 'claude/sayim-izinsiz']
     paths: ['.github/workflows/ftv-play-389-presence-configured.yml']
-# claude/sayim-izinsiz: Play Integrity proje numarası düzeltmesi de bu denetimle derlenir.
 permissions:
   contents: read
   actions: read
@@ -76,8 +75,8 @@ jobs:
           set -euo pipefail
           python tools/fk-play-presence/copy-approved-options.py ftv com.fatihkoc.ftvplayer play/src/main/assets/fk-play-presence.json
           bash play/generate-player-fixture.sh play
-          bash ./gradlew --max-workers=2 -p play assembleDebug assembleDebugAndroidTest bundleRelease -PftvVersionCode=389 -PftvVersionName=1.1.2
-          python3 play/denetle.py 389 1.1.2
+          bash ./gradlew --max-workers=2 -p play assembleDebug assembleDebugAndroidTest bundleRelease -PftvVersionCode=390 -PftvVersionName=1.1.3
+          python3 play/denetle.py 390 1.1.3
           BT="$ANDROID_HOME/build-tools/35.0.0"
           keytool -genkeypair -storetype PKCS12 -keystore /tmp/fixture-only.p12 -storepass fixture-only -keypass fixture-only -alias fixture -dname CN=RollbackFixture -keyalg RSA -keysize 2048 -validity 2
           mkdir candidate
@@ -86,10 +85,10 @@ jobs:
             test "${#input[@]}" = 1
             "$BT/apksigner" sign --ks /tmp/fixture-only.p12 --ks-pass pass:fixture-only --key-pass pass:fixture-only --out "candidate/$v.apk" "${input[0]}"
           done
-          bash ./gradlew --max-workers=2 -p play assembleDebugAndroidTest -PftvVersionCode=389 -PftvVersionName=1.1.2 -PftvTestRunner=FkPlayPresenceGateProbe
+          bash ./gradlew --max-workers=2 -p play assembleDebugAndroidTest -PftvVersionCode=390 -PftvVersionName=1.1.3 -PftvTestRunner=FkPlayPresenceGateProbe
           "$BT/apksigner" sign --ks /tmp/fixture-only.p12 --ks-pass pass:fixture-only --key-pass pass:fixture-only --out "candidate/presence-test.apk" "$(find play/build/outputs/apk/androidTest/debug -name '*.apk')"
           "$BT/aapt" dump badging candidate/old.apk | grep -F "package: name='com.fatihkoc.ftvplayer' versionCode='388'"
-          "$BT/aapt" dump badging candidate/new.apk | grep -F "package: name='com.fatihkoc.ftvplayer' versionCode='389' versionName='1.1.2'"
+          "$BT/aapt" dump badging candidate/new.apk | grep -F "package: name='com.fatihkoc.ftvplayer' versionCode='390' versionName='1.1.3'"
           unzip -Z1 candidate/new.apk | grep -Fx assets/fk-play-presence.json
           "$BT/aapt" dump xmltree candidate/new.apk AndroidManifest.xml > manifest.txt
           ! grep -F FirebaseInitProvider manifest.txt
@@ -145,3 +144,39 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: 'ftv389-play-presence-${{ matrix.device }}-evidence', path: evidence/, if-no-files-found: warn}
+  sign:
+    needs: [build,test]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin,java-version: 17}
+      - uses: actions/download-artifact@v4
+        with: {name: ftv389-play-presence-configured-unsigned, path: unsigned}
+      - name: Sign exact gated AAB with original upload certificate only
+        env:
+          F_TV_PLAY_UPLOAD_P12_B64: ${{ secrets.F_TV_PLAY_UPLOAD_P12_B64 }}
+          F_TV_PLAY_UPLOAD_PASSWORD: ${{ secrets.F_TV_PLAY_UPLOAD_PASSWORD }}
+          FTV_UPLOAD_CERT_SHA256: '274BF145E8A7F9E4F6C2A9F94B68769449BE9A91BDFB2D7BB34A56BDE7402B8B'
+        run: |
+          set +x
+          set -euo pipefail
+          curl --fail --silent --show-error --location --max-time 60 https://raw.githubusercontent.com/FatihKoc81/F_TV/a4db67df4934df9f335a47945067349292d4e3b1/play/imzala.sh -o trusted-sign.sh
+          echo 'dd42e0ea340694fd181f993a265f30b051405ef277f65c8a2a532587dbaaa545  trusted-sign.sh' | sha256sum -c
+          mapfile -t aabs < <(find unsigned -type f -name '*.aab')
+          test "${#aabs[@]}" = 1
+          mkdir signed
+          bash trusted-sign.sh "${aabs[0]}" signed/F-TV-1.1.3-PLAY-390.aab
+          unset F_TV_PLAY_UPLOAD_P12_B64 F_TV_PLAY_UPLOAD_PASSWORD
+          python3 - signed/F-TV-1.1.3-PLAY-390.aab "${aabs[0]}" <<'PY'
+          import sys,zipfile
+          def payload(path):
+              with zipfile.ZipFile(path) as z:
+                  return {n:z.read(n) for n in z.namelist() if not n.upper().startswith("META-INF/")}
+          assert payload(sys.argv[1])==payload(sys.argv[2])
+          PY
+          keytool -J-Duser.language=en -printcert -jarfile signed/F-TV-1.1.3-PLAY-390.aab | grep SHA256
+          sha256sum signed/F-TV-1.1.3-PLAY-390.aab | tee signed/sha256.txt
+      - uses: actions/upload-artifact@v4
+        with: {name: ftv-play-390-presence-signed, path: signed/, if-no-files-found: error}
+
+# Separate Play candidate; no publication action.
