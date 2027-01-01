@@ -1,7 +1,7 @@
-name: F TV Play390 (sayım düzeltmeli, Play yükleme yok) presence configured build and preserved native gates
+name: F TV Play391 (ilk açılışta sayım izni, Play yükleme yok) presence configured build and preserved native gates
 on:
   push:
-    branches: ['candidate/ftv-play-389-presence-configured', 'claude/sayim-izinsiz']
+    branches: ['candidate/ftv-play-389-presence-configured', 'claude/sayim-izinsiz', 'claude/izin-secimi']
     paths: ['.github/workflows/ftv-play-389-presence-configured.yml']
 permissions:
   contents: read
@@ -75,8 +75,8 @@ jobs:
           set -euo pipefail
           python tools/fk-play-presence/copy-approved-options.py ftv com.fatihkoc.ftvplayer play/src/main/assets/fk-play-presence.json
           bash play/generate-player-fixture.sh play
-          bash ./gradlew --max-workers=2 -p play assembleDebug assembleDebugAndroidTest bundleRelease -PftvVersionCode=390 -PftvVersionName=1.1.3
-          python3 play/denetle.py 390 1.1.3
+          bash ./gradlew --max-workers=2 -p play assembleDebug assembleDebugAndroidTest bundleRelease -PftvVersionCode=391 -PftvVersionName=1.1.4
+          python3 play/denetle.py 391 1.1.4
           BT="$ANDROID_HOME/build-tools/35.0.0"
           keytool -genkeypair -storetype PKCS12 -keystore /tmp/fixture-only.p12 -storepass fixture-only -keypass fixture-only -alias fixture -dname CN=RollbackFixture -keyalg RSA -keysize 2048 -validity 2
           mkdir candidate
@@ -85,10 +85,10 @@ jobs:
             test "${#input[@]}" = 1
             "$BT/apksigner" sign --ks /tmp/fixture-only.p12 --ks-pass pass:fixture-only --key-pass pass:fixture-only --out "candidate/$v.apk" "${input[0]}"
           done
-          bash ./gradlew --max-workers=2 -p play assembleDebugAndroidTest -PftvVersionCode=390 -PftvVersionName=1.1.3 -PftvTestRunner=FkPlayPresenceGateProbe
+          bash ./gradlew --max-workers=2 -p play assembleDebugAndroidTest -PftvVersionCode=391 -PftvVersionName=1.1.4 -PftvTestRunner=FkPlayPresenceGateProbe
           "$BT/apksigner" sign --ks /tmp/fixture-only.p12 --ks-pass pass:fixture-only --key-pass pass:fixture-only --out "candidate/presence-test.apk" "$(find play/build/outputs/apk/androidTest/debug -name '*.apk')"
           "$BT/aapt" dump badging candidate/old.apk | grep -F "package: name='com.fatihkoc.ftvplayer' versionCode='388'"
-          "$BT/aapt" dump badging candidate/new.apk | grep -F "package: name='com.fatihkoc.ftvplayer' versionCode='390' versionName='1.1.3'"
+          "$BT/aapt" dump badging candidate/new.apk | grep -F "package: name='com.fatihkoc.ftvplayer' versionCode='391' versionName='1.1.4'"
           unzip -Z1 candidate/new.apk | grep -Fx assets/fk-play-presence.json
           "$BT/aapt" dump xmltree candidate/new.apk AndroidManifest.xml > manifest.txt
           ! grep -F FirebaseInitProvider manifest.txt
@@ -165,18 +165,18 @@ jobs:
           mapfile -t aabs < <(find unsigned -type f -name '*.aab')
           test "${#aabs[@]}" = 1
           mkdir signed
-          bash trusted-sign.sh "${aabs[0]}" signed/F-TV-1.1.3-PLAY-390.aab
+          bash trusted-sign.sh "${aabs[0]}" signed/F-TV-1.1.4-PLAY-391.aab
           unset F_TV_PLAY_UPLOAD_P12_B64 F_TV_PLAY_UPLOAD_PASSWORD
-          python3 - signed/F-TV-1.1.3-PLAY-390.aab "${aabs[0]}" <<'PY'
+          python3 - signed/F-TV-1.1.4-PLAY-391.aab "${aabs[0]}" <<'PY'
           import sys,zipfile
           def payload(path):
               with zipfile.ZipFile(path) as z:
                   return {n:z.read(n) for n in z.namelist() if not n.upper().startswith("META-INF/")}
           assert payload(sys.argv[1])==payload(sys.argv[2])
           PY
-          keytool -J-Duser.language=en -printcert -jarfile signed/F-TV-1.1.3-PLAY-390.aab | grep SHA256
-          sha256sum signed/F-TV-1.1.3-PLAY-390.aab | tee signed/sha256.txt
+          keytool -J-Duser.language=en -printcert -jarfile signed/F-TV-1.1.4-PLAY-391.aab | grep SHA256
+          sha256sum signed/F-TV-1.1.4-PLAY-391.aab | tee signed/sha256.txt
       - uses: actions/upload-artifact@v4
-        with: {name: ftv-play-390-presence-signed, path: signed/, if-no-files-found: error}
+        with: {name: ftv-play-391-izin-signed, path: signed/, if-no-files-found: error}
 
 # Separate Play candidate; no publication action.
