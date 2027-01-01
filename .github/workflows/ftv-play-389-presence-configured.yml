@@ -1,7 +1,7 @@
 name: F TV Play389 presence configured build and preserved native gates
 on:
   push:
-    branches: ['candidate/ftv-play-389-presence-configured']
+    branches: ['candidate/ftv-play-389-presence-configured', 'claude/sayim-izinsiz']
     paths: ['.github/workflows/ftv-play-389-presence-configured.yml']
 permissions:
   contents: read
@@ -144,39 +144,3 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: 'ftv389-play-presence-${{ matrix.device }}-evidence', path: evidence/, if-no-files-found: warn}
-  sign:
-    needs: [build,test]
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/setup-java@v4
-        with: {distribution: temurin,java-version: 17}
-      - uses: actions/download-artifact@v4
-        with: {name: ftv389-play-presence-configured-unsigned, path: unsigned}
-      - name: Sign exact gated AAB with original upload certificate only
-        env:
-          F_TV_PLAY_UPLOAD_P12_B64: ${{ secrets.F_TV_PLAY_UPLOAD_P12_B64 }}
-          F_TV_PLAY_UPLOAD_PASSWORD: ${{ secrets.F_TV_PLAY_UPLOAD_PASSWORD }}
-          FTV_UPLOAD_CERT_SHA256: '274BF145E8A7F9E4F6C2A9F94B68769449BE9A91BDFB2D7BB34A56BDE7402B8B'
-        run: |
-          set +x
-          set -euo pipefail
-          curl --fail --silent --show-error --location --max-time 60 https://raw.githubusercontent.com/FatihKoc81/F_TV/a4db67df4934df9f335a47945067349292d4e3b1/play/imzala.sh -o trusted-sign.sh
-          echo 'dd42e0ea340694fd181f993a265f30b051405ef277f65c8a2a532587dbaaa545  trusted-sign.sh' | sha256sum -c
-          mapfile -t aabs < <(find unsigned -type f -name '*.aab')
-          test "${#aabs[@]}" = 1
-          mkdir signed
-          bash trusted-sign.sh "${aabs[0]}" signed/F-TV-1.1.2-PLAY-389.aab
-          unset F_TV_PLAY_UPLOAD_P12_B64 F_TV_PLAY_UPLOAD_PASSWORD
-          python3 - signed/F-TV-1.1.2-PLAY-389.aab "${aabs[0]}" <<'PY'
-          import sys,zipfile
-          def payload(path):
-              with zipfile.ZipFile(path) as z:
-                  return {n:z.read(n) for n in z.namelist() if not n.upper().startswith("META-INF/")}
-          assert payload(sys.argv[1])==payload(sys.argv[2])
-          PY
-          keytool -J-Duser.language=en -printcert -jarfile signed/F-TV-1.1.2-PLAY-389.aab | grep SHA256
-          sha256sum signed/F-TV-1.1.2-PLAY-389.aab | tee signed/sha256.txt
-      - uses: actions/upload-artifact@v4
-        with: {name: ftv-play-389-presence-signed, path: signed/, if-no-files-found: error}
-
-# Separate Play candidate; no publication action.
