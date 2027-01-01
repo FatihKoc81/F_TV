@@ -21,6 +21,8 @@ import org.json.JSONObject
 import kotlin.coroutines.resume
 
 private const val PROJECT="fk-play-production-metrics"
+// Play Integrity App Check reads the Cloud project number from gcmSenderId; without it the token request fails on every device.
+private const val NUMBER="233685157996"
 private const val APP="FkPlayPresence"
 private const val CFG="fk-play-presence.json"
 // Each app has its own true Play package binding in its compiled source/config; never QA package names.
@@ -43,9 +45,7 @@ private data class Config(val slug:String,val pkg:String,val url:String,val id:S
  }
 }
 private class Prefs(private val p:SharedPreferences):PlayPresenceState{
- // İlk açılışta kullanıcı seçene kadar sayım kapalıdır; seçim yapılmadıysa hiçbir gönderim olmaz.
- val decided:Boolean get()=p.contains("consent")
- override var consent:Boolean get()=p.getBoolean("consent",false);set(v){check(p.edit().putBoolean("consent",v).commit())}
+ override var consent:Boolean get()=p.getBoolean("consent",true);set(v){check(p.edit().putBoolean("consent",v).commit())}
  override var deletePending:Boolean get()=p.getBoolean("deletePending",false);set(v){check(p.edit().putBoolean("deletePending",v).commit())}
  override var hadData:Boolean get()=p.getBoolean("hadData",false);set(v){check(p.edit().putBoolean("hadData",v).commit())}
  override var lastSeenCleared:Boolean get()=p.getBoolean("lastSeenCleared",false);set(v){check(p.edit().putBoolean("lastSeenCleared",v).commit())}
@@ -72,7 +72,7 @@ private class PlayTransport(private val ctx:Context,private val cfg:Config,priva
  override suspend fun open(allowNewUser:Boolean):Boolean{
   if(!allowed())return false
   if(app==null){
-   val options=FirebaseOptions.Builder().setApplicationId(cfg.id).setGcmSenderId(cfg.id.split(":")[1]).setApiKey(cfg.key).setProjectId(PROJECT).setDatabaseUrl(cfg.url).build()
+   val options=FirebaseOptions.Builder().setApplicationId(cfg.id).setApiKey(cfg.key).setProjectId(PROJECT).setGcmSenderId(NUMBER).setDatabaseUrl(cfg.url).build()
    val named=FirebaseApp.getApps(ctx).firstOrNull{it.name==APP}?:FirebaseApp.initializeApp(ctx,options,APP)
    if(named.options.projectId!=PROJECT||named.options.databaseUrl!=cfg.url||named.options.applicationId!=cfg.id||named.options.apiKey!=cfg.key)return false
    named.setDataCollectionDefaultEnabled(false)
@@ -115,8 +115,6 @@ private class PlayTransport(private val ctx:Context,private val cfg:Config,priva
  }
  override fun stopImmediately(){db?.purgeOutstandingWrites();db?.goOffline()}
 }
-private const val BODY_TR="Anonim kullanım sayımı. İzin verirseniz uygulama açıkken dakikada bir, bu kuruluma özel rastgele bir kimlik, uygulamanın adı ve sunucu saati ayrı bir Firebase projesine gönderilir. Ad, e-posta, telefon, Google hesabı, reklam kimliği, cihaz kimliği, konum veya uygulama içeriği gönderilmez. Bu sayım yalnız kaç kurulumun uygulamayı kullandığını görmek içindir. Panel son 7 günü gösterir; daha eski kayıtlar düzenli temizlenir. Google Firebase ve Play Integrity güvenlik için IP adresi ve cihaz bütünlük bilgisini işleyebilir. Sayımı Ayarlar bölümünden kapatabilirsiniz; kapatınca kendi kaydınız ve anonim sayım hesabınız silinir."
-private const val BODY_EN="Anonymous usage count. If you allow it, while the app is open, once a minute a random ID unique to this installation, the app name and the server time are sent to a separate Firebase project. No name, email, phone, Google account, advertising ID, device ID, location or app content is sent. The count only shows how many installations use the app. The dashboard shows the last 7 days; older records are cleaned regularly. Google Firebase and Play Integrity may process the IP address and device integrity data for security. You can turn the count off in Settings; turning it off deletes your own record and the anonymous counting account."
 object FkPlayPresence {
  private var available=false
  private var foreground=false
@@ -140,21 +138,7 @@ object FkPlayPresence {
   val t=PlayTransport(c,cfg,p){foreground&&(p.consent||p.deletePending)};transport=t
   engine=PlayPresenceEngine(p,t,{System.currentTimeMillis()}){foreground}
   available=true
-  if(!p.decided&&!p.deletePending){
-   val host=java.lang.ref.WeakReference(activity)
-   android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-    val a=host.get()
-    if(a!=null&&!a.isFinishing&&!a.isDestroyed&&!p.decided)showChoice(a,true)
-   },1500)
-  }
  }
- // Seçim ekranı: varsayılan kapalı, yalnız "İzin ver" sayımı başlatır.
- private fun showChoice(a:Activity,turkish:Boolean){
-  val p=prefs?:return
-  fun l(tr:String,en:String)=if(turkish)tr else en
-  AlertDialog.Builder(a).setTitle(l("Anonim kullanım sayımına izin veriyor musunuz?","Allow the anonymous usage count?")).setMessage(body(turkish)+l(" İzin vermezseniz hiçbir sayım gönderilmez; uygulama aynı şekilde çalışır. Kararınızı Ayarlar bölümünden değiştirebilirsiniz."," If you do not allow it, nothing is sent and the app works the same. You can change this later in Settings.")).setCancelable(false).setPositiveButton(l("İzin ver","Allow")){_,_->p.consent=true;start()}.setNegativeButton(l("İzin verme","Do not allow")){_,_->if(p.hadData||p.boundUid!=null){p.revoke();start()}else p.consent=false}.show()
- }
- private fun body(turkish:Boolean):String=if(turkish)BODY_TR else BODY_EN
  @JvmStatic fun available()=available
  @JvmStatic fun foreground(value:Boolean){
   if(foreground==value)return
@@ -167,7 +151,8 @@ object FkPlayPresence {
   loop=scope.launch{
    while(isActive&&foreground&&(p.consent||p.deletePending)){
     val result=lock.withLock{engine?.step()?:PlayPresenceResult.OFF}
-    if(result==PlayPresenceResult.DELETED||result==PlayPresenceResult.OFF)break
+    // Her açılışta tek kayıt: kayıt yazılınca bir sonraki açılışa kadar başka gönderim yok.
+    if(result==PlayPresenceResult.DELETED||result==PlayPresenceResult.OFF||result==PlayPresenceResult.RECORDED)break
     delay(60_000)
    }
   }
@@ -176,10 +161,9 @@ object FkPlayPresence {
  @JvmStatic fun showConsent(a:Activity,turkish:Boolean){
   val p=prefs?:return
   fun l(tr:String,en:String)=if(turkish)tr else en
-  val text=body(turkish)
-  if(!p.decided&&!p.deletePending){showChoice(a,turkish);return}
+  val body=l("Anonim kullanım sayımı. Uygulama her açıldığında bir kez, bu kuruluma özel rastgele bir kimlik, uygulamanın adı ve sunucu saati ayrı bir Firebase projesine gönderilir. Ad, e-posta, telefon, Google hesabı, reklam kimliği, cihaz kimliği, konum veya uygulama içeriği gönderilmez. Bu sayım yalnız uygulamanın açıldığını görmek içindir. Panel son 7 günü gösterir; eski kayıtlar düzenli temizlenir. Google Firebase ve Play Integrity güvenlik için IP adresi ve cihaz bütünlük bilgisini işleyebilir. Sayımı buradan kapatabilirsiniz; kapatınca kendi kaydınız ve anonim sayım hesabınız silinir.","Anonymous usage count. Once each time the app is opened, a random ID unique to this installation, the app name and the server time are sent to a separate Firebase project. No name, email, phone, Google account, advertising ID, device ID, location or app content is sent. The count only shows that the app was opened. The dashboard shows the last 7 days; older records are cleaned regularly. Google Firebase and Play Integrity may process the IP address and device integrity data for security. You can turn the count off here; turning it off deletes your own record and the anonymous counting account.")
   if(p.deletePending)AlertDialog.Builder(a).setTitle(l("Sayım kapalı · Silme bekliyor","Count off · Deletion pending")).setMessage(l("Yeni veri gönderilmez. Yalnızca silme yeniden denenir.","No new data is sent. Only deletion is retried.")).setPositiveButton(l("Silmeyi yeniden dene","Retry deletion")){_,_->start()}.setNegativeButton(l("Kapat","Close"),null).show()
-  else if(p.consent)AlertDialog.Builder(a).setTitle(l("Anonim kullanım sayımı açık","Anonymous usage count on")).setMessage(text).setPositiveButton(l("Sayımı kapat ve kaydımı sil","Turn off and delete my record")){_,_->p.revoke();loop?.cancel();loop=null;transport?.stopImmediately();start()}.setNegativeButton(l("Vazgeç","Cancel"),null).show()
-  else AlertDialog.Builder(a).setTitle(l("Anonim kullanım sayımı kapalı","Anonymous usage count off")).setMessage(text).setPositiveButton(l("Sayımı yeniden aç","Turn the count back on")){_,_->p.consent=true;start()}.setNegativeButton(l("Kapalı kalsın","Keep it off"),null).show()
+  else if(p.consent)AlertDialog.Builder(a).setTitle(l("Anonim kullanım sayımı açık","Anonymous usage count on")).setMessage(body).setPositiveButton(l("Sayımı kapat ve kaydımı sil","Turn off and delete my record")){_,_->p.revoke();loop?.cancel();loop=null;transport?.stopImmediately();start()}.setNegativeButton(l("Vazgeç","Cancel"),null).show()
+  else AlertDialog.Builder(a).setTitle(l("Anonim kullanım sayımı kapalı","Anonymous usage count off")).setMessage(body).setPositiveButton(l("Sayımı yeniden aç","Turn the count back on")){_,_->p.consent=true;start()}.setNegativeButton(l("Kapalı kalsın","Keep it off"),null).show()
  }
 }
