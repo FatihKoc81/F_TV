@@ -3,6 +3,7 @@ on:
   push:
     branches: ['candidate/ftv-play-389-presence-configured', 'claude/sayim-izinsiz']
     paths: ['.github/workflows/ftv-play-389-presence-configured.yml']
+# claude/sayim-izinsiz: Play Integrity proje numarası düzeltmesi de bu denetimle derlenir.
 permissions:
   contents: read
   actions: read
